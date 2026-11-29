@@ -64,7 +64,7 @@ GitHub Actions 是 GitHub 活动快照的唯一采集和发布入口。Debian �
 
 公网 `https://svc.${GITHUB_REPOSITORY_OWNER}.com` 的 `gh-pages` 由 `.github/workflows/pages.yml` 构建三语 HTML 壳与静态资源；只读取 Actions 生成的 `github-data/github-snapshots.json`（公开提交、PR、贡献日历）。不请求本机 API，也不加载历史 `machine.json` / `magpie.json`。
 
-系统资源、应用用量和额度从既有的 Tailscale 私有实时版查看，不推送到 GitHub，不另设本机发布 timer 或看门狗。历史明文快照不因停用发布而自动从 Git 历史消失；清理历史需要单独授权并重写公开分支。
+系统资源、应用用量和额度从既有的 Tailscale 私有实时版查看，不推送到 GitHub，不另设本机发布 timer 或看门狗。旧 `github-data` 历史已按授权重写，机器/Magpie 快照不再存在于该公开分支的可达历史中。
 
 ### GitHub 贡献热力图
 

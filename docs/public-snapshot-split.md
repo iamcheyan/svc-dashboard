@@ -35,7 +35,7 @@ Pages workflow 只在页面资源或构建相关源码变化时运行，不使�
 3. Pages 构建使用 `scripts/build_public_shell.py`，BOOT 只含语言、图标和 `github-snapshots.json` 地址，并标记 `publicOnly: true`。
 4. 静态资源通过 `scripts/verify_static_masking.py --shell DIR` 扫描密钥、邮箱、内网/Tailscale IP、家目录和私有域名。
 5. 公开页面使用 HTTPS 地址；不要把 token、Cookie、Authorization header 或私有快照写入仓库。
-6. 历史公开提交中的旧机器快照不会被普通删除自动清除。历史重写需要明确授权，因为它会改变公开分支历史并需要 force-push。
+6. 旧 `github-data` 历史中的机器/Magpie 快照已按授权重写清除；当前可达历史只包含公开 GitHub 快照。未来如果再发现公开敏感数据，仍需先备份、审计并明确授权后再重写历史。
 
 ## 页面新鲜度
 
