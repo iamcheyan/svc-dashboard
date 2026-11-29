@@ -50,6 +50,8 @@ jobs:
 
       - name: Validate public shell assets
         working-directory: source
+        env:
+          SVC_PUBLIC_DOMAIN: svc.${{ github.repository_owner }}.com
         run: |
           while IFS= read -r -d '' file; do
             node --input-type=module --check < "$file"
