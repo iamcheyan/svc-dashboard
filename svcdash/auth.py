@@ -110,10 +110,10 @@ def login(expected_origin, old_token):
             if len(_sessions) < MAX_SESSIONS and _sessions[oldest][0] > now:
                 break
             del _sessions[oldest]
-        token = ******
+        session_id = secrets.token_urlsafe(32)
         expires = int(time.time()) + TTL
-        _sessions[token] = (now + TTL, expires)
-        return 200, None, (token, expires)
+        _sessions[session_id] = (now + TTL, expires)
+        return 200, None, (session_id, expires)
 
 
 def valid(token, expected_origin):

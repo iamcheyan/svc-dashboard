@@ -18,10 +18,11 @@ import time
 import urllib.request
 from datetime import datetime, timezone
 from svcdash.privacy import deep_sanitize, red
+from svcdash.config import SERVICE_HOME
 
 MAGPIE_PORT = 3426
 MAGPIE_URL = f"http://127.0.0.1:{MAGPIE_PORT}"
-HOME = os.environ.get("SUDO_USER_HOME") or "/home/tetsuya"
+HOME = os.environ.get("SUDO_USER_HOME") or str(SERVICE_HOME)
 
 _cache_lock = threading.Lock()
 _usage_cache = {}  # period -> (timestamp, data)
@@ -582,6 +583,12 @@ def get_magpie_routing(force=False):
             "groups": [],
             "pools": []
         }
+
+
+def invalidate_providers_cache():
+    global _providers_cache
+    with _cache_lock:
+        _providers_cache = (0, None)
 
 
 def get_magpie_providers(force=False):

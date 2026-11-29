@@ -2,6 +2,10 @@
   "use strict";
   const boot = window.CONSOLE_BOOT;
   if (!boot) return;
+  const withIncludedCredentials = options => {
+    Object.defineProperty(options, "credentials", { value: "include", enumerable: true, configurable: true, writable: true });
+    return options;
+  };
   const $ = id => document.getElementById(id);
   const t = (key, vars = {}) => Object.entries(vars).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, String(v)), boot.t[key] || key);
   const esc = value => String(value ?? "—").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -70,9 +74,9 @@
   const notice = message => { $("console-status").textContent = message; $("console-status").hidden = !message; };
 
   async function request(path, body) {
-    const response = await fetch(path, { credentials: "******", cache: "no-store", ...(body === undefined ? {} : {
+    const response = await fetch(path, withIncludedCredentials({ cache: "no-store", ...(body === undefined ? {} : {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-    }) });
+    }) }));
     const data = await response.json();
     if (data.code === "login_required" || data.code === "origin_rejected") {
       location.replace(`/?lang=${encodeURIComponent(boot.lang)}&login=1${location.hash}`);

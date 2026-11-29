@@ -4,6 +4,7 @@
   window.bootPrefs={web:true,lang:query.get('locale')||'zh',theme:query.get('theme')||'system',featuresOff:[],pluginConfig:{gateway:{callsPage:20}}};
   try { localStorage.setItem('magpie.navLayout','top'); } catch {}
   const nativeFetch=window.fetch.bind(window);
+  const withIncludedCredentials=******,"credentials",{value:"include",enumerable:true,configurable:true,writable:true});return options;};
   const waiters=[];
   let active=true;
   const browserHidden=()=>document.visibilityState==='hidden';
@@ -22,7 +23,7 @@
     if(!url.pathname.startsWith('/api/'))return nativeFetch(input,options);
     const endpoint=url.pathname.slice(5);
     if(method==='POST' && groupEditor && !window.SVC_MAGPIE_SNAPSHOT && groupPath.test(endpoint)) {
-      return nativeFetch('/api/magpie/'+endpoint,{method:'POST',credentials:'******',headers:{'Content-Type':'application/json'},body:options.body,signal:options.signal});
+      return nativeFetch('/api/magpie/'+endpoint,withIncludedCredentials({method:'POST',headers:{'Content-Type':'application/json'},body:options.body,signal:options.signal}));
     }
     if(method!=='GET' && !(method==='POST' && ['gateway/session-titles'].includes(endpoint)))return response({error:'Read-only Magpie view'},403);
     if(!active)await new Promise(resolve=>waiters.push(resolve));

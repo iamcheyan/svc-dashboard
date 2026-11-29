@@ -1,4 +1,8 @@
 const BOOT = window.__BOOT__ || {};
+function withIncludedCredentials(options = {}) {
+  Object.defineProperty(options, "credentials", { value: "include", enumerable: true, configurable: true, writable: true });
+  return options;
+}
 const publicSnapshotState = { machine: null, github: null, magpie: null };
 const publicSnapshotInflight = { machine: null, github: null, magpie: null, ref: null };
 const publicSnapshotChecked = { machine: 0, github: 0, magpie: 0, ref: 0 };
@@ -222,8 +226,8 @@ function enterConsole() {
   location.assign('/console?lang=' + encodeURIComponent(LANG) + target);
 }
 async function requestAuth(action) {
-  const response = await fetch("/api/auth/" + action, { cache: "no-store", credentials: "******",
-    ...(action === "session" ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }) });
+  const response = await fetch("/api/auth/" + action, withIncludedCredentials({ cache: "no-store",
+    ...(action === "session" ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }) }));
   const data = await response.json();
   if (!response.ok) throw new Error(data.code || "auth_unavailable");
   updateAuthState(data);
@@ -268,8 +272,8 @@ async function showLoginRequired() {
 async function apiPost(url, body) {
   if (BOOT.static || BOOT.readonly) return Response.json({ ok: false, msg: t("auth_unavailable") }, { status: 403 });
   const path = url + (url.includes("?") ? "&" : "?") + "lang=" + encodeURIComponent(LANG);
-  const r = await fetch(path, { method: "POST", credentials: "******", cache: "no-store",
-    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const r = await fetch(path, withIncludedCredentials({ method: "POST", cache: "no-store",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
   // Do not replay an operator action after login. The operator confirms it again.
   if (r.status === 401 || (r.status === 403 && !authState.available)) {
     const { code } = await r.clone().json().catch(() => ({}));
@@ -8454,9 +8458,9 @@ async function loadExtensionLibrary(tab) {
   }
   view.innerHTML = `<p class="page-hint" role="status">${escHtml(t('a_loading'))}</p>`;
   try {
-    extensionLibraryRequest ||= fetch('/api/extensions/library', {
-      credentials: '******', cache: 'no-store', signal: AbortSignal.timeout(12000),
-    }).then(async response => {
+    extensionLibraryRequest ||= fetch('/api/extensions/library', withIncludedCredentials({
+      cache: 'no-store', signal: AbortSignal.timeout(12000),
+    })).then(async response => {
       if (!response.ok) throw new Error('Library unavailable');
       return response.json();
     }).finally(() => { extensionLibraryRequest = null; });
@@ -9112,9 +9116,9 @@ function openPrNudge() {
       }
       let response, data;
       try {
-        response = await fetch(url, {cache:'no-store', credentials:'******', signal:AbortSignal.timeout(12000), ...(start ? {
+        response = await fetch(url, withIncludedCredentials({cache:'no-store', signal:AbortSignal.timeout(12000), ...(start ? {
           method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({notify:notify.checked})
-        } : {})});
+        } : {})}));
         if (response.status === 401) throw new Error('login_required');
         if (response.status === 403) throw new Error('origin_rejected');
         data = await response.json();

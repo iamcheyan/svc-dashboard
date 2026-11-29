@@ -619,8 +619,8 @@ class Handler(BaseHTTPRequestHandler):
         if not origin or self.headers.get_all("Origin") != [origin]:
             self._reject_post(403, "origin_rejected")
             return
-        cookie = ******
-        if not is_auth and not auth.valid(cookie, origin):
+        session_value = self._session_cookie()
+        if not is_auth and not auth.valid(session_value, origin):
             self.close_connection = True
             self._login_required()
             return
@@ -648,11 +648,11 @@ class Handler(BaseHTTPRequestHandler):
             self._reject_post(400, "bad_request")
             return
         if path == "/api/auth/logout":
-            auth.logout(cookie, origin)
+            auth.logout(session_value, origin)
             self._send_json(200, self._session_state(auth.origin() == origin), extra=self._set_session_cookie())
             return
         if path == "/api/auth/login":
-            status, code, session = auth.login(origin, cookie)
+            status, code, session = auth.login(origin, session_value)
             if session:
                 token, expires = session
                 self._send_json(200, self._session_state(True, expires),
@@ -661,7 +661,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(status, {"ok": False, "code": code})
             return
         # The session may have expired or been revoked while reading the body.
-        if not auth.valid(cookie, origin):
+        if not auth.valid(session_value, origin):
             self._login_required()
             return
         lang = detect_lang(self.headers.get("Accept-Language", ""), urlparse(self.path).query)
