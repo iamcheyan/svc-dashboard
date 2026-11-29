@@ -4,16 +4,10 @@ on:
   schedule:
     - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
+  repository_dispatch:
+    types: [push-event]
   push:
     branches: [main]
-    paths:
-      - 'scripts/build_github_snapshot.py'
-      - 'scripts/collect_public_activity.py'
-      - 'svcdash/github_snapshots.py'
-      - 'svcdash/githubheatmap.py'
-      - 'svcdash/pullrequests.py'
-      - 'svcdash/chezissues.py'
-      - '.github/workflows/github-snapshots.yml'
 
 permissions:
   contents: write
@@ -29,20 +23,14 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-
-      - name: Build filtered GitHub snapshot
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SVC_GITHUB_LOGIN: ${{ github.repository_owner }}
-          SVC_GITHUB_CACHE: ${{ runner.temp }}/svc-dashboard/contributions.json
-          SVC_PR_CACHE: ${{ runner.temp }}/svc-dashboard/pullrequests.json
-          SVC_GITHUB_SNAPSHOT_OUTPUT: ${{ runner.temp }}/svc-dashboard/github-snapshots.json
-        run: python3 scripts/build_github_snapshot.py
 
       - name: Create public data branch if needed
         env:
@@ -59,6 +47,17 @@ jobs:
         with:
           ref: github-data
           path: github-data-branch
+
+      # Dispatch is only a wake-up signal. Never read or publish its client payload.
+      - name: Build filtered GitHub snapshot
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SVC_GITHUB_LOGIN: ${{ github.repository_owner }}
+          SVC_GITHUB_CACHE: ${{ runner.temp }}/svc-dashboard/contributions.json
+          SVC_PR_CACHE: ${{ runner.temp }}/svc-dashboard/pullrequests.json
+          SVC_GITHUB_SNAPSHOT_BASELINE: ${{ github.workspace }}/github-data-branch/github-snapshots.json
+          SVC_GITHUB_SNAPSHOT_OUTPUT: ${{ runner.temp }}/svc-dashboard/github-snapshots.json
+        run: python3 scripts/build_github_snapshot.py
 
       - name: Publish snapshot
         env:

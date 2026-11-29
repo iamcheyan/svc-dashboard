@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Build the public GitHub-only snapshot used by svc-dashboard."""
+from concurrent.futures import ThreadPoolExecutor
 import json
+import math
 import os
 import pathlib
+import re
 import sys
 import time
 
@@ -11,6 +14,51 @@ sys.path.insert(0, str(ROOT))
 
 from scripts.collect_public_activity import collect as collect_activity
 from svcdash.config import github_repository
+from svcdash.privacy import sanitize_text, scan_for_secrets
+
+SECTION_ARRAYS = {'activity': ('events',), 'pullrequests': ('items',),
+                  'githubContributions': ('weeks', 'projectCommits')}
+SCHEMA = 1  # Marks a snapshot produced by this publisher, not the legacy dispatch writer.
+
+
+def public_label(text):
+    text = sanitize_text(text)
+    return re.sub(r'(?i)\b(?:[a-z0-9-]+\.){2,}ts\.net\b', '[private host]', text)
+
+
+def build_snapshot(collectors, previous, *, now=None):
+    def collect(fetch):
+        try:
+            return fetch()
+        except Exception:
+            return None
+
+    def valid(key, value):
+        return (isinstance(value, dict) and value.get('ok') is True
+                and type(value.get('updated_at')) in (int, float)
+                and math.isfinite(value['updated_at']) and value['updated_at'] > 0
+                and all(isinstance(value.get(field), list) for field in SECTION_ARRAYS[key]))
+
+    with ThreadPoolExecutor(max_workers=len(SECTION_ARRAYS)) as pool:
+        jobs = {key: pool.submit(collect, collectors[key]) for key in SECTION_ARRAYS if key in collectors}
+        candidates = {key: job.result() for key, job in jobs.items()}
+    now = time.time() if now is None else now
+    sections = {}
+    for key, fields in SECTION_ARRAYS.items():
+        candidate = candidates.get(key)
+        old = previous.get(key) if previous.get('schema') == SCHEMA else None
+        if valid(key, candidate) and not candidate.get('stale') and (
+                not valid(key, old) or candidate['updated_at'] >= old['updated_at']):
+            sections[key] = candidate
+        elif valid(key, old):
+            sections[key] = dict(old, stale=True)
+        else:
+            sections[key] = {'ok': False, 'error': 'unavailable', **{field: [] for field in fields}}
+    if not any(section['ok'] for section in sections.values()):
+        raise RuntimeError('No verified GitHub sections available; publication skipped')
+    return {'ok': True, 'schema': SCHEMA, 'updated_at': now, **sections,
+            'chezmoiIssues': {'ok': False, 'updated_at': now, 'items': [],
+                              'error': 'private_repository_unavailable'}}
 
 
 def main():
@@ -18,29 +66,47 @@ def main():
         raise SystemExit('GitHub snapshots must be built by GitHub-hosted Actions.')
 
     owner, _ = github_repository()
-    activity = collect_activity(os.environ.get('SVC_GITHUB_LOGIN', owner))
-    from svcdash.githubheatmap import collect as collect_heatmap, _read_local_snapshot as read_heatmap
-    from svcdash.pullrequests import collect as collect_prs, _read_local_snapshot as read_prs
+    from svcdash.githubheatmap import collect as collect_heatmap
+    from svcdash.pullrequests import collect as collect_prs, _snapshot as filter_prs
 
-    collect_heatmap()
-    collect_prs()
+    def public_prs():
+        data = filter_prs(collect_prs(force=True), public=True)
+        for row in data['items']:
+            row['title'] = public_label(row.get('title', ''))
+        return data
 
-    payload = {
-        "ok": True,
-        "updated_at": time.time(),
-        "activity": activity,
-        "githubContributions": read_heatmap(),
-        "pullrequests": read_prs(public=True),
-        "chezmoiIssues": {"ok": False, "repo": f"{owner}/chezmoi",
-                           "updated_at": time.time(), "items": [],
-                           "error": "private_repository_unavailable"},
-    }
+    previous = {}
+    baseline = os.environ.get('SVC_GITHUB_SNAPSHOT_BASELINE')
+    if baseline:
+        try:
+            value = json.loads(pathlib.Path(baseline).read_text(encoding='utf-8'))
+            if isinstance(value, dict):
+                previous = value
+        except (FileNotFoundError, ValueError):
+            pass
+    def public_activity():
+        data = collect_activity(owner)
+        for row in data['events']:
+            for key in ('branch', 'subject', 'text'):
+                row[key] = public_label(row.get(key, ''))
+        return data
+
+    payload = build_snapshot({
+        'activity': public_activity,
+        'githubContributions': lambda: collect_heatmap(force=True),
+        'pullrequests': public_prs,
+    }, previous)
+    encoded = json.dumps(payload, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
+    if scan_for_secrets(encoded):
+        raise SystemExit('Public GitHub snapshot blocked by credential scan')
     output = pathlib.Path(os.environ.get("SVC_GITHUB_SNAPSHOT_OUTPUT", "github-snapshots.json"))
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_suffix(output.suffix + ".tmp")
-    temporary.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+    temporary.write_text(encoded, encoding='utf-8')
     temporary.replace(output)
-    print(f"snapshot={output} pushes={len(activity['events'])} prs={len(payload['pullrequests'].get('items', []))}")
+    for key in SECTION_ARRAYS:
+        section = payload[key]
+        print(f"{key}: ok={section['ok']} stale={bool(section.get('stale'))} last_success={section.get('updated_at', 0)}")
 
 
 if __name__ == "__main__":
