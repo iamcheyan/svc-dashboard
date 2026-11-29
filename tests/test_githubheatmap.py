@@ -26,6 +26,8 @@ class GitHubCalendarTest(unittest.TestCase):
         year=heat.datetime.now(heat.timezone.utc).year
         user={'contributionsCollection':{'contributionCalendar':calendar}}
         user.update({f'y{y}':{'contributionCalendar':calendar} for y in range(year-2,year+1)})
+        user.update({f"c{y}q{q}": {"commitContributionsByRepository": []}
+                     for y in range(year-2, year+1) for q in range(1,5)})
         response={'data':{'user':user}}
         with tempfile.TemporaryDirectory() as tmp,patch.object(heat,'PATH',Path(tmp)/'calendar.json'),patch.object(heat.subprocess,'check_output',return_value=json.dumps(response).encode()):
             result=heat.collect(force=True)

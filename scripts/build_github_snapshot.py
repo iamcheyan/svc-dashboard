@@ -10,13 +10,15 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from scripts.collect_public_activity import collect as collect_activity
+from svcdash.config import github_repository
 
 
 def main():
     if os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('RUNNER_ENVIRONMENT') != 'github-hosted':
         raise SystemExit('GitHub snapshots must be built by GitHub-hosted Actions.')
 
-    activity = collect_activity(os.environ.get('SVC_GITHUB_LOGIN', 'iamcheyan'))
+    owner, _ = github_repository()
+    activity = collect_activity(os.environ.get('SVC_GITHUB_LOGIN', owner))
     from svcdash.githubheatmap import collect as collect_heatmap, _read_local_snapshot as read_heatmap
     from svcdash.pullrequests import collect as collect_prs, _read_local_snapshot as read_prs
 
@@ -29,7 +31,7 @@ def main():
         "activity": activity,
         "githubContributions": read_heatmap(),
         "pullrequests": read_prs(public=True),
-        "chezmoiIssues": {"ok": False, "repo": "iamcheyan/chezmoi",
+        "chezmoiIssues": {"ok": False, "repo": f"{owner}/chezmoi",
                            "updated_at": time.time(), "items": [],
                            "error": "private_repository_unavailable"},
     }

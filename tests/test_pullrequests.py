@@ -23,13 +23,27 @@ class PullRequestsTest(unittest.TestCase):
 
     def test_failure_preserves_snapshot_and_public_excludes_private(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(pr,'PATH',Path(tmp)/'prs.json'):
-            pr.PATH.write_text(json.dumps({'ok':True,'updated_at':1,'items':[{'private':True},{'private':False}]}))
+            pr.PATH.write_text(json.dumps({'ok':True,'updated_at':1,'items':[{'private':True},{'private':False},{}]}))
             with patch.object(pr.subprocess,'check_output',side_effect=TimeoutError):
                 result=pr.collect(True)
-            self.assertEqual(len(result['items']),2)
+            self.assertEqual(len(result['items']),3)
             self.assertEqual(result['updated_at'],1)
             self.assertTrue(result['stale'])
-            self.assertEqual(len(pr.read_snapshot(public=True)['items']),1)
+            with patch('svcdash.github_snapshots.read_snapshot', return_value={
+                'ok': True, 'pullrequests': {'ok': False, 'error': 'sync_failed'},
+            }):
+                public = pr.read_snapshot()
+            self.assertTrue(public['ok'])
+            self.assertTrue(public['stale'])
+            self.assertEqual(public['items'], [{'private': False}])
+
+    def test_public_remote_fallback_requires_explicit_visibility(self):
+        with patch.object(pr, '_read_local_snapshot', return_value={'ok': False}), patch(
+            'svcdash.github_snapshots.read_snapshot', return_value={'ok': True, 'pullrequests': {
+                'ok': True, 'updated_at': 1, 'items': [{'private': False}, {'private': True}, {}],
+            }},
+        ):
+            self.assertEqual(pr.read_snapshot()['items'], [{'private': False}])
 
 
 if __name__=='__main__': unittest.main()

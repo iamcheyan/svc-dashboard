@@ -15,11 +15,11 @@ NOW = datetime.fromisoformat(STAMP).timestamp()
 
 
 def repo(name, **kw):
-    return {'name': name, 'full_name': 'iamcheyan/' + name, 'private': False,
+    return {'name': name, 'full_name': 'example-owner/' + name, 'private': False,
             'pushed_at': STAMP, **kw}
 
 
-def push(sha, ref='refs/heads/main', actor='iamcheyan', **kw):
+def push(sha, ref='refs/heads/main', actor='example-owner', **kw):
     return {'activity_type': 'push', 'ref': ref, 'timestamp': STAMP,
             'actor': {'login': actor}, 'after': sha, **kw}
 
@@ -45,26 +45,26 @@ class PublicActivityTest(unittest.TestCase):
 
         def get(path, **params):
             requests.append((path, params))
-            if path == '/users/iamcheyan/repos':
+            if path == '/users/' + 'example-owner' + '/repos':
                 return [repo('termtuck'), *blocked], False
-            if path == '/repos/iamcheyan/termtuck/activity':
+            if path == '/repos/example-owner/termtuck/activity':
                 if params['page'] == 1:
                     return [push('a' * 40, 'refs/heads/gh-pages'),
                             push('b' * 40, 'refs/heads/github-data')], True
                 return [push(sha, branch), push(sha, branch),
                         push('c' * 40, actor='github-actions[bot]'),
                         push('d' * 40, actor='other')], False
-            if path == '/repos/iamcheyan/termtuck/git/commits/' + sha:
+            if path == '/repos/example-owner/termtuck/git/commits/' + sha:
                 return {'message': 'Fix terminal paste\n\nDo not copy the body'}, False
             self.fail('Unexpected API request: ' + path)
 
-        data = activity.collect('iamcheyan', get=get, now=NOW)
+        data = activity.collect('example-owner', get=get, now=NOW)
         self.assertEqual(len(requests), 4)
         self.assertEqual(len(data['events']), 1)
         event = data['events'][0]
         self.assertEqual((event['branch'], event['gid'], event['subject'], event['ts']),
                          ('feature/trn', '6cd26a1', 'Fix terminal paste', NOW))
-        self.assertEqual(event['url'], f'https://github.com/iamcheyan/termtuck/commit/{sha}')
+        self.assertEqual(event['url'], f'https://github.com/example-owner/termtuck/commit/{sha}')
 
     def test_valid_empty_snapshot_stays_empty(self):
         with patch.object(github, 'read_snapshot', return_value={

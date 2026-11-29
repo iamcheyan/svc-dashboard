@@ -5,8 +5,10 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from svcdash.config import github_repository
 
-PUBLIC_URL = "https://raw.githubusercontent.com/iamcheyan/svc-dashboard/github-data/github-snapshots.json"
+_OWNER, _REPOSITORY = github_repository()
+PUBLIC_URL = f"https://raw.githubusercontent.com/{_OWNER}/{_REPOSITORY}/github-data/github-snapshots.json"
 URL = os.environ.get("SVC_GITHUB_SNAPSHOT_URL", PUBLIC_URL)
 CACHE_TTL = 60
 _cache = {"fetched_at": 0.0, "attempted_at": 0.0, "data": None}

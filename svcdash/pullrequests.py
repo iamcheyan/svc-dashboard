@@ -4,8 +4,9 @@ import os
 from pathlib import Path
 import subprocess
 import time
+from svcdash.config import SERVICE_HOME
 
-PATH = Path(os.environ.get('SVC_PR_CACHE', '/home/tetsuya/.cache/svc-dashboard/pullrequests.json'))
+PATH = Path(os.environ.get('SVC_PR_CACHE', SERVICE_HOME / '.cache/svc-dashboard/pullrequests.json'))
 QUERY = '''query($q:String!,$cursor:String){search(query:$q,type:ISSUE,first:20,after:$cursor){issueCount pageInfo{hasNextPage endCursor} nodes{... on PullRequest{number title url state isDraft updatedAt createdAt mergedAt reviewDecision mergeable additions deletions comments{totalCount} repository{nameWithOwner isPrivate owner{login}} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}'''
 
 
@@ -18,27 +19,35 @@ def classify(pr):
     return 'review'
 
 
+def _snapshot(data, public):
+    if not isinstance(data, dict) or data.get('ok') is not True:
+        return {'ok': False, 'items': [], 'error': 'unavailable'}
+    timestamp, items = data.get('updated_at'), data.get('items')
+    if not isinstance(timestamp, (int, float)) or not isinstance(items, list):
+        return {'ok': False, 'items': [], 'error': 'unavailable'}
+    return dict(data, items=[p for p in items if isinstance(p, dict) and
+                            (not public or p.get('private') is False)],
+                stale=bool(data.get('stale') or time.time() - timestamp > 900))
+
+
 def _read_local_snapshot(public=False):
     try:
         data = json.loads(PATH.read_text())
     except (OSError, ValueError):
         return {'ok': False, 'items': [], 'error': 'unavailable'}
-    if public:
-        data['items'] = [p for p in data.get('items', []) if not p.get('private')]
-    data['stale'] = time.time() - data.get('updated_at', 0) > 900
-    return data
+    return _snapshot(data, public)
 
 
-def read_snapshot(public=False):
+def read_snapshot(public=True):
+    local = _read_local_snapshot(public=public)
+    if local.get('ok') and not local['stale']:
+        return local
     from .github_snapshots import read_snapshot as read_github_snapshot
     remote = read_github_snapshot()
-    if remote.get('ok') is not True or 'pullrequests' not in remote:
-        return _read_local_snapshot(public=public)
-    data = dict(remote['pullrequests'])
-    if public:
-        data['items'] = [p for p in data.get('items', []) if not p.get('private')]
-    data['stale'] = time.time() - data.get('updated_at', 0) > 900
-    return data
+    data = _snapshot(remote.get('pullrequests'), public) if remote.get('ok') else {}
+    if data.get('ok') and data['updated_at'] > local.get('updated_at', 0):
+        return data
+    return local
 
 
 def collect(force=False):
@@ -51,13 +60,15 @@ def collect(force=False):
         login = os.environ.get('SVC_GITHUB_LOGIN') or gh(['api', 'user'])['login']
         items, cursor = [], None
         while True:
-            args = ['api', 'graphql', '-f', 'query='+QUERY, '-f', f'q=is:pr author:{login} -user:{login} sort:updated-desc']
+            args = ['api', 'graphql', '-f', 'query='+QUERY, '-f', f'q=is:pr is:public author:{login} -user:{login} sort:updated-desc']
             if cursor: args += ['-f', 'cursor='+cursor]
             response = gh(args)
             if response.get('errors'): raise ValueError('GitHub query failed')
             result = response['data']['search']
             for p in result['nodes']:
                 repo = p.pop('repository')
+                if repo.get('isPrivate') is not False:
+                    continue
                 commits = p.pop('commits')['nodes']
                 rollup = commits[-1]['commit'].get('statusCheckRollup') if commits else None
                 p.update(repo=repo['nameWithOwner'], private=repo['isPrivate'], ci=(rollup or {}).get('state'), comments=p['comments']['totalCount'])

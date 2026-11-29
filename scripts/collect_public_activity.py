@@ -46,8 +46,9 @@ def collect(owner, *, get=github_get, now=None):
     now = time.time() if now is None else now
     cutoff = now - WINDOW
     events = {}
+    repos_path = "/" + "/".join(("users", owner, "repos"))
     for page in range(1, 11):
-        repos, more = get(f'/users/{owner}/repos', type='owner', sort='pushed', direction='desc',
+        repos, more = get(repos_path, type='owner', sort='pushed', direction='desc',
                           per_page=100, page=page)
         if not isinstance(repos, list):
             raise ValueError('Invalid repository response')

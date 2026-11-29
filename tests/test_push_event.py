@@ -6,9 +6,11 @@ spec = importlib.util.spec_from_file_location('apply_push_event', pathlib.Path(_
 apply_push_event = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(apply_push_event)
 
+from svcdash.config import github_repository
+OWNER = github_repository()[0]
 
 def payload(**kw):
-    return {'repo': 'rime', 'sha': 'b' * 40, 'branch': 'main', 'actor': 'iamcheyan',
+    return {'repo': 'rime', 'sha': 'b' * 40, 'branch': 'main', 'actor': OWNER,
             'ts': 1000, 'message': 'fix: example\n\nbody', **kw}
 
 

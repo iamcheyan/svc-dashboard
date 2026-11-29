@@ -5,10 +5,12 @@ from pathlib import Path
 import subprocess
 import time
 from svcdash.privacy import sanitize_text
+from svcdash.config import SERVICE_HOME, github_repository
 
-REPO = 'iamcheyan/chezmoi'
-PATH = Path(os.environ.get('SVC_ISSUES_CACHE', '/home/tetsuya/.cache/svc-dashboard/chezmoi-issues.json'))
-QUERY = '''query($cursor:String){repository(owner:"iamcheyan",name:"chezmoi"){issues(first:20,after:$cursor,orderBy:{field:UPDATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{number title body url state stateReason createdAt updatedAt closedAt author{login} labels(first:100){nodes{name}} assignees(first:100){nodes{login}} milestone{title} comments(first:100){pageInfo{hasNextPage} nodes{body url createdAt updatedAt author{login}}}}}}}'''
+GITHUB_OWNER, _ = github_repository()
+REPO = f'{GITHUB_OWNER}/chezmoi'
+PATH = Path(os.environ.get('SVC_ISSUES_CACHE', SERVICE_HOME / '.cache/svc-dashboard/chezmoi-issues.json'))
+QUERY = '''query($owner:String!,$cursor:String){repository(owner:$owner,name:"chezmoi"){issues(first:20,after:$cursor,orderBy:{field:UPDATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{number title body url state stateReason createdAt updatedAt closedAt author{login} labels(first:100){nodes{name}} assignees(first:100){nodes{login}} milestone{title} comments(first:100){pageInfo{hasNextPage} nodes{body url createdAt updatedAt author{login}}}}}}}'''
 
 
 def _read_local_snapshot(public=False):
@@ -55,7 +57,7 @@ def collect(force=False):
     try:
         items, cursor = [], None
         while True:
-            args = ['api', 'graphql', '-f', 'query='+QUERY]
+            args = ['api', 'graphql', '-f', 'query='+QUERY, '-f', 'owner='+GITHUB_OWNER]
             if cursor: args += ['-f', 'cursor='+cursor]
             response = gh(args)
             if response.get('errors'): raise ValueError('GitHub query failed')
