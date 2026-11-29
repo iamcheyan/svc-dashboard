@@ -78,6 +78,7 @@ class MachineExportTest(unittest.TestCase):
             self.assertTrue(set(page).isdisjoint({'pullrequests', 'githubContributions', 'chezmoiIssues', 'thTasks', 'activity'}))
             self.assertEqual(page['goalsData']['events'], [])
             self.assertEqual(page['apiData']['services'][0]['cmdline'], red('cmd', lang))
+            self.assertFalse(page['magpieUsagePeriods']['today'].get('ok'))
             self.assertIn(red('term', lang), page['tmuxData']['panes'][0]['preview'][0])
             self.assertEqual(page['tl']['hosts']['lan'], '192.168.*.*')
         text = (self.dest / 'machine.json').read_text()

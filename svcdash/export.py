@@ -143,8 +143,14 @@ def _magpie_summary_from_native(snapshot):
     usage = snapshot.get("usage") or {}
     trace = snapshot.get("trace") or {}
     groups = snapshot.get("groups") or {}
+    def period_data(period):
+        value = usage.get(period) or usage.get("last:24h")
+        if not isinstance(value, dict):
+            return {"ok": False}
+        return dict(value, ok=value.get("ok", True))
     return {
-        "usage": {period: usage.get(period) or usage.get("last:24h") for period in ("today", "7d", "30d", "all")},
+        "usage": {period: period_data(period) for period in ("today", "7d", "30d", "all")},
+
         "routing": {"ok": True, "routes": trace.get("routes", []), "totals": trace.get("totals", {}),
                     "groups": groups.get("groups", []), "pools": groups.get("pools", []),
                     "fetched_at": trace.get("time")},

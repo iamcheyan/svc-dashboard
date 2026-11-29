@@ -89,6 +89,7 @@ async function loadStaticMachineSnapshot(force = false) {
   if (updated && BOOT.generatedAt) updated.textContent = new Date(BOOT.generatedAt * 1000).toLocaleString({zh:'zh-CN',en:'en-US',ja:'ja-JP'}[lang]);
   renderSys(BOOT.sysData || {});
   drawChart();
+  refreshHomeUsage(true);
   return page;
 }
 async function loadStaticMagpieSnapshot() {
@@ -6575,15 +6576,18 @@ async function refreshHomeQuotas(force = false) {
     renderHomeQuotas([], false);
   } finally { homeQuotaBusy = false; }
 }
-async function refreshHomeUsage() {
+let homeUsageForcePending = false;
+async function refreshHomeUsage(force = false) {
   startHomeRoutes();
   if (BOOT.static) {
     renderHomeQuotas(BOOT.homeQuotas, false);
   } else if (!document.hidden && (isMobile() ? page === 0 : curCat === 'home')) refreshHomeQuotas();
-  const target=$("hp-usage-kpis");if(!target || homeUsageBusy || Date.now()-homeUsageAt<15000)return;
+  const target=$("hp-usage-kpis");if(!target)return;
+  if(homeUsageBusy){if(force)homeUsageForcePending=true;return;}
+  if(!force && Date.now()-homeUsageAt<15000)return;
   homeUsageBusy=true;
   try {const d=await loadMagpieUsage('today');homeUsageAt=Date.now();target.innerHTML=d?.ok?magpieKpisHtml(d):`<div class="gempty">${escHtml(t('mp_not_running'))}</div>`;}
-  finally {homeUsageBusy=false;}
+  finally {homeUsageBusy=false;if(homeUsageForcePending){homeUsageForcePending=false;queueMicrotask(()=>refreshHomeUsage(true));}}
 }
 
 async function refreshAgentsPage() {
