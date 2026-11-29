@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="{{LANG}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0a0a">
+<script>/* 主题预置: 在 CSS 生效前落 data-theme, 防浅色偏好下闪深色(FOUC) */
+try{var _tm=localStorage.getItem("svc-theme");if(_tm==="dark"||_tm==="light")document.documentElement.setAttribute("data-theme",_tm)}catch(e){}</script>
+<script>/* 语言默认跟随系统；手动选择保存在本机。静态快照用并列语言页切换。 */
+(()=>{try{const langs=["zh","en","ja"],base=x=>String(x||"").toLowerCase().split("-")[0],valid=x=>langs.includes(x),q=new URLSearchParams(location.search),query=base(q.get("lang")),saved=localStorage.getItem("svc-lang"),device=base((navigator.languages&&navigator.languages[0])||navigator.language)||"zh",target=valid(query)?query:(valid(saved)?saved:(valid(device)?device:"zh"));if(document.documentElement.classList.contains("is-readonly")){const file=target==="zh"?"index.html":`index-${target}.html`,dir=location.pathname.endsWith("/")?location.pathname:location.pathname.slice(0,location.pathname.lastIndexOf("/")+1),path=dir+file;if(location.pathname!==path)location.replace(path+location.search+location.hash)}else if(!query&&valid(saved)){q.set("lang",saved);location.replace(location.pathname+"?"+q.toString()+location.hash)}}catch(e){}})();</script>
+<title>Mikata · {{HOSTNAME}}</title>
+<link rel="icon" href='data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="%23141519"/><path d="M9 16C12.2 11.2 19.8 11.2 23 16M9 16C12.2 20.8 19.8 20.8 23 16" stroke="%23F4F0E6" stroke-width="2.4" fill="none" stroke-linecap="round"/><circle cx="16" cy="16" r="3" fill="%23E2604C"/></svg>'>
+<link rel="stylesheet" href="/static/app.css?v=f030ef4fe89c">
+<svg style="display:none;" aria-hidden="true">
+  <defs>
+    <path id="bird" fill="currentColor" fill-rule="evenodd" d="M1.5 5.5C1.3 5.7 1.2 6.5 1.2 6.9C1.2 6.9 1.2 7 1.2 7.1C1.1 7.4 1.3 8 1.4 8.3C1.4 8.4 1.5 8.5 1.5 8.7C1.5 8.9 1.7 9 1.8 9.3C2.2 9.9 2.2 10 2.3 10.1C2.4 10.2 2.5 10.3 2.6 10.5C2.8 10.8 3 11.1 3.2 11.3C3.3 11.3 3.4 11.6 3.6 11.8C3.8 12 4.1 12.4 4.2 12.5C4.7 13 5.2 13.7 5.4 13.9C6 14.5 6.5 15.1 6.7 15.3C6.7 15.4 6.9 15.5 6.9 15.7C7.3 15.9 7.7 16.5 7.9 16.8C7.9 16.8 8 16.9 8 16.9C8.1 16.9 8.2 17.2 8.2 17.3C8.2 17.3 8.1 17.2 8.1 17.1C7.9 16.9 7.9 16.9 7.6 16.6C7.5 16.5 7.4 16.5 7.4 16.3C7.2 16.2 6.7 15.7 6.3 15.2C6.1 15.1 6 14.9 6 14.9C5.9 14.8 5.7 14.7 5.7 14.6C5.6 14.5 5.4 14.3 5.3 14.2C5.1 14.1 4.9 13.8 4.7 13.5C4.5 13.3 4.2 13.1 4.1 12.9C4.1 12.9 3.8 12.7 3.8 12.5C3.5 12.3 3 11.8 2.8 11.4C1.8 10.5 0.9 9.6 0.7 9.6C0.6 9.7 0.6 9.8 0.5 10C0.5 10.1 0.6 10.2 0.5 10.3C0.5 10.4 0.6 10.5 0.6 10.6C0.5 10.7 0.5 10.9 0.6 11C0.5 11.1 0.6 11.4 0.6 11.5C0.9 12.9 1.3 13.8 2.8 14.9C2.9 15.1 3.3 15.3 3.4 15.4C3.4 15.5 3.6 15.6 3.7 15.7C4.2 16 6.4 17.8 7 18.4C7.4 18.8 7.4 18.8 7.5 18.9C7.6 19 7.7 19 7.7 19.1C7.7 19.2 7.8 19.2 7.9 19.2C7.9 19.3 8.1 19.4 8.1 19.5C8.2 19.6 8.2 19.7 8.3 19.7C8.3 19.7 8.3 19.7 8.2 19.7C8.2 19.6 8.1 19.6 8 19.6C7.9 19.5 7.9 19.4 7.8 19.4C7.7 19.3 7.6 19.2 7.6 19.2C7.6 19.1 7.5 19 7.3 18.9C7.2 18.9 6.9 18.6 6.7 18.4C6.1 17.8 4.5 16.6 3.5 16C3.4 15.8 3 15.6 2.9 15.5C2.6 15.3 1.5 14.6 0.9 14.3C0.7 14.1 0.6 14.1 0.6 14.2C0.5 14.5 0.8 15.9 0.9 16.1C0.9 16.2 1 16.2 0.9 16.3C1.2 16.8 1.9 17.6 2.7 18.3C2.8 18.5 4 19.2 4.7 19.5C6.2 20.5 6.6 20.7 7.4 21.5C8.2 22.2 8.7 22.7 9.3 23.6C9.5 24.1 9.9 24.4 10.3 25.3C10.4 25.5 10.5 25.8 10.5 25.8C10.7 25.8 10.8 25.7 11 25.4C11.6 25 11.9 24.6 12.3 24.3C12.8 24 13 23.8 13 23.7C13.1 23.7 13.1 23.8 13 24C12 24.8 11 26 10.2 26.9C10.1 27.1 9.9 27.5 9.7 27.7C9.5 27.8 9.4 28 9.4 28C9.4 28 9.3 28.3 9.1 28.5C8.6 29.2 7.7 30.8 7.7 30.9C7.7 31 7.8 31 8.3 30.8C9 30.4 9.5 30.2 10.4 30C11.7 29.6 12.5 29.6 11.6 30C10.5 30.2 9.7 30.6 9.2 31.2C8.8 31.7 8.8 31.7 9.3 31.7C10.1 31.8 10.9 31.9 11.6 32.2C12.8 32.7 13.5 33.1 15.5 34.8C16.4 35.5 17.3 36.2 17.8 36.4C17.9 36.5 18.1 36.7 18.2 36.8C19.1 37.3 21.2 38.1 22.3 38.3C22.4 38.3 22.7 38.3 22.8 38.3C22.8 38.5 23 38.5 23 38.5C23.1 38.5 23.2 38.5 23.3 38.5C23.6 38.6 25.9 38.6 26.1 38.5C26.2 38.5 26.3 38.5 26.4 38.5C26.5 38.5 26.6 38.5 26.7 38.3C26.7 38.3 27 38.3 27.1 38.3C28.3 38.1 30.2 37.3 31.4 36.7C31.5 36.7 31.7 36.4 31.8 36.4C32.2 36.2 33.2 35.4 33.4 35.2C34.2 34.5 35.5 33 35.8 32.6C35.8 32.5 36 32.2 36.1 32C36.4 31.8 36.6 31.4 36.6 31.2C36.7 31.1 36.8 30.9 36.9 30.8C37.2 30.4 37.5 29.6 37.7 29.2C37.7 29.1 37.8 28.7 37.9 28.7C38.1 28.5 38.4 27.1 38.5 26.8C39 25.2 39.1 23.7 39 22.4C39 22.2 38.9 21.9 38.9 21.8C38.9 21.7 38.9 21.6 38.9 21.4C38.6 20.5 38.5 19.9 38.2 19C37.9 18.5 37.5 17.5 37.3 17.2C37 16.8 36.8 15.8 36.8 15.2C36.8 13.8 37.7 12.7 39.6 12.2C40.1 12.1 41.3 11.8 42.1 11.7C43.5 11.5 43.5 11.5 43.4 11.3C42.9 10.7 40.9 9.9 39.2 9.7C37.9 9.5 38.1 9.5 37.6 9C37 8.6 36.4 8 36 7.9C36 7.8 35.8 7.8 35.7 7.7C35.1 7.3 34.2 7 33.1 6.9C32.6 6.7 31.6 6.9 31 7C29.6 7.3 28.3 8 27.3 9.2C26.7 9.8 26.2 10.8 25.7 11.7C25.5 12.1 24.8 13.4 24.7 13.7C24.6 13.9 24.5 14.1 24.1 14.7C23.5 15.7 22.1 16.9 20.6 17.8C20.5 18 20.3 18.2 20.1 18.3C19.7 18.5 19.4 18.8 19.1 19C18.9 19.1 18.7 19.3 18.5 19.4C18 19.8 17.2 20.3 17 20.5C16.9 20.5 16.8 20.6 16.7 20.7C16.3 20.8 16.1 20.9 16 20.9C15.5 20.8 14.9 20.5 14.2 20.2C13.7 19.8 12.7 18.9 12.4 18.6C12.3 18.5 12.2 18.4 12.1 18.2C11.9 18 11.2 17.1 11 16.6C10.9 16.5 10.8 16.4 10.7 16.3C10.7 16.2 10.6 16.1 10.6 15.9C10.5 15.9 10.4 15.7 10.4 15.6C10.3 15.5 10.2 15.2 10.1 15C10 14.8 9.8 14.4 9.7 14.2C9.6 14 9.5 13.7 9.4 13.6C9.4 13.4 9.3 13.2 9.2 13C9.2 12.8 9 12.6 9 12.5C8.9 12.3 8.7 12.1 8.7 12C8.7 12 8.5 11.7 8.5 11.7C8.3 11.2 8.2 10.9 7.5 10C6.4 8.3 4.2 6.4 2.7 5.8C2 5.5 1.6 5.4 1.5 5.5ZM28.4 16.7C29.2 16.9 29.7 17.2 29.9 17.7C30.1 18.2 30 18.9 29.6 19.4C29.2 19.9 28.2 20.9 27.6 21.2C26.8 21.7 25.3 22.4 24.2 22.7C23.9 22.8 23.6 22.9 23.5 22.9C22.8 23.2 20.7 23.7 19.6 24C19 24.2 18.4 24.3 18.1 24.4C17.9 24.4 16.1 24.9 15.3 25.1C14.6 25.2 14.7 25.1 15.7 23.6C16.4 22.7 18.5 20.6 19.4 19.9C20.8 18.8 21.4 18.4 23.2 17.6C23.8 17.4 25.6 16.8 25.9 16.8C25.9 16.8 26.3 16.8 26.6 16.7C26.8 16.7 28.2 16.7 28.4 16.7ZM30.4 20.2C30.5 20.3 30.6 20.6 30.6 20.7C31.7 23.1 33.4 24.6 35.6 25.3C36.1 25.5 36.7 25.7 37.2 25.8C37.7 25.8 37.8 25.9 37.8 26.1C37.7 26.2 37.7 26.3 37.7 26.5C37.7 26.6 37.7 26.8 37.6 27C37.4 28.5 36.8 29.9 36.1 31C36.1 31.2 35.9 31.4 35.9 31.6C35.7 31.9 35.2 32.6 34.7 33.3C32.6 35.6 29.7 37.3 26.6 37.8C26.5 37.8 26.3 37.9 26.2 37.9C25.8 37.9 23.7 37.9 23.3 37.9C23.2 37.9 23 37.8 22.9 37.8C21.1 37.6 19.3 36.8 18 35.7C17.7 35.4 17 34.7 16.8 34.5C16.3 33.8 16.1 33 16.3 32.5C16.5 31.8 16.8 31.6 17.9 31.1C19.1 30.5 19.4 30.4 20.2 30C21.4 29.4 23.2 28.4 23.9 27.9C23.9 27.8 24.2 27.7 24.5 27.6C26.3 26.3 28 24.6 28.9 22.9C29.5 22.2 29.7 21.6 29.9 20.7C30.1 20 30.2 19.9 30.4 20.2Z"/>
+  </defs>
+</svg>
+<header>
+  <!-- topbar: 左=品牌 Mikata(守护之眼纹 logo) · 服务器名(绿点=在线), 右=分类条+刷新。 -->
+  <h1 title="Mikata · {{T:title}}"><a class="h-home-link" href="./" aria-label="{{T:aria_back_home}}"><span class="h-logo" aria-hidden="true">{{ICO:mikata:23}}</span><span class="h-brand">Mikata</span></a><span class="h-sep" aria-hidden="true">·</span><span class="h-host"><span class="h-server" aria-hidden="true"></span>{{HOSTNAME}}</span></h1>
+  <span class="h-conn" id="conn-grid"></span>
+  <span class="meta" id="meta-line" hidden>
+    <span id="updated">{{UPDATED}}</span> <span id="count">{{COUNT}}</span>
+  </span>
+  <span class="spacer"></span>
+  <!-- 桌面端分类条(右上角): 概览/服务/Goal/管理; 移动端使用底部页签 -->
+  <nav id="catbar" aria-label="category"></nav>
+
+  <div class="lang-switch" id="lang-switch">
+    <button class="lang-trigger" id="lang-trigger" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="{{T:lang_label}}" title="{{T:lang_label}}">
+      <svg class="lang-globe" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.4"></circle><path d="M1.9 8h12.2M8 1.6c1.7 1.8 2.5 3.9 2.5 6.4s-.8 4.6-2.5 6.4C6.3 12.6 5.5 10.5 5.5 8s.8-4.6 2.5-6.4Z"></path></svg>
+      <span id="lang-current">AUTO</span><svg class="lang-chevron" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="m3 4.5 3 3 3-3"></path></svg>
+    </button>
+    <div class="lang-menu" id="lang-menu" role="menu" aria-label="{{T:lang_label}}" hidden>
+      <div class="lang-menu-title">{{T:lang_label}}</div>
+      <button class="lang-option" type="button" role="menuitemradio" data-lang-choice="auto"><span class="lang-option-main">{{T:lang_auto}}</span><span class="lang-option-detail">AUTO</span><span class="lang-check" aria-hidden="true">✓</span></button>
+      <button class="lang-option" type="button" role="menuitemradio" data-lang-choice="zh"><span class="lang-option-main">简体中文</span><span class="lang-option-detail">中文</span><span class="lang-check" aria-hidden="true">✓</span></button>
+      <button class="lang-option" type="button" role="menuitemradio" data-lang-choice="en"><span class="lang-option-main">English</span><span class="lang-option-detail">EN</span><span class="lang-check" aria-hidden="true">✓</span></button>
+      <button class="lang-option" type="button" role="menuitemradio" data-lang-choice="ja"><span class="lang-option-main">日本語</span><span class="lang-option-detail">日本語</span><span class="lang-check" aria-hidden="true">✓</span></button>
+    </div>
+  </div>
+
+  <button class="theme-toggle" id="theme-toggle" type="button" aria-label="{{T:theme_switch_dark}}" title="{{T:theme_switch_dark}}">
+    <svg class="theme-icon-sun" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.4"/><path d="M10 1.5v2M10 16.5v2M1.5 10h2M16.5 10h2M4 4l1.4 1.4m9.2 9.2L16 16m0-12-1.4 1.4m-9.2 9.2L4 16"/></svg>
+    <svg class="theme-icon-moon" viewBox="0 0 20 20" aria-hidden="true"><path d="M16.8 12.2A7.4 7.4 0 0 1 7.8 3.2a7.5 7.5 0 1 0 9 9Z"/></svg>
+  </button>
+
+  <span class="btn icon-btn" id="refresh" role="button" tabindex="0"
+        title="{{T:refresh_title}}" aria-label="{{T:refresh_title}}" aria-pressed="false">{{ICO:refresh:17}}<span class="ic-badge">{{ICO:lock:9}}</span></span>
+  {{HEADER_ENTRY}}
+</header>
+<div id="ptr-indicator" aria-hidden="true"><svg class="ptr-ring" viewBox="0 0 36 36"><circle cx="18" cy="18" r="16.5"/></svg><span class="ptr-core">{{ICO:refresh:18}}</span></div>
+<!-- 浮动玻璃刷新圆钮(移动端+桌面): topbar 滚出视口后由 IntersectionObserver 显示;
+     点击=刷新/长按=锁定自动刷新, 与 topbar 刷新钮同一状态 -->
+<span class="fab-refresh" id="fab-refresh" role="button" tabindex="0" hidden
+      title="{{T:refresh_title}}" aria-label="{{T:refresh_title}}" aria-pressed="false">{{ICO:refresh:20}}<span class="ic-badge">{{ICO:lock:9}}</span></span>
+<main>
+<div id="pages">
+<div class="hp-workbench" id="hp-workbench">
+  <div class="hp-main-col">
+    <section class="gpanel" id="hp-usage">
+      <div class="page-head">
+        <h2 class="title-with-icon">{{ICO:gauge:16}} {{T:hp_usage_today}}</h2>
+        <a class="hp-portal-jump" href="#cat=usage" data-nav="usage">{{T:hp_more}} {{ICO:chevron:12}}</a>
+      </div>
+      <div class="agent-kpi-grid mp-kpis" id="hp-usage-kpis"></div>
+    </section>
+
+    <div class="gpanel hp-side-card" id="chart-wrap">
+      <div class="page-head chart-heading">
+        <h2 class="title-with-icon">{{ICO:activity:16}} <span>{{T:chart_title}}</span></h2>
+        <span class="ghint" id="chart-win"></span>
+      </div>
+      <canvas id="chart" height="130" aria-label="{{T:chart_title}}"></canvas>
+      <div id="chart-tip" class="chart-hover-tip" role="tooltip" hidden></div>
+      <div id="chart-empty">{{T:chart_empty}}</div>
+    </div>
+
+    <section class="gpanel" id="hp-live-routing" aria-labelledby="hp-live-routing-title" hidden>
+      <div class="page-head">
+        <h2 id="hp-live-routing-title" class="title-with-icon">{{ICO:route_live:16}} {{T:agent_sub_routing}}</h2>
+        <a class="hp-portal-jump" href="#cat=agent&amp;atab=routing">{{T:hp_more}} {{ICO:chevron:12}}</a>
+      </div>
+      <div id="hp-live-routing-view" role="region" aria-labelledby="hp-live-routing-title"></div>
+    </section>
+
+    <section class="gpanel" id="hp-pr" aria-labelledby="hp-pr-title">
+      <div class="page-head"><h2 id="hp-pr-title" class="title-with-icon">{{ICO:pull_request:16}} {{T:hp_pr_title}}</h2>
+        <a class="hp-portal-jump" href="#cat=activity&amp;tab=prs">{{T:pr_title}} {{ICO:ext:12}}</a>
+      </div>
+      <div id="hp-pr-body"><p class="page-hint">{{T:a_loading}}</p></div>
+    </section>
+
+    <section class="gpanel" id="hp-github">
+      <div class="page-head">
+        <div class="hp-gh-head-left">
+          <h2 class="title-with-icon">{{ICO:github:16}} {{T:hp_github_title}}</h2>
+          <div class="hp-gh-years" id="hp-gh-years" aria-label="{{T:hp_github_title}}"></div>
+        </div>
+        <a class="hp-portal-jump" href="{{GITHUB_OWNER_URL}}" target="_blank" rel="noopener">GitHub {{ICO:ext:12}}</a>
+      </div>
+      <div id="hp-github-chart"></div>
+    </section>
+
+    <!-- PVE 虚拟机状态面板 (Windows11 / DEBIAN) - 完整保留 -->
+    <div class="hp-vms-grid" id="hp-vms-grid"></div>
+
+    <section id="act-repo-updates" aria-labelledby="act-repo-updates-title">
+      <div class="page-head act-repo-updates-head">
+        <div class="act-repo-heading-copy">
+          <h2 id="act-repo-updates-title" class="title-with-icon">{{ICO:folder:16}} {{T:act_recent_repositories}}</h2>
+          <span class="page-hint">{{T:act_recent_repositories_hint}}</span>
+        </div>
+        <button class="btn-repo-share hp-repo-share-trigger" data-repo-share="pushes" type="button" aria-haspopup="dialog" aria-controls="repo-share-dialog" title="{{T:repo_share_open_pushes}}">{{ICO:chart:13}} <span>{{T:repo_share_open}}</span></button>
+      </div>
+      <ul class="act-repo-list" id="act-repo-updates-list"><li class="gempty">{{T:a_loading}}</li></ul>
+    </section>
+
+    <!-- 首页活动摘要 -->
+    <section class="gpanel hp-activity-log-section" id="hp-activity-log">
+      <div class="page-head hp-act-head">
+        <div class="hp-act-title-wrap">
+          <h2 class="title-with-icon">{{ICO:logbook:16}} {{T:act_log_title}}</h2>
+          <span class="hp-act-count-hint" id="hp-act-count-hint"></span>
+        </div>
+        <div class="hp-act-filter-pills" id="hp-act-filter-pills" role="group" aria-label="{{T:act_log_title}}">
+          <button class="hp-act-pill active" data-filter="all" aria-pressed="true" type="button">{{T:act_all}}</button>
+          <button class="hp-act-pill" data-filter="pr" aria-pressed="false" type="button">PR</button>
+          <button class="hp-act-pill" data-filter="goal" aria-pressed="false" type="button">{{T:act_goals}}</button>
+          <button class="hp-act-pill" data-filter="github" aria-pressed="false" type="button">{{T:act_github}}</button>
+        </div>
+      </div>
+      <ul class="hp-activity-list" id="hp-activity-list" aria-label="{{T:act_log_title}}">
+        <li class="gempty">{{T:a_loading}}</li>
+      </ul>
+    </section>
+  </div>
+
+  <aside class="hp-side-col">
+    <!-- 概览里程碑总览卡片 -->
+    <div class="gpanel hp-side-card" id="hp-server-summary">
+      <div class="hp-side-card-head">
+        <div class="hp-server-total-title">
+          <span class="hp-server-ico">{{ICO:cpu:16}}</span>
+          <span class="hp-server-total-val" id="hp-server-uptime-val">--</span>
+        </div>
+        <span class="hp-server-online-badge"><span class="hp-pulse-dot"></span> {{T:total_online}}</span>
+      </div>
+      <div class="hp-server-sub-stats">
+        <div class="hp-server-sub-item"><span class="hp-server-sub-num" id="hp-total-svc-count">42</span> <span class="hp-server-sub-lbl">{{T:total_services}}</span></div>
+        <div class="hp-server-sub-item"><span class="hp-server-sub-num" id="hp-total-agent-count">12</span> <span class="hp-server-sub-lbl">{{T:total_agents}}</span></div>
+        <div class="hp-server-sub-item"><span class="hp-server-sub-num" id="hp-total-repo-count">135</span> <span class="hp-server-sub-lbl">{{T:total_repos}}</span></div>
+      </div>
+    </div>
+
+    <!-- 系统指标卡片条 -->
+    <div class="hp-resource-summary">
+      {{SYSBAR}}
+      <div id="hp-resource-sampled" class="hp-resource-sampled" hidden></div>
+    </div>
+
+    <section class="gpanel hp-side-card" id="hp-quotas" aria-labelledby="hp-quotas-title">
+      <div class="page-head">
+        <h2 id="hp-quotas-title" class="title-with-icon">{{ICO:gauge:16}} <span>{{T:hp_quota_title}}</span></h2>
+        <a class="hp-portal-jump" href="#cat=usage&amp;utab=magpie-usage">{{T:hp_more}} {{ICO:chevron:12}}</a>
+      </div>
+      <ul class="hp-quota-list" id="hp-quota-list"><li class="gempty">{{T:a_loading}}</li></ul>
+      <p class="page-hint hp-quota-note" id="hp-quota-note"></p>
+    </section>
+
+    <!-- 当月日历卡片 (11/2026) -->
+    <div class="gpanel hp-side-card hp-month-cal" id="hp-month-cal">
+      <div class="hp-cal-head">
+        <div class="hp-cal-title title-with-icon">{{ICO:calendar:15}} <strong id="hp-cal-month-title">11/2026</strong> <span class="hp-cal-sub">{{T:cal_daily_activity}}</span></div>
+      </div>
+      <div class="hp-cal-weekdays">
+        <span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span>
+      </div>
+      <div class="hp-cal-grid" id="hp-cal-grid"></div>
+    </div>
+
+    <section class="hp-repo-rank" aria-labelledby="hp-repo-rank-title">
+      <div class="hp-repo-rank-head">
+        <div><h2 id="hp-repo-rank-title" class="title-with-icon">{{ICO:folder:15}} {{T:hp_repo_rank_title}}</h2>
+          <p class="page-hint">{{T:hp_pr_period}} · {{T:hp_repo_rank_commits}}</p></div>
+        <button class="btn-repo-share hp-repo-share-trigger" data-repo-share="commits" type="button" aria-haspopup="dialog" aria-controls="repo-share-dialog" title="{{T:repo_share_open_commits}}">{{ICO:chart:13}} {{T:repo_share_open}}</button>
+      </div>
+      <div id="hp-repo-rank-list"><p class="page-hint">{{T:a_loading}}</p></div>
+    </section>
+    <section class="hp-repo-rank" aria-labelledby="hp-upstream-rank-title">
+      <div class="hp-repo-rank-head">
+        <div><h2 id="hp-upstream-rank-title" class="title-with-icon">{{ICO:upstream_rank:15}} {{T:hp_upstream_rank_title}}</h2>
+          <p class="page-hint">{{T:hp_pr_period}} · {{T:hp_upstream_rank_prs}}</p></div>
+        <button class="btn-repo-share hp-repo-share-trigger" data-repo-share="prs" type="button" aria-haspopup="dialog" aria-controls="repo-share-dialog" title="{{T:repo_share_open_prs}}">{{ICO:chart:13}} {{T:repo_share_open}}</button>
+      </div>
+      <div id="hp-upstream-rank-list"><p class="page-hint">{{T:a_loading}}</p></div>
+    </section>
+
+  </aside>
+</div>
+<dialog id="repo-share-dialog" class="repo-share-dialog" aria-labelledby="repo-share-title">
+  <div class="repo-share-head">
+    <div><h2 id="repo-share-title">{{T:repo_share_title}}</h2><p id="repo-share-hint">{{T:repo_share_hint}}</p></div>
+    <button id="repo-share-close" class="btn-repo-share-close" type="button" aria-label="{{T:m_close}}">×</button>
+  </div>
+  <div class="repo-share-layout">
+    <svg id="repo-share-chart" class="repo-share-chart" viewBox="0 0 100 100" role="img" aria-label="{{T:repo_share_title}}"></svg>
+    <div class="repo-share-side"><div id="repo-share-detail" class="repo-share-detail" role="status" aria-live="polite"></div><ol id="repo-share-legend" class="repo-share-legend"></ol></div>
+  </div>
+</dialog>
+{{TOOLCHIPS}}
+{{GOALS_PANEL}}
+<div class="gpanel" id="activity-page" hidden>
+  <div class="page-head">
+    <div class="page-head-main">
+      <h2 class="title-with-icon">{{ICO:timeline:16}} <span>{{T:act_title}}</span></h2>
+      <span class="page-hint">{{T:act_hint}}</span>
+    </div>
+  </div>
+  <nav class="page-subnav" id="activity-subnav">
+    <button type="button" class="page-subnav-btn active" data-acttab="feed">{{ICO:activity:13}} {{T:pr_feed}}</button>
+    <button type="button" class="page-subnav-btn" data-acttab="prs">{{ICO:branch:13}} {{T:pr_title}}</button>
+    <button type="button" class="page-subnav-btn" data-acttab="tasks">{{ICO:ok:13}} {{T:nav_tasks}}</button>
+  </nav>
+  <section id="pr-panel" hidden></section>
+  <section id="activity-tasks" hidden></section>
+  <div class="filters act-filters" id="act-filters">
+    <span class="chip active" data-af="all" role="button" tabindex="0">{{T:act_all}} <span id="n-act-all"></span></span>
+    <span class="chip" data-af="commit" role="button" tabindex="0">{{T:act_commits}} <span id="n-act-commit"></span></span>
+    <span class="chip" data-af="img" role="button" tabindex="0">{{ICO:img:13}} {{T:act_filter_img}} <span id="n-act-img"></span></span>
+    <span class="chip" data-af="github" role="button" tabindex="0">{{T:act_github}} <span id="n-act-github"></span></span>
+    <span class="chip" data-af="local" role="button" tabindex="0">{{T:act_local}} <span id="n-act-local"></span></span>
+    <span class="chip" data-af="done" role="button" tabindex="0">{{T:act_goals}} <span id="n-act-done"></span></span>
+    <span class="chip" data-af="watchdog" role="button" tabindex="0">{{T:act_watchdog}} <span id="n-act-watchdog"></span></span>
+    <span class="chip act-auto-publish-toggle" id="act-auto-publish-toggle" role="button" tabindex="0">{{T:act_show_auto}}</span>
+  </div>
+  <div id="activity-body"><div class="gempty">{{T:a_loading}}</div></div>
+</div>
+<div class="gpanel app-page" id="svc-page" hidden>
+<div class="page-head" id="svc-head">
+  <div class="page-head-main">
+    <h2 class="title-with-icon">{{ICO:server:16}} <span>{{T:tab_svc}}</span></h2>
+    <span class="page-hint">{{T:svc_page_hint}}</span>
+  </div>
+  <div class="page-head-actions" id="svc-manage-tools" hidden><button class="btn" type="button" data-svc-mode="manage">{{T:svc_tab_manage}}</button><button class="btn" type="button" data-svc-mode="watchdog">{{T:chip_watchdog}}</button></div>
+</div>
+<div class="page-subnav" id="svc-subnav" aria-label="{{T:tab_svc}}">
+  <button class="page-subnav-btn active" data-sv="svc" type="button">{{ICO:server:13}} {{T:tab_svc}}</button>
+  <button class="page-subnav-btn" data-sv="manage" type="button">{{ICO:tool:13}} {{T:svc_tab_manage}}</button>
+  <button class="page-subnav-btn" data-sv="network" type="button">{{ICO:network:13}} {{T:svc_tab_network}}</button>
+  <button class="page-subnav-btn" data-sv="cron" type="button">{{ICO:clock:13}} {{T:tl_cron_title}}</button>
+  <button class="page-subnav-btn" data-sv="logs" type="button">{{ICO:doc:13}} {{T:svc_tab_logs}}</button>
+</div>
+<div id="filters" class="svc-toolbar">
+  <div class="svc-search-row"><input id="svc-search" type="search" placeholder="{{T:svc_search}}" aria-label="{{T:svc_search}}" autocomplete="off">
+    <button class="btn" id="svc-refresh" type="button">{{ICO:retry:13}} {{T:refresh}}</button></div>
+  <div class="filters svc-types">
+    <button class="chip" data-f="user" type="button">{{T:chip_user}} <span id="n-user"></span></button>
+    <button class="chip" data-f="web" type="button">{{T:chip_web}} <span id="n-web"></span></button>
+    <button class="chip" data-f="docker" type="button">{{T:chip_docker}} <span id="n-docker"></span></button>
+    <button class="chip" data-f="system" type="button">{{T:chip_system}} <span id="n-system"></span></button>
+    <button class="chip" data-f="paused" type="button">{{T:svc_paused}} <span id="n-paused"></span></button>
+    <button class="chip" data-f="all" type="button">{{T:chip_all}} <span id="n-all"></span></button>
+  </div>
+  <div class="svc-list-meta"><span id="svc-list-summary"></span><div class="svc-sort" aria-label="{{T:svc_sort}}"><button type="button" class="active" data-svc-sort="port">{{T:svc_sort_port}}</button><button type="button" data-svc-sort="memory">{{T:svc_sort_mem}}</button></div></div>
+</div>
+<div class="svc-panel" id="network-page" hidden>
+  <div class="page-head ts-header">
+    <div class="page-head-main">
+      <h2 class="title-with-icon">{{ICO:network:16}} <span>{{T:ts_title}}</span></h2>
+      <span class="page-hint">{{T:ts_hint}}</span>
+    </div>
+    <div class="page-head-actions ts-header-actions">
+      <button class="btn-ts-action" id="btn-ts-netcheck" title="{{T:ts_netcheck}}">
+        {{ICO:activity:13}} <span>{{T:ts_netcheck}}</span>
+      </button>
+      <button class="btn-ts-action" id="btn-ts-refresh" title="{{T:refresh}}">
+        {{ICO:retry:13}} <span>{{T:refresh}}</span>
+      </button>
+    </div>
+  </div>
+  <div id="ts-netcheck-card" class="ts-netcheck-panel" hidden></div>
+  <div id="ts-self-card" class="ts-card ts-self-card"></div>
+  <div class="ts-section" id="ts-serve-section">
+    <div class="ts-sec-title">{{ICO:ext:14}} <span>{{T:ts_serve}}</span> <span class="ghint" id="ts-serve-count"></span></div>
+    <div class="ts-serve-grid" id="ts-serve-grid"></div>
+  </div>
+  <div class="ts-section" id="ts-peers-section">
+    <div class="ts-sec-title">{{ICO:network:14}} <span>{{T:ts_peers}}</span> <span class="ghint" id="ts-peers-count"></span></div>
+    <div class="ts-peers-list" id="ts-peers-list"><div class="gempty">{{T:a_loading}}</div></div>
+  </div>
+</div>
+<div id="tasks" hidden></div>
+<section class="svc-panel" id="logpage" hidden>
+  <div class="page-head"><div class="page-head-main"><h2 class="title-with-icon">{{ICO:doc:16}} <span>{{T:syslog_title}}</span></h2><span class="page-hint">{{T:syslog_hint}}</span></div>
+    <div class="page-head-actions"><select id="syslog-priority" class="btn" aria-label="{{T:syslog_priority}}"><option value="">{{T:syslog_all}}</option><option value="0">{{T:syslog_emergency}}</option><option value="1">{{T:syslog_alert}}</option><option value="2">{{T:syslog_critical}}</option><option value="3">{{T:syslog_error}}</option><option value="4">{{T:syslog_warning}}</option><option value="5">{{T:syslog_notice}}</option><option value="6">{{T:syslog_info}}</option><option value="7">{{T:syslog_debug}}</option></select><button class="btn" id="syslog-refresh" type="button">{{ICO:retry:13}} {{T:refresh}}</button></div>
+  </div>
+  <div id="logbody" aria-live="polite"></div>
+</section>
+<div class="svc-panel" id="svc-panel">
+<table id="svc">
+  <thead><tr>
+    <th>{{T:th_svc}}</th><th>{{T:th_port}}</th><th>{{T:th_res}}</th><th>{{T:g_detail}}</th>
+  </tr></thead>
+  <tbody>
+<!--TABLE-->
+  </tbody>
+</table>
+</div>
+<div class="svc-panel" id="cron-panel">
+  <h2 class="title-with-icon">{{ICO:clock:16}} {{T:tl_cron_title}} <span class="ghint" id="cron-count"></span></h2>
+  <table id="cron">
+    <thead><tr>
+      <th>{{T:t_task}}</th><th>{{T:t_cycle}}</th><th>{{T:t_source}}</th>
+    </tr></thead>
+    <tbody id="tl-cron-body"></tbody>
+  </table>
+</div>
+</div>
+<div class="gpanel" id="agents-page" hidden>
+  <div class="page-head agent-header">
+    <div class="page-head-main">
+      <h2 class="title-with-icon">{{ICO:bot:16}} <span>{{T:agent_hub_title}}</span></h2>
+      <span class="page-hint">{{T:agent_hub_hint}}</span>
+    </div>
+    <div class="page-head-actions agent-header-actions">
+      <button class="btn-agent-top" id="btn-refresh-quota" title="{{T:refresh}}">
+        {{ICO:retry:13}} <span>{{T:refresh}}</span>
+      </button>
+    </div>
+  </div>
+  <div class="agent-subnav" id="agent-subnav">
+    <button class="agent-subnav-btn active" id="btn-atab-routing" data-atab="routing" type="button">
+      {{ICO:branch:13}} <span>{{T:agent_sub_routing}}</span>
+    </button>
+    <button class="agent-subnav-btn" id="btn-atab-groups" data-atab="groups" type="button">
+      {{ICO:branch:13}} <span>{{T:agent_sub_groups}}</span>
+    </button>
+    <button class="agent-subnav-btn" id="btn-atab-providers" data-atab="providers" type="button">
+      {{ICO:box:13}} <span>{{T:agent_sub_providers}}</span>
+    </button>
+    <button class="agent-subnav-btn" id="btn-atab-runtimes" data-atab="runtimes" type="button">
+      {{ICO:bolt:13}} <span>{{T:agent_sub_runtimes}}</span>
+    </button>
+  </div>
+  <div id="agent-view-routing"></div>
+  <div id="agent-view-groups" hidden></div>
+  <div id="agent-view-providers" hidden>
+    <div class="mp-pv-card-panel">
+      <div class="mp-pv-table" id="mp-providers-list"></div>
+    </div>
+  </div>
+  <div id="agent-view-runtimes" hidden>
+    <div class="agent-kpi-grid" id="agent-kpis"></div>
+    <div id="agent-low-quota-wrap" hidden></div>
+    <div class="filters agent-filters" id="agent-filters">
+      <span class="chip active" data-rtf="all" role="button" tabindex="0">{{T:rt_f_all}} <span id="n-rtf-all"></span></span>
+      <span class="chip" data-rtf="run" role="button" tabindex="0"><span class="agent-status-dot on"></span> {{T:rt_f_run}} <span id="n-rtf-run"></span></span>
+      <span class="chip" data-rtf="tasks" role="button" tabindex="0">{{ICO:terminal:13}} {{T:rt_f_tasks}} <span id="n-rtf-tasks"></span></span>
+      <span class="chip" data-rtf="quota" role="button" tabindex="0">{{ICO:gauge:13}} {{T:rt_f_quota}} <span id="n-rtf-quota"></span></span>
+      <span class="chip" data-rtf="none" role="button" tabindex="0">{{T:rt_f_none}} <span id="n-rtf-none"></span></span>
+    </div>
+    <div id="agent-cards-container"><div class="gempty">{{T:a_loading}}</div></div>
+    <div id="agent-models-section"></div>
+    <div id="agent-env-section"></div>
+  </div>
+</div>
+<section class="gpanel" id="usage-page" hidden>
+  <div class="page-head"><div><h2 class="title-with-icon">{{ICO:chart:16}} {{T:tab_usage}}</h2><span class="page-hint">{{T:usage_hint}}</span></div><div class="page-head-actions"><button class="btn-agent-top" id="btn-refresh-usage" type="button">{{ICO:retry:13}} {{T:refresh}}</button></div></div>
+  <div class="page-subnav agent-subnav" id="usage-subnav">
+    <button class="agent-subnav-btn" data-utab="magpie-usage" type="button">{{ICO:chart:13}} <span>{{T:agent_sub_magpie_usage}}</span></button>
+    <button class="agent-subnav-btn" id="btn-atab-usage" data-utab="usage" type="button">
+      {{ICO:chart:13}} <span>{{T:agent_sub_usage}}</span>
+    </button>
+  </div>
+  <div id="agent-view-usage" hidden>
+    <div class="mp-period-bar">
+      <div class="filters mp-period-filters" id="mp-period-filters">
+        <span class="chip active" data-mpp="today" role="button" tabindex="0">{{T:mp_period_today}}</span>
+        <span class="chip" data-mpp="7d" role="button" tabindex="0">{{T:mp_period_7d}}</span>
+        <span class="chip" data-mpp="30d" role="button" tabindex="0">{{T:mp_period_30d}}</span>
+        <span class="chip" data-mpp="all" role="button" tabindex="0">{{T:mp_period_all}}</span>
+      </div>
+      <div class="mp-toolbar-right">
+        <a class="mp-tool-btn mp-portal-link" id="mp-btn-open-console" href="#" target="_blank" rel="noopener" hidden>
+          {{ICO:ext:12}} <span>{{T:mp_open_console}}</span>
+        </a>
+        <button class="mp-tool-btn" id="mp-btn-mask" type="button" title="{{T:mp_mask_toggle}}">
+          {{ICO:lock:12}} <span id="mp-mask-label">{{T:mp_mask_toggle}}</span>
+        </button>
+        <div class="mp-period-fresh" id="mp-fresh-time"></div>
+      </div>
+    </div>
+    <div class="agent-kpi-grid mp-kpis" id="mp-kpis"></div>
+    <div class="mp-chart-card" id="mp-chart-card">
+      <div class="mp-card-header">
+        <h4>{{ICO:chart:14}} <span id="mp-trend-title">{{T:mp_trend_title}}</span></h4>
+        <span class="mp-chart-sub" id="mp-chart-summary"></span>
+      </div>
+      <div class="mp-timeline-chart" id="mp-timeline-chart"></div>
+    </div>
+    <div class="mp-grid-columns">
+      <div class="mp-column-card">
+        <div class="mp-card-header">
+          <h4>{{ICO:bolt:14}} <span>{{T:mp_agent_ranking}}</span></h4>
+        </div>
+        <div class="mp-list" id="mp-agents-list"></div>
+      </div>
+      <div class="mp-column-card">
+        <div class="mp-card-header">
+          <h4>{{ICO:spark:14}} <span>{{T:mp_model_ranking}}</span></h4>
+        </div>
+        <div class="mp-list" id="mp-models-list"></div>
+      </div>
+    </div>
+    <div class="mp-column-card mp-accounts-card" id="mp-accounts-card">
+      <div class="mp-card-header">
+        <h4>{{ICO:user:14}} <span>{{T:mp_account_pool}}</span></h4>
+      </div>
+      <div class="mp-accounts-grid" id="mp-accounts-grid"></div>
+    </div>
+  </div>
+  <div id="agent-view-magpie-usage" hidden></div>
+</section>
+<section id="extensions-page" class="gpanel" hidden>
+  <div class="page-head"><div><h2 class="title-with-icon">{{ICO:box:16}} <span>{{T:tab_extensions}}</span></h2><p class="page-hint">{{T:extensions_hint}}</p></div>
+  <button id="extensions-refresh" class="btn" type="button">{{ICO:retry:13}} {{T:refresh}}</button></div>
+  <nav id="extensions-subnav" class="page-subnav" role="tablist" aria-label="{{T:tab_extensions}}">
+    <button id="extensions-tab-nodes" class="page-subnav-btn active" type="button" role="tab" aria-selected="true" aria-controls="extensions-view-nodes" data-ext-tab="nodes">{{ICO:server:13}} {{T:extensions_nodes}}</button>
+    <button id="extensions-tab-mcp" class="page-subnav-btn" type="button" role="tab" aria-selected="false" aria-controls="extensions-view-mcp" data-ext-tab="mcp" tabindex="-1">{{ICO:tool:13}} MCP</button>
+    <button id="extensions-tab-skills" class="page-subnav-btn" type="button" role="tab" aria-selected="false" aria-controls="extensions-view-skills" data-ext-tab="skills" tabindex="-1">{{ICO:spark:13}} Skills</button>
+  </nav>
+  <div id="extensions-view-nodes" role="tabpanel" aria-labelledby="extensions-tab-nodes">
+    <p id="extensions-status" class="page-hint" role="status"></p><div id="extensions-nodes"></div>
+  </div>
+  <div id="extensions-view-mcp" role="tabpanel" aria-labelledby="extensions-tab-mcp" hidden></div>
+  <div id="extensions-view-skills" role="tabpanel" aria-labelledby="extensions-tab-skills" hidden></div>
+</section>
+</div>
+<footer class="site-footer" aria-label="{{T:title}}">
+  <span class="site-footer-brand">Mikata</span>
+  <span class="site-footer-meta"><a href="{{GITHUB_REPO_URL}}" target="_blank" rel="noopener">GitHub</a><span id="footer-updated"></span></span>
+</footer>
+</main>
+<nav id="tabbar" aria-label="{{T:title}}">
+  <span class="tab" data-p="0" role="button" tabindex="0" aria-label="{{T:tab_home}}">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 8.5 8 3l6 5.5V14H9.5v-4h-5v4H2z"/></svg><span class="tlabel">{{T:tab_home}}</span><span class="tbadge-dot" id="tab-alert-badge" hidden></span></span>
+  <span class="tab" data-p="1" role="button" tabindex="0" aria-label="{{T:tab_activity}}">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M1.5 8.5h3l2.2-5.5 3 10.5 2-6.5h2.8"/></svg><span class="tlabel">{{T:tab_activity}}</span></span>
+  <span class="tab" data-p="2" role="button" tabindex="0" aria-label="{{T:tab_agent}}">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="4" width="10" height="9" rx="2"/><circle cx="6" cy="8.5" r="1" fill="currentColor"/><circle cx="10" cy="8.5" r="1" fill="currentColor"/><path d="M8 1.5v2.5M6 1.5h4M5 11h6"/></svg><span class="tlabel">{{T:tab_agent}}</span></span>
+  <span class="tab" data-p="3" role="button" tabindex="0" aria-label="{{T:tab_usage}}">{{ICO:chart:16}}<span class="tlabel">{{T:tab_usage}}</span></span>
+  <button class="tab" data-p="4" type="button" aria-label="{{T:tab_extensions}}">{{ICO:box:16}}<span class="tlabel">{{T:tab_extensions}}</span></button>
+</nav>
+<div class="ui-modal" id="ui-modal" hidden role="presentation">
+  <div class="ui-dialog" role="dialog" aria-modal="true" aria-labelledby="ui-dialog-title">
+    <div class="ui-dialog-title" id="ui-dialog-title">{{ICO:warn:17}} <span>{{T:m_confirm_title}}</span></div>
+    <div class="ui-dialog-msg" id="ui-dialog-msg"></div>
+    <div class="ui-dialog-actions"><span class="ui-action" id="ui-cancel" role="button" tabindex="0">{{T:m_cancel}}</span><span class="ui-action primary" id="ui-ok" role="button" tabindex="0">{{T:m_ok}}</span></div>
+  </div>
+</div>
+<div class="ui-notice" id="ui-notice" hidden role="status"></div>
+
+<!-- AI 一键清理日志弹层: 实时滚动 agent 输出 -->
+<div class="ui-modal aiclean-modal" id="aiclean-modal" hidden role="presentation">
+  <div class="aiclean-dialog" role="dialog" aria-modal="true">
+    <div class="aiclean-title">{{ICO:trash:17}} <span>{{T:tl_aiclean_title}}</span>
+      <span class="aiclean-st" id="aiclean-modal-st"></span>
+      <span class="spacer"></span>
+      <span class="ui-action" id="aiclean-modal-close" role="button" tabindex="0">✕</span></div>
+    <pre class="aiclean-log" id="aiclean-modal-log">…</pre>
+    <div class="aiclean-actions"><span class="ui-action primary" id="aiclean-modal-rerun" role="button" tabindex="0" hidden>{{T:tl_aiclean_rerun}}</span></div>
+  </div>
+</div>
+<div class="traj-sheet" id="traj-view" hidden>
+  <div class="traj-top">
+    <span class="traj-iconbtn" id="traj-back" role="button" tabindex="0" aria-label="{{T:m_close}}">{{ICO:back:20}}</span>
+    <div class="traj-title"><span class="traj-name" id="traj-name"></span><span class="traj-sub" id="traj-sub"></span></div>
+  </div>
+  <div class="traj-stripwrap">
+    <div class="traj-strip" id="traj-strip"></div>
+    <div class="traj-days" id="traj-days"></div>
+  </div>
+  <div class="traj-legend" id="traj-legend"></div>
+  <div class="traj-filter" id="traj-filter" hidden></div>
+  <div class="traj-body" id="traj-body"></div>
+</div>
+<!-- Agent 详情全屏滑层 / 面板 -->
+<div class="agent-sheet" id="agent-detail-sheet" hidden>
+  <div class="agent-sheet-top">
+    <span class="traj-iconbtn" id="agent-sheet-back" role="button" tabindex="0" aria-label="{{T:m_close}}">{{ICO:back:20}}</span>
+    <div class="agent-sheet-title-wrap">
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span class="agent-status-dot" id="agent-sheet-dot"></span>
+        <h2 class="agent-sheet-title title-with-icon">{{ICO:agent_detail:16}} <span id="agent-sheet-title">Agent</span></h2>
+        <span class="agent-pill" id="agent-sheet-pill"></span>
+      </div>
+      <span class="agent-sheet-sub" id="agent-sheet-sub"></span>
+    </div>
+  </div>
+  <div class="agent-sheet-nav" id="agent-sheet-nav">
+    <span class="chip active" data-adtab="basic">{{T:agent_tab_basic}}</span>
+    <span class="chip" data-adtab="skills">{{T:agent_tab_skills}} <span id="ad-skills-count"></span></span>
+    <span class="chip" data-adtab="platforms">{{T:agent_tab_platforms}}</span>
+    <span class="chip" data-adtab="memories">{{T:agent_tab_memories}}</span>
+    <span class="chip" data-adtab="cron">{{T:agent_tab_cron}} <span id="ad-cron-count"></span></span>
+  </div>
+  <div class="agent-sheet-body" id="agent-sheet-body">
+    <div class="gempty">{{T:st_loading}}</div>
+  </div>
+</div>
+<!-- PVE 虚拟机详情面板 -->
+<div class="vm-sheet" id="vm-detail-sheet" hidden>
+  <div class="vm-sheet-panel" role="dialog" aria-modal="true" aria-labelledby="vm-sheet-title">
+  <div class="vm-sheet-top">
+    <span class="traj-iconbtn" id="vm-sheet-back" role="button" tabindex="0" aria-label="{{T:vmd_back}}">{{ICO:back:20}}</span>
+    <div class="vm-sheet-title-wrap">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <span class="hp-vm-ico" id="vm-sheet-ico">{{ICO:server:16}}</span>
+        <h2 class="vm-sheet-title title-with-icon">{{ICO:monitor:16}} <span id="vm-sheet-title">VM</span></h2>
+        <span class="hp-vm-status-badge" id="vm-sheet-badge"></span>
+      </div>
+      <span class="vm-sheet-sub" id="vm-sheet-sub"></span>
+    </div>
+    <div class="vm-sheet-top-actions">
+      <a class="btn-open-pve" id="vm-sheet-pve-link" hidden target="_blank" rel="noopener">
+        <span>{{T:vmd_open_pve}}</span> {{ICO:ext:12}}
+      </a>
+    </div>
+  </div>
+  <nav class="vm-sheet-nav page-subnav" id="vm-sheet-nav" aria-label="{{T:vmd_title}}">
+    <span class="page-subnav-btn active" data-vmtab="summary" role="button" tabindex="0">{{T:vmd_tab_summary}}</span>
+    <span class="page-subnav-btn" data-vmtab="hardware" role="button" tabindex="0">{{T:vmd_tab_hardware}}</span>
+    <span class="page-subnav-btn" data-vmtab="options" role="button" tabindex="0">{{T:vmd_tab_options}}</span>
+    <span class="page-subnav-btn" data-vmtab="tasks" role="button" tabindex="0">{{T:vmd_tab_tasks}}</span>
+  </nav>
+  <div class="vm-sheet-body" id="vm-sheet-body">
+    <div class="gempty">{{T:st_loading}}</div>
+  </div>
+  </div>
+</div>
+<!-- Tmux 全屏/大屏实时终端查看器 -->
+<div class="tmux-sheet" id="tmux-term-sheet" hidden>
+  <div class="tmux-sheet-top">
+    <span class="traj-iconbtn" id="tmux-sheet-back" role="button" tabindex="0" aria-label="{{T:m_close}}">{{ICO:back:20}}</span>
+    <div class="tmux-sheet-title-wrap">
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span class="tmux-status-dot attached" id="tmux-sheet-dot"></span>
+        <h2 class="tmux-sheet-title title-with-icon">{{ICO:terminal:16}} <span id="tmux-sheet-title">tmux</span></h2>
+        <span class="tmux-sheet-pane-badge" id="tmux-sheet-pane-badge"></span>
+      </div>
+      <span class="tmux-sheet-sub" id="tmux-sheet-sub"></span>
+    </div>
+    <div class="tmux-sheet-actions">
+      <button class="btn-tmux-sheet-act" id="btn-tmux-sheet-live" type="button" title="{{T:tmux_live_on}}">
+        <span class="tmux-live-dot on"></span>
+        <span id="tmux-live-text">{{T:tmux_live_on}}</span>
+      </button>
+      <button class="btn-tmux-sheet-act" id="btn-tmux-sheet-copy" type="button" title="{{T:tmux_copy_output}}">
+        {{ICO:copy:13}}
+      </button>
+      <button class="btn-tmux-sheet-act danger" id="btn-tmux-sheet-kill" type="button" title="{{T:tmux_kill_session}}">
+        {{ICO:close:13}}
+      </button>
+      <select class="tmux-sheet-select" id="tmux-sheet-lines" aria-label="{{T:tmux_lines_aria}}">
+        <option value="100">100</option>
+        <option value="300" selected>300</option>
+        <option value="800">800</option>
+        <option value="1500">1500</option>
+      </select>
+    </div>
+  </div>
+  <div class="tmux-sheet-tabs" id="tmux-sheet-tabs"></div>
+  <div class="tmux-sheet-body" id="tmux-sheet-body">
+    <pre class="tmux-fullscreen-pre" id="tmux-fullscreen-pre"><code></code></pre>
+    <button class="tmux-sheet-scroll-btn" id="btn-tmux-sheet-scroll" type="button" hidden>
+      {{ICO:down:14}} <span>{{T:tmux_scroll_bottom}}</span>
+    </button>
+  </div>
+  <div class="tmux-sheet-bar" id="tmux-sheet-bar">
+    <div class="tmux-bar-keys">
+      <button type="button" class="btn-term-key danger" data-key="C-c">Ctrl+C</button>
+      <button type="button" class="btn-term-key primary" data-key="Enter">Enter ↵</button>
+      <button type="button" class="btn-term-key" data-key="q">q</button>
+      <button type="button" class="btn-term-key" data-key="y">y</button>
+      <button type="button" class="btn-term-key" data-key="n">n</button>
+      <button type="button" class="btn-term-key" data-cmd="top">top</button>
+      <button type="button" class="btn-term-key" data-cmd="git status">git st</button>
+      <button type="button" class="btn-term-key" data-cmd="clear">clear</button>
+    </div>
+    <div class="tmux-bar-input-row">
+      <input type="text" id="tmux-term-input" class="tmux-term-input" placeholder="{{T:tmux_input_ph}}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+      <button type="button" id="btn-tmux-term-send" class="btn-tmux-term-send">
+        {{ICO:play:12}} <span>{{T:tmux_send}}</span>
+      </button>
+    </div>
+  </div>
+</div>
+<script>window.__BOOT__={{BOOT_JSON}};</script>
+<script src="/static/magpie-view.js?v=f030ef4fe89c" defer></script>
+<script src="/static/app.js?v=f030ef4fe89c" defer></script>
+</body>
+</html>

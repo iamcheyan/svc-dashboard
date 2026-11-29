@@ -1,4 +1,115 @@
 const BOOT = window.__BOOT__ || {};
+function withSessionOptions(options = {}) {
+  Object.defineProperty(options, "credentials", { value: "include", enumerable: true, configurable: true, writable: true });
+  return options;
+}
+const publicSnapshotState = { machine: null, github: null, magpie: null };
+const publicSnapshotInflight = { machine: null, github: null, magpie: null, ref: null };
+const publicSnapshotChecked = { machine: 0, github: 0, magpie: 0, ref: 0 };
+const publicGithubKeys = { activity: null, pullrequests: null, githubContributions: null, chezmoiIssues: null };
+function publicRepositoryFromSnapshotUrl(url = BOOT.githubSnapshotUrl) {
+  try {
+    const parts = new URL(url).pathname.split('/').filter(Boolean);
+    const branch = parts.indexOf('github-data');
+    if (branch >= 2) return `${parts[branch - 2]}/${parts[branch - 1]}`;
+  } catch (_) {}
+  return BOOT.githubRepo || 'example-owner/svc-dashboard';
+}
+const PUBLIC_GITHUB_REPO = BOOT.githubRepo || publicRepositoryFromSnapshotUrl();
+const PUBLIC_GITHUB_OWNER = PUBLIC_GITHUB_REPO.split('/')[0];
+const SERVICE_USER = BOOT.tl?.hosts?.ssh_user || BOOT.tl?.ssh_user || 'user';
+async function githubDataUrl(url) {
+  if (!url) throw new Error('snapshot URL unavailable');
+  if (!publicSnapshotInflight.ref && Date.now() - publicSnapshotChecked.ref >= 60000) {
+    publicSnapshotInflight.ref = (async () => {
+      try {
+        const response = await fetch(`https://api.github.com/repos/${PUBLIC_GITHUB_REPO}/git/ref/heads/github-data`, { credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(5000) });
+        const sha = response.ok ? (await response.json())?.object?.sha : '';
+        if (/^[a-f0-9]{40}$/.test(sha || '')) publicSnapshotState.ref = sha;
+        return publicSnapshotState.ref || '';
+      } finally { publicSnapshotChecked.ref = Date.now(); }
+    })().finally(() => { publicSnapshotInflight.ref = null; });
+  }
+  if (publicSnapshotInflight.ref) await publicSnapshotInflight.ref;
+  const sha = publicSnapshotState.ref;
+  return sha ? url.replace('/github-data/', '/' + sha + '/') : url;
+}
+async function fetchPublicSnapshot(kind, url, force = false) {
+  if (publicSnapshotInflight[kind]) return publicSnapshotInflight[kind];
+  if (!force && publicSnapshotState[kind] && Date.now() - publicSnapshotChecked[kind] < 60000) return publicSnapshotState[kind];
+  publicSnapshotInflight[kind] = (async () => {
+    try {
+      let resolved = url;
+      try { resolved = await githubDataUrl(url); } catch (_) {}
+      const response = await fetch(resolved, { credentials: 'omit', cache: 'no-cache', signal: AbortSignal.timeout(12000) });
+      if (!response.ok) throw new Error('snapshot unavailable');
+      const value = await response.json();
+      if (!value || value.ok !== true) throw new Error('invalid snapshot');
+      publicSnapshotState[kind] = value;
+    } catch (_) {
+      if (!publicSnapshotState[kind]) throw _;
+    } finally { publicSnapshotChecked[kind] = Date.now(); }
+    return publicSnapshotState[kind];
+  })().finally(() => { publicSnapshotInflight[kind] = null; });
+  return publicSnapshotInflight[kind];
+}
+function validatePublicGithubSnapshot(value) {
+  const activity = value?.activity;
+  if (activity?.ok === true && Number.isFinite(activity.updated_at) &&
+      activity.updated_at >= (publicGithubKeys.activity?.updated_at || 0) && Array.isArray(activity.events) &&
+      activity.events.every(e => e?.kind === 'commit' && e.src === 'github' && Number.isFinite(e.ts) &&
+        typeof e.repo === 'string' && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/commit\/[a-f0-9]{40}$/.test(e.url)))
+    publicGithubKeys.activity = activity;
+  const prs = value?.pullrequests;
+  if (prs?.ok === true && Array.isArray(prs.items) && prs.items.every(p => p?.private === false &&
+      /^[\w.-]+\/[\w.-]+$/.test(p.repo || '') && Number.isSafeInteger(p.number) && p.number > 0)) publicGithubKeys.pullrequests = prs;
+  const contributions = value?.githubContributions;
+  if (contributions?.ok === true && Array.isArray(contributions.weeks) && Array.isArray(contributions.projectCommits)) publicGithubKeys.githubContributions = contributions;
+  const issues = value?.chezmoiIssues;
+  if (issues && typeof issues === 'object' && (issues.ok === true || issues.error === 'private_repository_unavailable')) publicGithubKeys.chezmoiIssues = issues;
+  return publicGithubKeys;
+}
+async function loadStaticGithubSnapshot(force = false) {
+  if (!BOOT.static || !BOOT.githubSnapshotUrl) return publicGithubKeys;
+  const value = await fetchPublicSnapshot('github', BOOT.githubSnapshotUrl, force).catch(() => null);
+  if (value) validatePublicGithubSnapshot(value);
+  return publicGithubKeys;
+}
+async function loadStaticMachineSnapshot(force = false) {
+  if (!BOOT.static || !BOOT.machineSnapshotUrl) return null;
+  const value = await fetchPublicSnapshot('machine', BOOT.machineSnapshotUrl, force).catch(() => null);
+  const lang = BOOT.lang || 'zh';
+  const page = value?.pages?.[lang];
+  if (!page || typeof page !== 'object') return null;
+  Object.assign(BOOT, page);
+  BOOT.chartData = Array.isArray(value.chartData) ? value.chartData : [];
+  BOOT.generatedAt = Number(value.generated_at) || 0;
+  lastUpdatedTs = BOOT.generatedAt * 1000;
+  const updated = $('updated');
+  if (updated && BOOT.generatedAt) updated.textContent = new Date(BOOT.generatedAt * 1000).toLocaleString({zh:'zh-CN',en:'en-US',ja:'ja-JP'}[lang]);
+  renderSys(BOOT.sysData || {});
+  drawChart();
+  return page;
+}
+async function loadStaticMagpieSnapshot() {
+  if (!BOOT.static || !BOOT.magpieSnapshotUrl) return null;
+  const value = await fetchPublicSnapshot('magpie', BOOT.magpieSnapshotUrl).catch(() => null);
+  if (value?.snapshot && typeof value.snapshot === 'object') {
+    window.SVC_MAGPIE_SNAPSHOT = value.snapshot;
+    return value.snapshot;
+  }
+  return null;
+}
+if (BOOT.static) {
+  const nativeFetch = window.fetch.bind(window);
+  window.fetch = (input, options) => {
+    try {
+      const target = new URL(typeof input === 'string' ? input : input.url, location.href);
+      if (target.origin === location.origin && target.pathname.startsWith('/api/')) return Promise.reject(new Error('Static snapshots do not use dashboard APIs'));
+    } catch (_) {}
+    return nativeFetch(input, options);
+  };
+}
 if (BOOT.readonly) {
   document.documentElement.classList.add("is-readonly");
   if (document.body) document.body.classList.add("is-readonly");
@@ -115,8 +226,8 @@ function enterConsole() {
   location.assign('/console?lang=' + encodeURIComponent(LANG) + target);
 }
 async function requestAuth(action) {
-  const response = await fetch("/api/auth/" + action, { cache: "no-store", credentials: "******",
-    ...(action === "session" ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }) });
+  const response = await fetch("/api/auth/" + action, withSessionOptions({ cache: "no-store",
+    ...(action === "session" ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }) }));
   const data = await response.json();
   if (!response.ok) throw new Error(data.code || "auth_unavailable");
   updateAuthState(data);
@@ -161,8 +272,8 @@ async function showLoginRequired() {
 async function apiPost(url, body) {
   if (BOOT.static || BOOT.readonly) return Response.json({ ok: false, msg: t("auth_unavailable") }, { status: 403 });
   const path = url + (url.includes("?") ? "&" : "?") + "lang=" + encodeURIComponent(LANG);
-  const r = await fetch(path, { method: "POST", credentials: "******", cache: "no-store",
-    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const r = await fetch(path, withSessionOptions({ method: "POST", cache: "no-store",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
   // Do not replay an operator action after login. The operator confirms it again.
   if (r.status === 401 || (r.status === 403 && !authState.available)) {
     const { code } = await r.clone().json().catch(() => ({}));
@@ -193,7 +304,7 @@ let filter = "user"; // 默认只显示用户服务, 隐藏系统服务
 let services = [];
 const svcView = { tab: "svc", query: "", sort: "port", systemLogTimer: null, systemLogBusy: false };
 const nativeMagpieViews = {};
-let curUsageTab="usage";
+let curUsageTab="magpie-usage";
 let homeUsageBusy=false,homeUsageAt=0;
 let githubHeatmapAt=0,githubHeatmapBusy=false,githubHeatmapAnimated=false;
 let githubHeatmapData=null,githubHeatmapYear='all';
@@ -456,10 +567,8 @@ function renderSys(s) {
 // --- 仓库面板: agent/goal 改动过的仓库(/api/repos; 客户端 60s 缓存) ---
 let reposCache = { t: 0, data: null }, reposInflight = false;
 async function loadRepos(force) {
-  if (BOOT.static && BOOT.reposData) {
-    reposCache.data = BOOT.reposData;
-    reposCache.t = Date.now();
-    renderRepos(reposCache.data);
+  if (BOOT.static) {
+    if (BOOT.reposData) { reposCache.data = BOOT.reposData; reposCache.t = Date.now(); renderRepos(reposCache.data); }
     return;
   }
   const now = Date.now();
@@ -889,8 +998,8 @@ function toggleAgentLog(a) {
 
 let tmuxCache = null;
 async function loadTmux() {
-  if (BOOT.static && BOOT.tmuxData) {
-    const panes = BOOT.tmuxData.panes || [];
+  if (BOOT.static) {
+    const panes = BOOT.tmuxData?.panes || [];
     tmuxCache = panes;
     return panes;
   }
@@ -951,8 +1060,8 @@ function renderTmuxPanel(panes) {
 let tasksCache = null; // 懒加载缓存
 
 async function loadTasks() {
-  if (BOOT.static && BOOT.tasksData) {
-    tasksCache = BOOT.tasksData.tasks || [];
+  if (BOOT.static) {
+    tasksCache = BOOT.tasksData?.tasks || [];
     return tasksCache;
   }
   if (tasksCache) return tasksCache;
@@ -1348,6 +1457,7 @@ async function hydrateFragments() {
 function applyApiData(data) {
   $("updated").textContent = new Date(data.updated * 1000).toLocaleString(LOCALE_TAG);
   lastUpdatedTs = data.updated * 1000;
+  updateFooter(data.updated);
   services = data.services;
   renderToolchips();
   applyFilter();
@@ -1356,6 +1466,12 @@ function applyApiData(data) {
 }
 
 let refreshInFlight = null;
+function updateFooter(ts) {
+  const el = $("footer-updated");
+  if (!el) return;
+  const when = Number(ts) ? new Date(Number(ts) * 1000).toLocaleString(LOCALE_TAG) : "";
+  el.textContent = when ? ' · ' + t("footer_updated", {time: when}) : "";
+}
 async function load(alsoSys) {
   if (refreshInFlight) return refreshInFlight;
   const btns = [$("refresh"), $("fab-refresh")].filter(Boolean);
@@ -1365,9 +1481,15 @@ async function load(alsoSys) {
   refreshInFlight = (async () => {
     try {
       if (BOOT.static) {
-        if (BOOT.apiData) applyApiData(BOOT.apiData);
-        if (alsoSys && BOOT.sysData) renderSys(BOOT.sysData);
+        await loadStaticMachineSnapshot(!!alsoSys);
+        if (BOOT.apiData && BOOT.apiData.ok !== false) applyApiData(BOOT.apiData);
+        if (BOOT.sysData) renderSys(BOOT.sysData);
         if (BOOT.vmsData) renderVms(BOOT.vmsData);
+        if (BOOT.generatedAt) {
+          lastUpdatedTs = BOOT.generatedAt * 1000;
+          const sampled = $('hp-resource-sampled');
+          if (sampled) sampled.innerHTML = `${escHtml(t('monitor_snapshot'))} ${new Date(lastUpdatedTs).toLocaleString(LOCALE_TAG)}${Date.now() - lastUpdatedTs > 86400000 || BOOT.apiData?.stale || BOOT.sysData?.stale ? ' · ' + escHtml(t('pr_stale')) : ''}`;
+        }
         return;
       }
       ompCache = null; tasksCache = null; tmuxCache = null; // 手动刷新清面板缓存,拿到最新 agent/tmux/任务状态
@@ -1446,43 +1568,19 @@ const LOG_LIMIT = 200;
 let publicActivity = null, publicActivityRequest = null, publicActivityCheckedAt = 0;
 
 async function fetchStaticGoalsData(force) {
-  const baked = BOOT.goalsData;
-  if (!baked || !BOOT.githubSnapshotUrl) return baked;
+  const page = BOOT.goalsData || { events: [] };
   if (!publicActivityRequest && (force || Date.now() - publicActivityCheckedAt >= 120000)) {
     publicActivityRequest = (async () => {
       try {
-        let url = BOOT.githubSnapshotUrl;
-        try {
-          const ref = await fetch('https://api.github.com/repos/iamcheyan/svc-dashboard/git/ref/heads/github-data', {
-            credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(5000),
-          });
-          const sha = ref.ok ? (await ref.json())?.object?.sha : '';
-          if (/^[a-f0-9]{40}$/.test(sha || '')) url = url.replace('/github-data/', '/' + sha + '/');
-        } catch { /* Fall back to the public branch URL. */ }
-        const r = await fetch(url, {
-          credentials: 'omit', cache: 'no-cache', signal: AbortSignal.timeout(5000),
-        });
-        if (!r.ok) return;
-        const data = (await r.json()).activity;
-        if (data?.ok !== true || !Array.isArray(data.events) ||
-            !Number.isFinite(data.updated_at) ||
-            data.updated_at < (BOOT.githubActivityUpdatedAt || 0) ||
-            data.updated_at < (publicActivity?.updated_at || 0) ||
-            !data.events.every(e => e?.kind === 'commit' && e.src === 'github' &&
-              Number.isFinite(e.ts) && typeof e.repo === 'string' &&
-              /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/commit\/[a-f0-9]{40}$/.test(e.url))) return;
-        publicActivity = data;
-      } catch {
-        // Keep the last good data (or the embedded snapshot) if GitHub is unreachable.
-      } finally {
-        publicActivityCheckedAt = Date.now();
-      }
-    })().finally(() => { publicActivityRequest = null; });
+        await loadStaticGithubSnapshot(force);
+        publicActivity = publicGithubKeys.activity || publicActivity;
+      } finally { publicActivityCheckedAt = Date.now(); }
+    })().catch(() => {}).finally(() => { publicActivityRequest = null; });
   }
-  await publicActivityRequest;
-  if (!publicActivity) return baked;
-  const localEvents = (baked.events || []).filter(e => e.kind !== 'commit');
-  return { ...baked, events: [...publicActivity.events, ...localEvents].sort((a, b) => b.ts - a.ts) };
+  if (publicActivityRequest) await publicActivityRequest;
+  const localEvents = (page.events || []).filter(event => event.kind !== 'commit');
+  if (!publicActivity) return page.events?.length ? page : null;
+  return { ...page, events: [...publicActivity.events, ...localEvents].sort((a, b) => b.ts - a.ts) };
 }
 
 async function fetchGoalsData(force) {
@@ -1616,6 +1714,12 @@ function isGithubCommit(event) {
 let homeActFilter = "all";
 let cachedHomeEvents = null;
 let cachedHomeGoals = null;
+let homeGithubPushes = [];
+function publicPushEvents(events) {
+  return (Array.isArray(events) ? events : []).filter(e => isGithubCommit(e) && /^[a-f0-9]{40}$/.test(e.sha || '') &&
+    !['gh-pages', 'github-data'].includes(e.branch || '') && typeof (e.repo || e.name) === 'string');
+}
+let repoShareSource = 'pushes';
 let homePrData, homePrRequest, homePrAt = 0;
 
 function homePrItems() {
@@ -1625,37 +1729,46 @@ function homePrLink(p) {
   return /^[\w.-]+\/[\w.-]+$/.test(p.repo || '') && Number.isSafeInteger(p.number) && p.number > 0
     ? `https://github.com/${p.repo}/pull/${p.number}` : '#cat=activity&tab=prs';
 }
-function refreshHomePr() {
-  if (!$('hp-pr-body') || homePrRequest || Date.now() - homePrAt < 60000) return;
+function refreshHomePr(force = false) {
+  if (!$('hp-pr-body') || homePrRequest || (!force && Date.now() - homePrAt < 120000)) return homePrRequest;
   homePrAt = Date.now();
-  homePrRequest = Promise.resolve().then(() => BOOT.static ? BOOT.pullrequests : tlGet('/api/pullrequests'))
-    .then(data => { if (data?.ok || !homePrData?.ok) homePrData = data; }).catch(() => {})
-    .finally(() => { homePrRequest = null; renderHomePr(); renderHomeActivityLog(); renderHomeRepoRanks(); });
+  homePrRequest = (async () => {
+    const data = BOOT.static ? (await loadStaticGithubSnapshot(force)).pullrequests : await tlGet('/api/pullrequests');
+    if (data?.ok || !homePrData?.ok) homePrData = data;
+  })().catch(() => {}).finally(() => { homePrRequest = null; renderHomePr(); renderHomeActivityLog(); renderHomeRepoRanks(); });
+  return homePrRequest;
+}
+let homeRepoShareData = {commits: null, prs: null};
+function summarizeRepoRows(rows, now = Date.now()) {
+  const start = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth() - 11, 1);
+  const totals = new Map();
+  for (const {repo, date, count} of rows || []) {
+    if (typeof repo !== 'string' || !/^[a-zA-Z0-9-]{1,39}\/[a-zA-Z0-9_.-]{1,100}$/.test(repo) || repo.endsWith('/.') || repo.endsWith('/..')) continue;
+    const ts = Date.parse(date);
+    if (!Number.isFinite(ts) || ts < start || ts > now || !Number.isSafeInteger(count) || count < 1) continue;
+    const key = repo.toLowerCase(), row = totals.get(key) || {repo, count:0, latest:0};
+    row.count += count;
+    if (ts > row.latest) { row.latest = ts; row.repo = repo; }
+    totals.set(key, row);
+  }
+  return [...totals.values()].sort((a,b) => b.count - a.count || b.latest - a.latest || a.repo.localeCompare(b.repo));
 }
 function renderHomeRepoRanks() {
-  const now = new Date();
-  const start = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 11, 1);
   const render = (id, rows, countKey, stale, truncated = false) => {
     const host = $(id);
-    if (!host || rows === undefined) return;
-    if (rows === null) { host.innerHTML = `<p class="page-hint">${escHtml(t('hp_repo_rank_unavailable'))}</p>`; return; }
-    const totals = new Map();
-    for (const {repo, date, count} of rows) {
-      if (typeof repo !== 'string' || !/^[a-zA-Z0-9-]{1,39}\/[a-zA-Z0-9_.-]{1,100}$/.test(repo) || repo.endsWith('/.') || repo.endsWith('/..')) continue;
-      const ts = Date.parse(date);
-      if (!Number.isFinite(ts) || ts < start || ts > now.getTime() || !Number.isSafeInteger(count) || count < 1) continue;
-      const key = repo.toLowerCase();
-      const row = totals.get(key) || {repo, count:0, latest:0};
-      row.count += count;
-      if (ts > row.latest) { row.latest = ts; row.repo = repo; }
-      totals.set(key, row);
-    }
-    const top = [...totals.values()].sort((a,b) => b.count - a.count || b.latest - a.latest || a.repo.localeCompare(b.repo)).slice(0, 5);
+    if (!host || rows === undefined) return null;
+    if (rows === null) { host.innerHTML = `<p class="page-hint">${escHtml(t('hp_repo_rank_unavailable'))}</p>`; return null; }
+    const totals = summarizeRepoRows(rows);
+    const top = totals.slice(0, 5);
     host.innerHTML = (top.length ? `<ol>${top.map(({repo,count}) => `<li><a href="${escAttr(`https://github.com/${repo}`)}" title="${escAttr(repo)}" target="_blank" rel="noopener">${escHtml(repo)}</a><span>${escHtml(t(countKey, {n:count.toLocaleString(LANG)}))}</span></li>`).join('')}</ol>` : `<p class="page-hint">${escHtml(t('ev_none'))}</p>`)
       + (stale || truncated ? `<p class="page-hint">${[stale && t('pr_stale'), truncated && t('pr_truncated')].filter(Boolean).map(escHtml).join(' · ')}</p>` : '');
+    return totals;
   };
-  render('hp-repo-rank-list', githubHeatmapData?.ok && Array.isArray(githubHeatmapData.projectCommits) ? githubHeatmapData.projectCommits.map(p => ({repo:p.repo,date:p.date,count:p.commits})) : githubHeatmapData === undefined ? undefined : null, 'hp_repo_rank_count', githubHeatmapData?.stale);
-  render('hp-upstream-rank-list', homePrData?.ok ? homePrItems().map(p => ({repo:p.repo,date:p.createdAt,count:1})) : homePrData === undefined ? undefined : null, 'hp_upstream_rank_count', homePrData?.stale, homePrData?.truncated);
+  const commits = render('hp-repo-rank-list', githubHeatmapData?.ok && Array.isArray(githubHeatmapData.projectCommits) ? githubHeatmapData.projectCommits.map(p => ({repo:p.repo,date:p.date,count:p.commits})) : githubHeatmapData === undefined ? undefined : null, 'hp_repo_rank_count', githubHeatmapData?.stale);
+  if (commits) homeRepoShareData.commits = commits;
+  const prs = render('hp-upstream-rank-list', homePrData?.ok ? homePrItems().map(p => ({repo:p.repo,date:p.createdAt,count:1})) : homePrData === undefined ? undefined : null, 'hp_upstream_rank_count', homePrData?.stale, homePrData?.truncated);
+  if (prs) homeRepoShareData.prs = prs;
+  if ($('repo-share-dialog')?.open) renderRepoShareChart();
 }
 function homePrList(items) {
   return `<ul class="hp-pr-recent">${items.map(p => {
@@ -1735,7 +1848,11 @@ function activityLink(value, fallback = '#cat=activity') {
 }
 
 function renderHomeActivityLog(events, goals) {
-  if (events) cachedHomeEvents = events;
+  if (events) {
+    cachedHomeEvents = events;
+    homeGithubPushes = publicPushEvents(events);
+    if ($('repo-share-dialog')?.open) renderRepoShareChart();
+  }
   if (goals) cachedHomeGoals = goals;
   const list = $("hp-activity-list");
   if (!list) return;
@@ -1780,7 +1897,7 @@ function renderHomeActivityLog(events, goals) {
       duration: '—',
       status: isCommit ? (isSync ? t('gh_synced') : isGithubCommit(e) ? '' : t('gh_local')) : '',
       statusCls: '',
-      url: e.url || (isCommit && e.repo ? `https://github.com/iamcheyan/${encodeURIComponent(e.repo)}` : '#cat=activity')
+      url: e.url || (isCommit && e.repo ? `https://github.com/${PUBLIC_GITHUB_OWNER}/${encodeURIComponent(e.repo)}` : '#cat=activity')
     });
   });
 
@@ -1844,6 +1961,107 @@ function bindHomeActFilters() {
     homeActFilter = btn.dataset.filter || 'all';
     renderHomeActivityLog();
   });
+}
+
+function repoShareItems() {
+  let sourceRows;
+  if (repoShareSource === 'commits') sourceRows = homeRepoShareData.commits || [];
+  else if (repoShareSource === 'prs') sourceRows = homeRepoShareData.prs || [];
+  else {
+    const counts = new Map();
+    for (const event of (homeGithubPushes.length ? homeGithubPushes : publicPushEvents(cachedHomeEvents))) {
+      const repo = event.repo || event.name;
+      counts.set(repo, (counts.get(repo) || 0) + 1);
+    }
+    sourceRows = [...counts].map(([repo,count]) => ({repo,count}));
+  }
+  const sorted = sourceRows.map(row => [row.repo, row.count]).sort((a,b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  if (sorted.length > 12) {
+    const rest = sorted.splice(11);
+    sorted.push([t('repo_share_other'), rest.reduce((sum,row) => sum + row[1], 0)]);
+  }
+  const total = sorted.reduce((sum,row) => sum + row[1], 0);
+  return { total, rows: sorted.map(([repo,count]) => ({repo,count,percent:total ? count*100/total : 0})) };
+}
+
+function repoShareWedge(start, end) {
+  const radius = 47, center = 50;
+  if (end - start >= Math.PI*2 - 1e-5) {
+    return `M 50 3 A 47 47 0 1 1 50 97 A 47 47 0 1 1 50 3 Z`;
+  }
+  const point = angle => [center + radius*Math.cos(angle), center + radius*Math.sin(angle)];
+  const a = point(start), b = point(end), large = end-start > Math.PI ? 1 : 0;
+  return `M ${center} ${center} L ${a[0]} ${a[1]} A ${radius} ${radius} 0 ${large} 1 ${b[0]} ${b[1]} Z`;
+}
+
+function renderRepoShareChart(activeIndex = 0) {
+  const chart=$('repo-share-chart'), detail=$('repo-share-detail'), legend=$('repo-share-legend');
+  if (!chart || !detail || !legend) return;
+  const {total,rows}=repoShareItems();
+  const titleKey = repoShareSource === 'commits' ? 'repo_share_commits_title' : repoShareSource === 'prs' ? 'repo_share_prs_title' : 'repo_share_title';
+  const hintKey = repoShareSource === 'commits' ? 'repo_share_commits_hint' : repoShareSource === 'prs' ? 'repo_share_prs_hint' : 'repo_share_hint';
+  const itemKey = repoShareSource === 'commits' ? 'repo_share_commit_item' : repoShareSource === 'prs' ? 'repo_share_pr_item' : 'repo_share_item';
+  const selectedKey = repoShareSource === 'commits' ? 'repo_share_commit_selected' : repoShareSource === 'prs' ? 'repo_share_pr_selected' : 'repo_share_selected';
+  $('repo-share-title').textContent = t(titleKey);
+  $('repo-share-hint').textContent = t(hintKey);
+  if (!total || !rows.length) {
+    chart.innerHTML=''; detail.textContent=t('repo_share_empty'); legend.replaceChildren(); return;
+  }
+  const colors=CURATED_PALETTE;
+  const wedges=[]; let angle=-Math.PI/2;
+  rows.forEach((row,index)=>{
+    const next=angle+2*Math.PI*row.count/total, color=colors[index%colors.length];
+    wedges.push(`<path class="repo-share-wedge${index===activeIndex?' active':''}" d="${repoShareWedge(angle,next)}" fill="${color}" stroke="var(--bg-elev)" stroke-width=".7" tabindex="0" role="button" aria-label="${escAttr(t(itemKey,{repo:row.repo,count:row.count,percent:row.percent.toFixed(1)}))}" data-share-index="${index}"><title>${escHtml(t(itemKey,{repo:row.repo,count:row.count,percent:row.percent.toFixed(1)}))}</title></path>`);
+    angle=next;
+  });
+  chart.setAttribute('aria-label',t(repoShareSource === 'commits' ? 'repo_share_commit_total' : repoShareSource === 'prs' ? 'repo_share_pr_total' : 'repo_share_total',{count:total}));
+  chart.innerHTML=wedges.join('');
+  detail.innerHTML=`<strong>${escHtml(rows[activeIndex].repo)}</strong><span>${escHtml(t(selectedKey,{count:rows[activeIndex].count,percent:rows[activeIndex].percent.toFixed(1)}))}</span>`;
+  legend.innerHTML=rows.map((row,index)=>`<li><button type="button" class="repo-share-legend-button${index===activeIndex?' active':''}" data-share-index="${index}" aria-pressed="${index===activeIndex}"><i style="--repo-share-color:${colors[index%colors.length]}" aria-hidden="true"></i><span>${escHtml(row.repo)}</span><b>${row.count}</b><small>${row.percent.toFixed(1)}%</small></button></li>`).join('');
+  const select=index=>{if(!Number.isInteger(index)||!rows[index])return;renderRepoShareChart(index);};
+  chart.querySelectorAll('[data-share-index]').forEach(path=>{
+    path.addEventListener('pointerenter',()=>select(Number(path.dataset.shareIndex)));
+    path.addEventListener('focus',()=>select(Number(path.dataset.shareIndex)));
+    path.addEventListener('click',()=>select(Number(path.dataset.shareIndex)));
+  });
+  legend.querySelectorAll('[data-share-index]').forEach(button=>{
+    button.addEventListener('pointerenter',()=>select(Number(button.dataset.shareIndex)));
+    button.addEventListener('focus',()=>select(Number(button.dataset.shareIndex)));
+    button.addEventListener('click',()=>select(Number(button.dataset.shareIndex)));
+  });
+}
+
+function bindRepoShareDialog() {
+  const dialog=$('repo-share-dialog'), buttons=[...document.querySelectorAll('.hp-repo-share-trigger')];
+  if (!dialog || !buttons.length || buttons.every(button=>button.dataset.bound)) return;
+  const close=()=>{if(dialog.open)dialog.close();};
+  buttons.forEach(trigger => {
+    if (trigger.dataset.bound) return;
+    trigger.dataset.bound='1';
+    trigger.addEventListener('click', async () => {
+      repoShareSource = trigger.dataset.repoShare || 'pushes';
+      if (!dialog.open) dialog.showModal();
+      renderRepoShareChart();
+      if (repoShareSource === 'pushes') {
+        const data=await fetchGoalsData(true);
+        if(data?.events) {
+          cachedHomeEvents = data.events;
+          cachedHomeGoals = data.goals || cachedHomeGoals;
+          homeGithubPushes = publicPushEvents(data.events);
+          renderHomeActivityLog(data.events,data.goals);
+          renderRepoShareChart();
+        }
+      } else {
+        await refreshGithubHeatmap(true);
+        if (repoShareSource === 'prs') await refreshHomePr(true);
+        renderHomeRepoRanks();
+        renderRepoShareChart();
+      }
+    });
+  });
+  $('repo-share-close')?.addEventListener('click',close);
+  dialog.addEventListener('click',event=>{if(event.target===dialog)close();});
+  dialog.addEventListener('close',()=>document.querySelector(`.hp-repo-share-trigger[data-repo-share="${repoShareSource}"]`)?.focus());
 }
 
 function renderPortalActivity(events) {
@@ -2009,11 +2227,9 @@ async function renderPortalAgent() {
 // --- PVE 虚拟机状态面板 (Windows11 / DEBIAN) ---
 let vmsCache = { t: 0, data: null };
 async function loadVms(force) {
-  if (BOOT.static && BOOT.vmsData) {
-    vmsCache.data = BOOT.vmsData;
-    vmsCache.t = Date.now();
-    renderVms(BOOT.vmsData);
-    return BOOT.vmsData;
+  if (BOOT.static) {
+    if (BOOT.vmsData) { vmsCache.data = BOOT.vmsData; vmsCache.t = Date.now(); renderVms(BOOT.vmsData); }
+    return BOOT.vmsData || null;
   }
   const now = Date.now();
   if (!force && vmsCache.data && now - vmsCache.t < 15000) {
@@ -2762,8 +2978,8 @@ function svcIdentity(e) {
   else if (realUnit) { main = realUnit; sub = unit; }
   else {
     const generic = isModule || !scriptBase || interp.has(scriptBase) || scriptBase === "dashboard";
-    if (!generic && scriptBase !== cwdBase && cwdBase !== "tetsuya") { main = scriptBase; sub = cwd; }
-    else if (cwdBase && cwdBase !== "tetsuya") { main = cwdBase; sub = cmdShort; }
+    if (!generic && scriptBase !== cwdBase && cwdBase !== SERVICE_USER) { main = scriptBase; sub = cwd; }
+    else if (cwdBase && cwdBase !== SERVICE_USER) { main = cwdBase; sub = cmdShort; }
     else { main = (e.name || "?").replace(/\s*\(docker\)/, ""); sub = cmdShort; }
   }
   const tip = [cmdline, cwd ? `cwd: ${cwd}` : "", unit ? `unit: ${unit}` : ""].filter(Boolean).join("\n");
@@ -2793,13 +3009,13 @@ function updateBadge(n) {
 document.addEventListener("click", (e) => {
   const jump = e.target.closest("[data-nav]");
   if (jump) {
-    if(jump.dataset.nav === "usage"){e.preventDefault();curUsageTab="usage";isMobile()?setPage(3):setCat("usage");scrollTo({top:0,behavior:"smooth"});return;}
+    if(jump.dataset.nav === "usage"){e.preventDefault();curUsageTab="magpie-usage";isMobile()?setPage(3):setCat("usage");scrollTo({top:0,behavior:"smooth"});return;}
     if (e.target.closest("a[href]") || e.target.closest(".gcopy") || e.target.closest(".svctl-btn")) return;
     const nav = jump.dataset.nav;
     if (nav === "activity") { isMobile() ? setPage(1) : setCat("activity"); }
     else if (nav === "tmux") { isMobile() ? openActivityTasks() : setCat("tmux"); }
     else if (nav === "agent") { isMobile() ? setPage(2) : setCat("agent"); }
-    else if (nav === "usage") { curUsageTab="usage"; isMobile() ? setPage(3) : setCat("usage"); }
+    else if (nav === "usage") { curUsageTab="magpie-usage"; isMobile() ? setPage(3) : setCat("usage"); }
     else if (nav === "svc") { isMobile() ? setPage(4) : setCat("svc"); }
     else if (nav === "network" || nav === "ts") {
       if (isMobile()) setPage(4); else setCat("svc");
@@ -3137,7 +3353,7 @@ async function renderActivityPage() {
       if (e.url) {
         ghBtn = `<a class="btn-act btn-act-gh" href="${escAttr(e.url)}" target="_blank" rel="noopener">${icon("git", 13)} ${escHtml(t("act_diff_gh"))} ↗</a>`;
       } else if (sha) {
-        ghBtn = `<a class="btn-act btn-act-gh" href="https://github.com/iamcheyan/${encodeURIComponent(repo)}/commit/${encodeURIComponent(sha)}" target="_blank" rel="noopener">${icon("git", 13)} ${escHtml(t("act_diff_gh"))} ↗</a>`;
+        ghBtn = `<a class="btn-act btn-act-gh" href="https://github.com/${PUBLIC_GITHUB_OWNER}/${encodeURIComponent(repo)}/commit/${encodeURIComponent(sha)}" target="_blank" rel="noopener">${icon("git", 13)} ${escHtml(t("act_diff_gh"))} ↗</a>`;
       }
 
       let diffBtn = "";
@@ -3147,7 +3363,7 @@ async function renderActivityPage() {
 
       const subj = e.subject || e.text || "—";
       const timeStr = e.time || (e.ts ? new Date(e.ts * 1000).toLocaleString(LOCALE_TAG) : '');
-      const author = e.author || "cheyan";
+      const author = e.author || PUBLIC_GITHUB_OWNER;
       const initial = (author.slice(0, 1) || "C").toUpperCase();
       const metaRow = `<div class="act-meta-row">
         <span class="act-author-wrap"><span class="act-avatar-badge">${escHtml(initial)}</span> <span class="act-author">${escHtml(author)}</span></span>
@@ -3576,7 +3792,7 @@ async function renderNetworkPage(force) {
               <button type="button" class="btn-ts-mini gcopy" data-copy="${escAttr(ip)}" title="${t("ts_copy_ip")}">
                 ${icon("copy", 11)} <span>${t("ts_copy_ip")}</span>
               </button>
-              <button type="button" class="btn-ts-mini gcopy" data-copy="ssh tetsuya@${escAttr(ip)}" title="${t("ts_copy_ssh")}">
+              <button type="button" class="btn-ts-mini gcopy" data-copy="ssh ${escAttr(SERVICE_USER)}@${escAttr(ip)}" title="${t("ts_copy_ssh")}">
                 ${icon("term", 11)} <span>${t("ts_copy_ssh")}</span>
               </button>
             </div>`}
@@ -3684,7 +3900,7 @@ document.addEventListener("click", async (e) => {
 
 async function fetchTmuxData(force) {
   const now = Date.now();
-  if (BOOT.static && BOOT.tmuxData) return BOOT.tmuxData;
+  if (BOOT.static) return BOOT.tmuxData || { sessions: [], panes: [] };
   if (!force && tmuxHubCache.data && now - tmuxHubCache.t < 4000) return tmuxHubCache.data;
   try {
     const r = await fetch("/api/tmux", { cache: "no-store" });
@@ -5084,10 +5300,7 @@ function toastCopied(anchor) {
 let rtLoadPromise=null;
 let agentsInit = false, rtCache = null, rtT = 0, rtTimer = null, rtFilter = null, rtModelTimer = null;
 async function loadRuntimes(force) {
-  if (BOOT.static && BOOT.runtimesData) {
-    rtCache = BOOT.runtimesData;
-    return rtCache;
-  }
+  if (BOOT.static) { rtCache = BOOT.runtimesData || null; return rtCache; }
   const n = Date.now();
   if (!force && rtCache && n - rtT < 15000) return rtCache;
   if(rtLoadPromise)return rtLoadPromise;
@@ -5304,9 +5517,9 @@ function fmtRelTime(isoStr) {
 
 
 async function loadMagpieUsage(period = "today", force = false) {
-  if (BOOT.static && BOOT.magpieUsage) {
+  if (BOOT.static) {
     if (BOOT.magpieUsagePeriods?.[period]) return BOOT.magpieUsagePeriods[period];
-    if (period === "today") return BOOT.magpieUsage;
+    if (period === "today") return BOOT.magpieUsage || { ok: false, static: true };
     return { ok: false, static: true, calls: 0, cost: 0, agents: [], models: [], series: [] };
   }
   if (!force && magpieUsageCache[period] && Date.now() / 1000 - magpieUsageCache[period].fetched_at < 15) {
@@ -5693,7 +5906,7 @@ async function refreshMagpieUsage(force = false) {
 }
 
 async function loadMagpieRouting(force = false) {
-  if (BOOT.static && BOOT.magpieRouting) return BOOT.magpieRouting;
+  if (BOOT.static) return BOOT.magpieRouting || { ok: false, routes: [], totals: {} };
   if (!force && magpieRoutingCache && Date.now()/1000 - magpieRoutingCache.fetched_at < 8) return magpieRoutingCache;
   try {
     const r = await tlGet(`/api/magpie/routing${force ? "?refresh=1" : ""}`);
@@ -5930,12 +6143,16 @@ function renderStaticRoutingGroups(host) {
     }).join('')}</div>`;
 }
 
-function ensureNativeMagpie(view,refresh=false) {
+async function ensureNativeMagpie(view,refresh=false) {
   const routing = view === 'routing';
   const groups = view === 'groups';
   const host=$(routing?'agent-view-routing':groups?'agent-view-groups':'agent-view-magpie-usage');if(!host)return;
   if (groups && (BOOT.static || BOOT.readonly)) {
     renderStaticRoutingGroups(host);
+    return;
+  }
+  if (BOOT.static && routing) {
+    renderMagpieRouting(BOOT.magpieRouting || {ok:false,routes:[],totals:{}});
     return;
   }
   if (groups && !authState.authenticated) {
@@ -5965,13 +6182,21 @@ function ensureNativeMagpie(view,refresh=false) {
     host.innerHTML=`<div class="gempty">${escHtml(staticMagpieEmpty())}</div>`;
     return;
   }
+  let snapshot = null;
+  if (BOOT.static && view === 'usage') {
+    snapshot = await loadStaticMagpieSnapshot();
+    if (!snapshot) {
+      host.innerHTML = `<div class="gempty">${escHtml(staticMagpieEmpty())}</div>`;
+      return;
+    }
+  }
   let component=nativeMagpieViews[view];
   if(!component){
     component=document.createElement('section');component.className='magpie-native-view';component.id='magpie-native-'+view;
     component.setAttribute('aria-label',t(routing?'agent_sub_routing':groups?'agent_sub_groups':'agent_sub_magpie_usage'));
     component.textContent=t('a_loading');
     nativeMagpieViews[view]=component;host.replaceChildren(component);
-    component.magpieReady=window.mountSvcMagpie(component,{view:routing?'routing':view,groupEditor:groups,lang:LANG,theme:nativeMagpieTheme()}).then(()=>{nativeMagpiePost(component,{type:'svc-magpie-active',active:!!component.getClientRects().length});}).catch(error=>{component.textContent=t('a_fail',{e:error.message});console.error(error);});
+    component.magpieReady=window.mountSvcMagpie(component,{view:routing?'routing':view,groupEditor:groups,lang:LANG,theme:nativeMagpieTheme(),snapshot}).then(()=>{nativeMagpiePost(component,{type:'svc-magpie-active',active:!!component.getClientRects().length});}).catch(error=>{component.textContent=t('a_fail',{e:error.message});console.error(error);});
     new IntersectionObserver(entries=>{for(const entry of entries)nativeMagpiePost(component,{type:'svc-magpie-active',active:entry.isIntersecting});}).observe(component);
   }else if(refresh && component.magpieReload)component.magpieReady=component.magpieReload();
   return component.magpieReady;
@@ -5981,7 +6206,7 @@ new MutationObserver(()=>Object.values(nativeMagpieViews).forEach(view=>nativeMa
 async function refreshMagpieRouting(force=false) { ensureNativeMagpie('routing',force); }
 
 async function loadMagpieProviders(force = false) {
-  if (BOOT.static && BOOT.magpieProviders) return BOOT.magpieProviders;
+  if (BOOT.static) return BOOT.magpieProviders || { ok: false, providers: [], presets: {} };
   if (!force && magpieProvidersCache && Date.now()/1000 - magpieProvidersCache.fetched_at < 30) {
     return magpieProvidersCache;
   }
@@ -6310,6 +6535,9 @@ function renderHomeQuotas(accounts, live) {
     const upcoming = windowRows.filter(window => window.resetsAt && Number.isFinite(Date.parse(window.resetsAt)) && Date.parse(window.resetsAt) > Date.now())
       .sort((a, b) => Date.parse(a.resetsAt) - Date.parse(b.resetsAt));
     const nextReset = windowRows.length ? `<p class="hp-quota-next"><small>${escHtml(t('hp_quota_windows_count', {n: windowRows.length}))}</small>${upcoming.length ? `<span>${escHtml(t('hp_quota_next_reset', {time: shortTime(upcoming[0].resetsAt)}))} · ${escHtml(upcoming[0].name || '')}</span>` : ''}</p>` : '';
+    const resets = row.resets && Number.isSafeInteger(row.resets.count) && row.resets.count > 0
+      ? `<p class="hp-quota-resets"><span>${escHtml(t('hp_reset_cards', {n: row.resets.count.toLocaleString(LOCALE_TAG)}))}</span>${row.resets.nextExpiry && Date.parse(row.resets.nextExpiry) > 0 ? `<small>${escHtml(t('hp_reset_next_expiry', {time: shortTime(row.resets.nextExpiry)}))}</small>` : ''}</p>`
+      : '';
     const windows = windowRows.map(window => {
       if (!window || !Number.isFinite(Number(window.remaining))) return '';
       if (window.display === 'Unknown') return '';  // no reading: show nothing
@@ -6323,7 +6551,7 @@ function renderHomeQuotas(accounts, live) {
     const monoIcons = new Set(['grok']);
     return `<li><section class="hp-quota-card"${dial(row) ? ` title="${escAttr(dial(row))}"` : ''}>
       <div class="hp-quota-name">${iconName ? (monoIcons.has(iconName) ? `<i class="hp-quota-icon hp-quota-icon-mono" style="--quota-icon:url('${escAttr(iconBase + iconName + '.svg')}')" aria-hidden="true"></i>` : `<img class="hp-quota-icon" src="${escAttr(iconBase + iconName + '.svg')}" alt="" width="16" height="16" loading="lazy">`) : ''}<strong>${escHtml(row.name)}</strong>${row.plan ? `<small>${escHtml(row.plan)}</small>` : ''}</div>
-      ${balance}${windows ? `<ul class="hp-quota-windows">${windows}</ul>` : ''}${nextReset}
+      ${balance}${windows ? `<ul class="hp-quota-windows">${windows}</ul>` : ''}${nextReset}${resets}
     </section></li>`;
   }).join('');
   note.textContent = BOOT.static ? t('hp_quota_snapshot') : dataNote(live);
@@ -6383,22 +6611,11 @@ async function refreshAgentsPage() {
 }
 
 function setupMagpieLinks() {
-  const btnTopMagpie = $("btn-agent-magpie");
   const btnConsole = $("mp-btn-open-console");
-  if (BOOT.static) {
-    if (btnTopMagpie) btnTopMagpie.hidden = true;
-    if (btnConsole) btnConsole.hidden = true;
-    return;
-  }
-  const mUrl = getMagpieUrl();
-  if (btnTopMagpie) {
-    btnTopMagpie.href = mUrl;
-    btnTopMagpie.hidden = false;
-  }
-  if (btnConsole) {
-    btnConsole.href = mUrl;
-    btnConsole.hidden = false;
-  }
+  if (!btnConsole) return;
+  if (BOOT.static) { btnConsole.hidden = true; return; }
+  btnConsole.href = getMagpieUrl();
+  btnConsole.hidden = false;
 }
 
 function bindAgentSubnav() {
@@ -7443,7 +7660,7 @@ function syncChartSampling() {
   }
 }
 function chartData() {
-  if (BOOT.static && Array.isArray(BOOT.chartData)) return BOOT.chartData;
+  if (BOOT.static) return Array.isArray(BOOT.chartData) ? BOOT.chartData : [];
   try { return JSON.parse(localStorage.getItem("svc-chart") || "[]"); }
   catch (e) { return []; }
 }
@@ -7698,7 +7915,7 @@ setInterval(() => {
   if (document.hidden || (isMobile() ? page !== 1 : curCat !== 'activity')) return;
   if (prState().tab !== 'feed') return;
   renderActivityPage();
-}, 30000);
+}, BOOT.static ? 120000 : 30000);
 
 /* ================================================================
    明暗主题: 跟随系统 / 手动深色 / 手动浅色(localStorage 记住)。
@@ -7765,7 +7982,7 @@ if ($("logagent-sel")) $("logagent-sel").addEventListener("change", loadLogView)
 // ================================================================
 // 工具页: 健康检查 / 垃圾清理 / 网络速测 / 用户服务 / 计划任务
 // ================================================================
-const TL_CONF = BOOT.tl;
+const TL_CONF = BOOT.tl || { hosts: {} };
 let toolsInited = false;
 
 function fmtB(n) {
@@ -7842,24 +8059,17 @@ function renderHealth(h) {
       `${x.up ? "●" : "○"} :${x.port} ${escHtml(x.name)}`).join("\n")}</div>` : "");
 }
 
-// --- 连接信息(IP 复制 chip): ssh/LAN 点击复制, 数据来自 TL_CONF(不写死) ---
+// --- Read-only Pages entry; connection IPs are omitted from the header. ---
 function renderConnbar() {
   const grid = $("conn-grid");
   if (!grid) return;
-  const hosts = TL_CONF.hosts || {};
-  const ts = hosts.tailscale || "", lan = hosts.lan || "";
-  const user = (hosts.ssh_user || "tetsuya");
   let h = "";
   if (BOOT.readonly) {
     const currentHost = String(location.hostname || "");
     const onlineHost = /^192\.168\./.test(currentHost) ? currentHost
       : (/^100\.(?:6[4-9]|[7-9]\d|1\d\d)\./.test(currentHost) ? currentHost : TS_HOST);
     const onlineUrl = `http://${onlineHost}/`;
-    h += `<a class="h-badge-ro h-online-link" href="${escAttr(onlineUrl)}" title="${escAttr(t("st_online_hint"))}" aria-label="${escAttr(t("st_online"))}">${icon("lock", 12)} ${escHtml(t("st_readonly"))} <span class="h-ro-arrow">↗ ${escHtml(t("st_online"))}</span></a>`;
-  }
-  if (!BOOT.readonly) {
-    if (ts) h += `<span class="gcopy h-live-conn" data-copy="ssh ${user}@${ts}" role="button" tabindex="0" title="ssh ${escAttr(user + '@' + ts)}"><b>${escHtml(ts)}</b></span>`;
-    if (lan) h += `<span class="gcopy h-live-conn" data-copy="${escAttr(lan)}" role="button" tabindex="0" title="LAN ${escAttr(lan)}"><b>${escHtml(lan)}</b></span>`;
+    h = `<a class="h-badge-ro h-online-link" href="${escAttr(onlineUrl)}" title="${escAttr(t("st_online_hint"))}" aria-label="${escAttr(t("st_online"))}">${icon("lock", 12)} ${escHtml(t("st_readonly"))} <span class="h-ro-arrow">↗ ${escHtml(t("st_online"))}</span></a>`;
   }
   grid.innerHTML = h;
   syncConnbarVisibility();
@@ -7868,7 +8078,7 @@ function renderConnbar() {
 function syncConnbarVisibility() {
   const grid = $("conn-grid");
   const home = isMobile() ? page === 0 : curCat === "home";
-  // SSH/IP 提示只属于首页；只读快照的“在线版”入口不受影响。
+  // Keep the static-page online link visible; no live IP chips are rendered.
   if (grid) grid.querySelectorAll(".h-live-conn").forEach(el => { el.hidden = !home; });
 }
 
@@ -8179,7 +8389,7 @@ function catFromHash() {
   if (c === "manage" || c === "tools") c = "agent";
   const query=new URLSearchParams(location.hash.slice(1));
   if(c==="agent" && ["usage","magpie-usage"].includes(query.get("atab"))){curUsageTab=query.get("atab");c="usage";}
-  if(c==='usage') curUsageTab = (query.get('utab') || query.get('atab')) === 'magpie-usage' ? 'magpie-usage' : 'usage';
+  if(c==='usage') { const utab=query.get('utab') || query.get('atab'); curUsageTab=utab==='usage'?'usage':'magpie-usage'; }
   if(c==='agent') curAgentTab = ['routing','providers','runtimes','groups'].includes(query.get('atab')) ? query.get('atab') : BOOT.static ? 'runtimes' : 'routing';
   if (c === 'svc') {
     const view = legacySvcView || query.get('view');
@@ -8234,6 +8444,8 @@ function loadExtensions() {
   else loadExtensionLibrary(extensionTab);
 }
 
+let extensionSkillAgent = 'all';
+let extensionLibraryData = null;
 async function loadExtensionLibrary(tab) {
   const view = $('extensions-view-' + tab);
   if (!view) return;
@@ -8241,29 +8453,61 @@ async function loadExtensionLibrary(tab) {
     const catalog = BOOT.extensionCatalog;
     const rows = catalog?.ok && Array.isArray(catalog[tab]) ? catalog[tab] : null;
     if (!rows) { view.innerHTML = `<p class="gempty">${escHtml(t('extensions_library_unavailable'))}</p>`; return; }
-    view.innerHTML = `<p class="page-hint">${escHtml(t('extensions_library_count', {n: rows.length}))} · ${escHtml(t('extensions_library_masked'))}</p>
-      <ul class="ext-library-list">${rows.map(row => `<li class="ext-library-entry ext-library-masked"><div class="ext-library-title"><strong>${escHtml(row.name)}</strong></div><span class="ext-masked-line" aria-hidden="true"></span><span class="ext-masked-line short" aria-hidden="true"></span></li>`).join('') || `<li class="gempty">${escHtml(t('extensions_library_empty'))}</li>`}</ul>`;
+    renderExtensionCatalog(view, tab, {rows, agents: catalog.agents || [], static: true});
     return;
   }
   view.innerHTML = `<p class="page-hint" role="status">${escHtml(t('a_loading'))}</p>`;
   try {
-    extensionLibraryRequest ||= fetch('/api/extensions/library', {
-      credentials: '******', cache: 'no-store', signal: AbortSignal.timeout(12000),
-    }).then(async response => {
+    extensionLibraryRequest ||= fetch('/api/extensions/library', withSessionOptions({
+      cache: 'no-store', signal: AbortSignal.timeout(12000),
+    })).then(async response => {
       if (!response.ok) throw new Error('Library unavailable');
       return response.json();
     }).finally(() => { extensionLibraryRequest = null; });
     const data = await extensionLibraryRequest;
     if (!data?.ok || !Array.isArray(data[tab])) throw new Error('Invalid library catalog');
-    view.innerHTML = `<p class="page-hint" role="status">${escHtml(t('extensions_library_count', {n: data[tab].length}))}</p>
-      <ul class="ext-library-list">${data[tab].map(row => `<li class="ext-library-entry"><div class="ext-library-title">
-        <strong>${escHtml(row.name)}</strong><span>${escHtml(t(row.managed ? 'extensions_library_managed' : 'extensions_library_found'))}</span></div>
-        ${row.description ? `<p>${escHtml(row.description)}</p>` : ''}
-        <small>${[row.transport?.toUpperCase(), t('extensions_library_agents', {n: row.agentCount}), row.missing && t('extensions_library_missing')].filter(Boolean).map(escHtml).join(' · ')}</small>
-      </li>`).join('') || `<li class="gempty">${escHtml(t('extensions_library_empty'))}</li>`}</ul>`;
+    extensionLibraryData = data;
+    renderExtensionCatalog(view, tab, {rows: data[tab], agents: data.agents || [], static: false});
   } catch (_) {
     view.innerHTML = `<p class="gempty">${escHtml(t('extensions_library_unavailable'))}</p>`;
   }
+}
+
+function renderExtensionCatalog(view, tab, mode) {
+  const agentNames = new Map((mode.agents || []).map(agent => [agent.id, agent.name]));
+  const agentChip = (id, label, count, active) =>
+    `<span class="chip${active ? ' active' : ''}" role="button" tabindex="0" data-ext-agent="${escAttr(id)}">${escHtml(label)} <span>${count}</span></span>`;
+  const visible = () => mode.rows.filter(row => tab !== 'skills' || extensionSkillAgent === 'all' || (row.agents || []).includes(extensionSkillAgent));
+  const chips = () => {
+    if (tab !== 'skills' || !mode.agents.length) return '';
+    const counts = new Map();
+    for (const row of mode.rows) for (const agent of row.agents || []) counts.set(agent, (counts.get(agent) || 0) + 1);
+    const order = [...mode.agents].filter(agent => counts.has(agent.id)).sort((a, b) => (counts.get(b.id) - counts.get(a.id)) || a.name.localeCompare(b.name));
+    return `<div class="filters ext-library-cats" role="group" aria-label="${escAttr(t('extensions_skill_category'))}">${agentChip('all', t('extensions_library_all'), mode.rows.length, extensionSkillAgent === 'all')}${order.map(agent => agentChip(agent.id, agent.name, counts.get(agent.id), extensionSkillAgent === agent.id)).join('')}</div>`;
+  };
+  const body = () => {
+    const rows = visible();
+    const meta = !mode.static && tab === 'skills';
+    const list = rows.map(row => `<li class="ext-library-entry${mode.static ? ' ext-library-masked' : ''}"><div class="ext-library-title">
+      <strong>${escHtml(row.name)}</strong>${mode.static ? '' : `<span>${escHtml(t(row.managed ? 'extensions_library_managed' : 'extensions_library_found'))}</span>`}</div>
+      ${mode.static ? `<span class="ext-masked-line" aria-hidden="true"></span><span class="ext-masked-line short" aria-hidden="true"></span>` : ''}
+      ${!mode.static && row.description ? `<p>${escHtml(row.description)}</p>` : ''}
+      ${meta && (row.agents || []).length ? `<small>${(row.agents || []).slice(0, 6).map(agent => escHtml(agentNames.get(agent) || agent)).join(' · ')}${row.agents.length > 6 ? ` +${row.agents.length - 6}` : ''}</small>` : ''}
+      ${!mode.static && tab === 'mcp' ? `<small>${[row.transport?.toUpperCase(), t('extensions_library_agents', {n: row.agentCount}), row.missing && t('extensions_library_missing')].filter(Boolean).map(escHtml).join(' · ')}</small>` : ''}
+      ${!mode.static && tab === 'skills' && !(row.agents || []).length ? `<small>${escHtml(t('extensions_library_agents', {n: 0}))}</small>` : ''}
+    </li>`).join('') || `<li class="gempty">${escHtml(t('extensions_library_empty'))}</li>`;
+    return list;
+  };
+  const draw = () => {
+    const count = visible().length;
+    view.innerHTML = `<p class="page-hint" role="status">${escHtml(t('extensions_library_count', {n: count}))}${mode.static ? ' · ' + escHtml(t('extensions_library_masked')) : ''}</p>${chips()}<ul class="ext-library-list">${body()}</ul>`;
+    view.querySelectorAll('[data-ext-agent]').forEach(chip => {
+      const pick = () => { extensionSkillAgent = chip.dataset.extAgent || 'all'; draw(); };
+      chip.addEventListener('click', pick);
+      chip.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+    });
+  };
+  draw();
 }
 
 async function loadExtensionNodes() {
@@ -8426,13 +8670,14 @@ if (homeLink) {
 }
 initLogAgentPicker();   // 延后到这里: escHtml 等 const 已初始化(避免 TDZ 崩整页)
 initLanguageMenu();
+bindRepoShareDialog();
 initLoginButton();
 setupMagpieLinks();
 renderMonthCalendar();
 bindGithubYearPills();
 load(true);
 loadVms();
-renderConnbar();   // 顶栏连接信息(ssh/IP)随首屏渲染, 不等进工具页
+renderConnbar();   // 顶栏只读在线版入口
 // AI 清理: 首页面板按钮 + 弹层关闭(独立于工具页惰性初始化, 首页直达)
 $("hp-aiclean-run")?.addEventListener("click", aiCleanHome);
 $("aiclean-modal-close")?.addEventListener("click", aiCloseModal);
@@ -8624,7 +8869,7 @@ async function thRenderTasks(silent = false) {
   CI.busy = true;
   if (TH.timer) { clearInterval(TH.timer); TH.timer = null; }
   try {
-    const data = BOOT.static ? BOOT.chezmoiIssues : await thGet('/api/chezmoi/issues');
+    const data = BOOT.static ? (await loadStaticGithubSnapshot()).chezmoiIssues : await thGet('/api/chezmoi/issues');
     if (data?.ok) CI.data = data;
     else CI.data = CI.data ? {...CI.data, stale:true} : data;
   } catch(e) { CI.data = CI.data ? {...CI.data, stale:true} : {ok:false}; }
@@ -8649,7 +8894,7 @@ function ciRenderList() {
   const badge=$('n-ttab-tasks');if(badge)badge.textContent=items.filter(i=>i.state==='OPEN').length;
   box.innerHTML=`<div class="ci-toolbar"><div class="filters">${['OPEN','CLOSED','ALL'].map(s=>`<button type="button" class="chip ${CI.state===s?'active':''}" data-ci-state="${s}">${escHtml(t('ci_'+s.toLowerCase()))} ${items.filter(i=>s==='ALL'||i.state===s).length}</button>`).join('')}</div>
     ${publicOnly?'':`<details class="ci-label-filter"><summary>${escHtml(t('ci_labels'))}${CI.label?' · '+escHtml(CI.label):''}</summary><div class="filters"><button type="button" class="chip" data-ci-label="">${escHtml(t('ci_all'))}</button>${[...new Set(items.flatMap(i=>i.labels||[]))].sort().map(l=>`<button type="button" class="chip ${CI.label===l?'active':''}" data-ci-label="${escAttr(l)}">${escHtml(l)}</button>`).join('')}</div></details>`}
-    <p class="page-hint">${!data.ok ? escHtml(t('ci_failed')) : `${data.stale?'⚠ ':''}${data.updated_at?escHtml(new Date(data.updated_at*1000).toLocaleString(LOCALE_TAG)):''}${data.stale?' · '+escHtml(t('ci_stale')):''}`}</p></div>
+    ${data.ok ? `<p class="page-hint">${data.stale?'⚠ ':''}${data.updated_at?escHtml(new Date(data.updated_at*1000).toLocaleString(LOCALE_TAG)):''}${data.stale?' · '+escHtml(t('ci_stale')):''}</p>` : ''}</div>
     ${filtered.length?filtered.map(i=>`<button type="button" class="th-card th-row ci-row ${CI.selected===i.key?'selected':''}" data-ci-open="${i.key}"><div class="ci-meta"><span class="ci-status ${i.state==='CLOSED'?'closed':''}">${icon(i.state==='CLOSED'?'ok':'dot',12)} ${escHtml(t('ci_'+i.state.toLowerCase()))}</span>${publicOnly?'':`<span>#${i.number}</span><time>${escHtml(new Date(i.updatedAt).toLocaleDateString(LOCALE_TAG))}</time>`}</div><div class="th-title">${escHtml(i.title)}</div>${!publicOnly?`<div class="ci-row-foot"><span>${escHtml((i.labels||[]).join(' · '))}</span><span>${icon('doc',11)} ${i.comments?.length||0}</span></div>`:`<div class="th-excerpt">${escHtml(i.excerpt||'')}</div>`}</button>`).join(''):`<div class="gempty">${escHtml(t(data.ok?'ci_empty':'ci_failed'))}</div>`}`;
   box.querySelectorAll('[data-ci-state]').forEach(b=>b.addEventListener('click',()=>{CI.state=b.dataset.ciState;CI.selected=null;ciRenderList();}));
   box.querySelectorAll('[data-ci-label]').forEach(b=>b.addEventListener('click',()=>{CI.label=b.dataset.ciLabel;CI.selected=null;ciRenderList();}));
@@ -8871,9 +9116,9 @@ function openPrNudge() {
       }
       let response, data;
       try {
-        response = await fetch(url, {cache:'no-store', credentials:'******', signal:AbortSignal.timeout(12000), ...(start ? {
+        response = await fetch(url, withSessionOptions({cache:'no-store', signal:AbortSignal.timeout(12000), ...(start ? {
           method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({notify:notify.checked})
-        } : {})});
+        } : {})}));
         if (response.status === 401) throw new Error('login_required');
         if (response.status === 403) throw new Error('origin_rejected');
         data = await response.json();
@@ -8930,7 +9175,7 @@ async function loadPullRequests() {
   state.busy = true;
   if (!state.data) panel.innerHTML = `<div class="gempty">${escHtml(t('a_loading'))}</div>`;
   try {
-    state.data = BOOT.static ? BOOT.pullrequests : await tlGet('/api/pullrequests');
+    state.data = BOOT.static ? (await loadStaticGithubSnapshot()).pullrequests : await tlGet('/api/pullrequests');
   } catch (e) { state.data = state.data ? {...state.data, stale:true} : {ok:false}; }
   finally { state.busy = false; }
   const d = state.data || {ok:false};
@@ -8981,12 +9226,12 @@ function renderPullRequests() {
   }).join('') || `<div class="gempty">${escHtml(t('pr_empty'))}</div>`;
 }
 
-async function refreshGithubHeatmap() {
-  refreshHomePr();
-  const host=$("hp-github-chart");if(!host || githubHeatmapBusy || Date.now()-githubHeatmapAt<60000)return;
+async function refreshGithubHeatmap(force = false) {
+  refreshHomePr(force);
+  const host=$("hp-github-chart");if(!host || githubHeatmapBusy || (!force && Date.now()-githubHeatmapAt<(BOOT.static?120000:60000)))return;
   githubHeatmapBusy=true;
   try {
-    const d=BOOT.static?BOOT.githubContributions:await tlGet('/api/github/contributions');
+    const d=BOOT.static?(await loadStaticGithubSnapshot(force)).githubContributions:await tlGet('/api/github/contributions');
     githubHeatmapAt=Date.now();
     if(!d?.ok){if(!host.children.length)host.innerHTML=`<div class="gempty">${escHtml(t('a_loading'))}</div>`;if (!githubHeatmapData?.ok) githubHeatmapData = null; renderHomeRepoRanks(); return;}
     githubHeatmapData=d;
@@ -9050,7 +9295,7 @@ function showGithubDayTooltip(cell) {
   const dateLabel = new Intl.DateTimeFormat(LANG, {
     weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone: "UTC",
   }).format(new Date(`${date}T12:00:00Z`));
-  const loginPrefix = `${githubHeatmapData?.login || "iamcheyan"}/`;
+  const loginPrefix = `${githubHeatmapData?.login || PUBLIC_GITHUB_OWNER}/`;
   const projectRows = projects.slice(0, 10).map(project => {
     const label = project.repo.startsWith(loginPrefix) ? project.repo.slice(loginPrefix.length) : project.repo;
     return `<li class="gh-tip-project"><div><b title="${escAttr(project.repo)}">${escHtml(label)}</b><span>${escHtml(t("gh_tip_project_commits", { n: project.commits }))}</span></div>` +
@@ -9144,7 +9389,7 @@ function renderGithubHeatmap() {
     projects.set(repo, project);
   }
   githubActivityByDay = new Map();
-  const login = data.login || "iamcheyan";
+  const login = data.login || PUBLIC_GITHUB_OWNER;
   for (const event of Array.isArray(data.activityEvents) ? data.activityEvents : []) {
     if (!Number.isFinite(Number(event.ts)) || !event.repo) continue;
     const date = new Date(Number(event.ts) * 1000).toISOString().slice(0, 10);

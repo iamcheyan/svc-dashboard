@@ -121,6 +121,23 @@
       [data-svc-group-edit] .rt-gedit :is(input[type=text],input:not([type]),textarea) { min-width:0; max-width:100%; font-size:16px; }
       [data-svc-group-edit] .rt-gedit > .bar > button { min-height:44px; }
     }
+    @media(max-width:760px) {
+      .mp-native-html .rt .rt-stage {
+        grid-template-columns:minmax(0,1fr) !important; gap:8px; min-width:0; padding:12px 0;
+      }
+      .mp-native-html .rt .rt-wires { display:none !important; }
+      .mp-native-html .rt .rt-srcs { align-self:stretch; grid-template-columns:minmax(0,1fr); gap:8px; }
+      .mp-native-html .rt :is(.rt-srcs .rt-node,.rt-hub) { width:100%; }
+      .mp-native-html .rt .rt-hub { position:relative; margin-top:18px; }
+      .mp-native-html .rt :is(.rt-hub,.rt-accts)::before {
+        content:'↓'; position:absolute; top:-19px; left:50%; transform:translateX(-50%);
+        color:var(--accent); font-size:15px; line-height:1;
+      }
+      .mp-native-html .rt .rt-accts { grid-column:1; margin-top:18px; }
+      .mp-native-html .rt .rt-accts li { grid-template-columns:8px minmax(0,1fr) auto; min-width:0; }
+      .mp-native-html .rt .rt-accts em { grid-column:3; white-space:normal; text-align:end; }
+      .mp-native-html .rt .rt-accts .bar { grid-column:2 / -1; }
+    }
     .mp-native-html :is(button,input,select,textarea):focus-visible {
       outline:2px solid var(--focus); outline-offset:2px;
     }
@@ -235,7 +252,8 @@
       const name=scripts[index].split('?')[0];
       const declared=[...source.matchAll(/^(?:async )?function ([A-Za-z_$][\w$]*)\s*\(/gm)].map(m=>m[1]);
       bridge+=declared.map(name=>`window.${name}=${name};`).join('\n')+'\n';
-      const transformed=source.replace(/\bimport\s*\(/g,'__svcImport(').replaceAll('url(icons/','url('+base+'icons/');
+      let transformed=source.replace(/\bimport\s*\(/g,'__svcImport(').replaceAll('url(icons/','url('+base+'icons/');
+      if(name==='snapshot.js') transformed=transformed.replace('window.SVC_MAGPIE_SNAPSHOT = null;','window.SVC_MAGPIE_SNAPSHOT = window.SVC_MAGPIE_SNAPSHOT || null;');
       return name==='start.js'?bridge+'\n'+transformed:transformed;
     });
     const modules=new Map();own.__svcModules=modules;

@@ -43,8 +43,7 @@
   const TOOL = "M10.6 2.4a3 3 0 0 0-3.4 4L2.6 11a1.2 1.2 0 0 0 1.7 1.7l4.6-4.6a3 3 0 0 0 4-3.4l-1.7 1.7-1.6-.3-.3-1.6z";
   const FOLDER = "M14.7 12.7a1.3 1.3 0 0 1-1.3 1.3H2.6a1.3 1.3 0 0 1-1.3-1.3V3.3A1.3 1.3 0 0 1 2.6 2h3.3l1.3 2h6.2a1.3 1.3 0 0 1 1.3 1.3z";
 
-  // a folder's path is its name whole, as plugin.Name: ~\…
-  // has an @ that is no version
+  // a folder path is kept whole and is not interpreted as a version suffix
   const name = (spec) => { if (isPath(spec)) return spec; const i = spec.lastIndexOf("@"); return i > 0 && !spec.includes("/", i) ? spec.slice(0, i) : spec; };
   // a plugin added from a folder is a folder's path, not a package name.
   // a leading \ is one on every system, as plugin.IsPath (#2229): a UNC

@@ -8788,7 +8788,7 @@ function routingPage(part) {
       if (badRe >= 0) return status(t("Rule {n}: what it matches isn't a regular expression", { n: badRe + 1 }), "warn");
       // a folder is a whole path (provider.cleanFolder)
       const badDir = d.rules.findIndex((r) => [...(r.folders || []), ...(r.exceptFolders || [])].some((f) => !/^(~$|~[\\/]|\/|\\\\|[A-Za-z]:([\\/]|$))/.test(f)));
-      if (badDir >= 0) return status(t("Rule {n}: a folder is a whole path, like ~/work or ~/work", { n: badDir + 1 }), "warn");
+      if (badDir >= 0) return status(t("Rule {n}: a folder must be an absolute path", { n: badDir + 1 }), "warn");
       // a rule with nothing to match by: said under each such rule, with
       // the way out (its + or its ⋯'s Remove rule), and in the status line
       const bares = d.rules.filter(bareRule);
