@@ -141,12 +141,12 @@ const getMagpieUrl = () => {
                (typeof TS_HOST !== "undefined" && location.hostname === TS_HOST) ||
                location.hostname.startsWith("100.");
   if (isTs) {
-    return "https://debian.tailb4776a.ts.net:8443/";
+    return "https://private-host.invalid:8443/";
   }
   if (location.hostname === "127.0.0.1" || location.hostname === "localhost") {
     return "http://127.0.0.1:3426/";
   }
-  return "https://debian.tailb4776a.ts.net:8443/";
+  return "https://private-host.invalid:8443/";
 };
 const T = BOOT.t;
 const t = (k, p) => { let s = T[k] ?? k; if (p !== undefined) { for (const [a, b] of Object.entries(p)) s = s.split("{" + a + "}").join(b); } return s; };
@@ -728,7 +728,7 @@ function renderToolchips() {
   let chips = TOOL_LINKS.filter(([n, p]) => ports.has(p)).map(([n, p]) =>
     `<a class='chip tchip' href='http://${linkHost(location.hostname)}:${p}/' target='_blank' rel='noopener'>${n} :${p} ${icon("ext", 11)}</a>`).join("");
   if (!BOOT.static) {
-    const remote = "https://debian.tailb4776a.ts.net";
+    const remote = "https://private-host.invalid";
     const vnc = [];
     if (ports.has(6080)) vnc.push(`<a class='chip tchip' href='${remote}/xfce/vnc.html?autoconnect=1&resize=scale' target='_blank' rel='noopener'>XFCE VNC ${icon("ext", 11)}</a>`);
     if (ports.has(6082)) vnc.push(`<a class='chip tchip' href='${remote}:8449/vnc.html?autoconnect=1&resize=scale' target='_blank' rel='noopener'>Hyprland VNC ${icon("ext", 11)}</a>`);
@@ -6580,7 +6580,10 @@ let homeUsageForcePending = false;
 async function refreshHomeUsage(force = false) {
   startHomeRoutes();
   if (BOOT.static) {
-    renderHomeQuotas(BOOT.homeQuotas, false);
+    if (BOOT.publicOnly) {
+      const list = $("hp-quota-list");
+      if (list) list.innerHTML = `<li class="gempty">${escHtml(t("st_private_live_only"))}</li>`;
+    } else renderHomeQuotas(BOOT.homeQuotas, false);
   } else if (!document.hidden && (isMobile() ? page === 0 : curCat === 'home')) refreshHomeQuotas();
   const target=$("hp-usage-kpis");if(!target)return;
   if(homeUsageBusy){if(force)homeUsageForcePending=true;return;}
@@ -8068,7 +8071,9 @@ function renderConnbar() {
   const grid = $("conn-grid");
   if (!grid) return;
   let h = "";
-  if (BOOT.readonly) {
+  if (BOOT.publicOnly) {
+    h = `<span class="h-badge-ro">${icon("lock", 12)} ${escHtml(t("st_public_github"))}</span>`;
+  } else if (BOOT.readonly) {
     const currentHost = String(location.hostname || "");
     const onlineHost = /^192\.168\./.test(currentHost) ? currentHost
       : (/^100\.(?:6[4-9]|[7-9]\d|1\d\d)\./.test(currentHost) ? currentHost : TS_HOST);
@@ -8681,7 +8686,11 @@ renderMonthCalendar();
 bindGithubYearPills();
 load(true);
 loadVms();
-renderConnbar();   // 顶栏只读在线版入口
+renderConnbar();   // 顶栏只读状态
+if (BOOT.publicOnly) {
+  for (const id of ["hp-server-summary", "hp-usage", "sysbar", "chart-wrap"]) $(id)?.remove();
+  $("hp-quotas")?.querySelector(".hp-portal-jump")?.remove();
+}
 // AI 清理: 首页面板按钮 + 弹层关闭(独立于工具页惰性初始化, 首页直达)
 $("hp-aiclean-run")?.addEventListener("click", aiCleanHome);
 $("aiclean-modal-close")?.addEventListener("click", aiCloseModal);
