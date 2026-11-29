@@ -82,7 +82,7 @@ jobs:
 
       - name: Replace the published tree with the validated shell
         run: |
-          rsync -a --delete dist/ published/
+          rsync -a --delete --exclude='.git/' dist/ published/
           git -C published config user.name github-actions[bot]
           git -C published config user.email 41898282+github-actions[bot]@users.noreply.github.com
           git -C published add -A
