@@ -4,13 +4,24 @@ import json, os, sys
 from http.server import ThreadingHTTPServer
 
 from svcdash.handler import Handler
-from svcdash import procscan
+from svcdash import auth, procscan
 from svcdash.config import DEFAULT_PORT, LISTEN_HOST
 from svcdash.selftest import selftest
 
 
 def main():
     args = sys.argv[1:]
+    if "--set-login-origin" in args:
+        if len(args) != 2 or args[0] != "--set-login-origin":
+            print("Usage: dashboard.py --set-login-origin https://host", file=sys.stderr)
+            return 2
+        try:
+            path = auth.configure(args[1])
+        except (OSError, ValueError) as exc:
+            print(f"Cannot configure dashboard login: {exc}", file=sys.stderr)
+            return 2
+        print(f"Private passwordless login origin saved to {path}.")
+        return 0
     port = DEFAULT_PORT
     if "--port" in args:
         try:

@@ -16,10 +16,11 @@
 import json, os, signal, subprocess, time
 
 from svcdash.i18n import t, DEFAULT_LANG
+from svcdash.config import SERVICE_HOME
 from svcdash.procscan import listen_sockets, inode_to_pid
 from svcdash.manage import _proc_owner_name, _proc_protected, PROTECTED_PROC_NAMES
 
-STATE_DIR = "/home/tetsuya/.omp/svc-dashboard"
+STATE_DIR = str(SERVICE_HOME / ".omp/svc-dashboard")
 STATE_FILE = os.path.join(STATE_DIR, "paused.json")
 HISTORY_FILE = os.path.join(STATE_DIR, "actions.log")
 NO_PAUSE_PORTS = {22}          # sshd: 冻结后无法建立新连接, 自锁风险

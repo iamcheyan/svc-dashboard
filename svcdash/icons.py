@@ -28,6 +28,7 @@ ICONS = {
     "copy":   '<rect x="5.6" y="5.6" width="7.9" height="7.9" rx="1.3"/>'
               '<path d="M10.4 5.6V3.9c0-.7-.6-1.3-1.3-1.3H3.9c-.7 0-1.3.6-1.3 1.3v5.2c0 .7.6 1.3 1.3 1.3h1.7"/>',
     "refresh":'<path d="M13.6 8a5.6 5.6 0 1 1-1.7-4"/><path d="M12.3 1.4v2.8H9.5"/>',
+    "github": '<path fill="currentColor" stroke="none" d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.49-2.7-.95-2.7-.95-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.22.82 1.22.82.71 1.22 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.65 7.65 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.21c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/>',
     "lock":   '<rect x="3.4" y="7" width="9.2" height="6.6" rx="1.3"/><path d="M5.6 7V5.2a2.4 2.4 0 0 1 4.8 0V7"/>',
     "close":  '<path d="m4.2 4.2 7.6 7.6M11.8 4.2l-7.6 7.6"/>',
     "chev":   '<path d="m6 4 4.6 4L6 12"/>',
@@ -83,6 +84,19 @@ ICONS = {
     "terminal": '<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="m4.8 6.6 2.4 1.9-2.4 1.9M8.8 10.4h3"/>',
     "server":   '<rect x="2" y="3" width="12" height="4" rx="1.2"/><rect x="2" y="9" width="12" height="4" rx="1.2"/><path d="M4 5h.01M4 11h.01"/>',
     "tool":     '<circle cx="8" cy="8" r="2.4"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M12.4 3.6 11 5M5 11l-1.4 1.4"/>',
+    # Section-specific glyphs keep unrelated headings visually distinct.
+    "route_live": '<circle cx="3" cy="8" r="1.5"/><path d="M4.5 8H7l3-4h4M7 8l3 4h4m-2-10 2 2-2 2m0 4 2 2-2 2"/>',
+    "pull_request": '<circle cx="4" cy="3" r="1.4"/><circle cx="4" cy="13" r="1.4"/><circle cx="12" cy="13" r="1.4"/><path d="M4 4.4v7.2m8 0V6a3 3 0 0 0-3-3H7m2-2L7 3l2 2"/>',
+    "upstream_rank": '<path d="m2 7 3 3 4-5 2 2 3-4m-4 0h4v4M2 14h12"/>',
+    "calendar": '<rect x="2" y="3.5" width="12" height="10.5" rx="2"/><path d="M2 7h12M5 2v3m6-3v3m-6 5h2m2 0h2"/>',
+    "logbook": '<rect x="4" y="2" width="10" height="12" rx="1.5"/><path d="M2 5h3M2 8h3m-3 3h3m3-6h3M8 8h3m-3 3h2"/>',
+    "timeline": '<path d="M4 3v10m4-9h6M8 8h4m-4 4h5"/><path d="M2.5 4h3m-3 4h3m-3 4h3"/>',
+    "monitor": '<rect x="1.5" y="2.5" width="13" height="9" rx="1.5"/><path d="M8 11.5v3m-3.5 0h7"/>',
+    "console": '<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M2 5.5h12M5 9h2m2 0h2M5 11h6"/>',
+    "devices": '<rect x="1.5" y="2.5" width="9" height="7" rx="1"/><path d="M3 12h4"/><rect x="9" y="6.5" width="5.5" height="7.5" rx="1"/>',
+    "provider_pool": '<circle cx="5" cy="5" r="2"/><circle cx="11.5" cy="6" r="1.5"/><path d="M1.5 13v-1a3.5 3.5 0 0 1 7 0v1m2-3a3 3 0 0 1 4 2.5v.5"/>',
+    "agent_detail": '<rect x="2" y="2.5" width="12" height="11" rx="1.5"/><circle cx="5.5" cy="6.5" r="1.5"/><path d="M3.5 10.5h4M9 6h3M9 9h3"/>',
+    "checklist": '<path d="m2 4 1 1 2-2m-3 5 1 1 2-2m-3 5 1 1 2-2m3-7h6M8 8h6m-6 4h6"/>',
 }
 _ICO_PAT = re.compile(r"\{\{ICO:([a-z0-9_]+)(?::(\d+))?\}\}")
 

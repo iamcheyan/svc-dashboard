@@ -1,4 +1,111 @@
 const BOOT = window.__BOOT__ || {};
+const publicSnapshotState = { machine: null, github: null, magpie: null };
+const publicSnapshotInflight = { machine: null, github: null, magpie: null, ref: null };
+const publicSnapshotChecked = { machine: 0, github: 0, magpie: 0, ref: 0 };
+const publicGithubKeys = { activity: null, pullrequests: null, githubContributions: null, chezmoiIssues: null };
+function publicRepositoryFromSnapshotUrl(url = BOOT.githubSnapshotUrl) {
+  try {
+    const parts = new URL(url).pathname.split('/').filter(Boolean);
+    const branch = parts.indexOf('github-data');
+    if (branch >= 2) return `${parts[branch - 2]}/${parts[branch - 1]}`;
+  } catch (_) {}
+  return BOOT.githubRepo || 'example-owner/svc-dashboard';
+}
+const PUBLIC_GITHUB_REPO = BOOT.githubRepo || publicRepositoryFromSnapshotUrl();
+const PUBLIC_GITHUB_OWNER = PUBLIC_GITHUB_REPO.split('/')[0];
+const SERVICE_USER = BOOT.tl?.hosts?.ssh_user || BOOT.tl?.ssh_user || 'user';
+async function githubDataUrl(url) {
+  if (!url) throw new Error('snapshot URL unavailable');
+  if (!publicSnapshotInflight.ref && Date.now() - publicSnapshotChecked.ref >= 60000) {
+    publicSnapshotInflight.ref = (async () => {
+      try {
+        const response = await fetch(`https://api.github.com/repos/${PUBLIC_GITHUB_REPO}/git/ref/heads/github-data`, { credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(5000) });
+        const sha = response.ok ? (await response.json())?.object?.sha : '';
+        if (/^[a-f0-9]{40}$/.test(sha || '')) publicSnapshotState.ref = sha;
+        return publicSnapshotState.ref || '';
+      } finally { publicSnapshotChecked.ref = Date.now(); }
+    })().finally(() => { publicSnapshotInflight.ref = null; });
+  }
+  if (publicSnapshotInflight.ref) await publicSnapshotInflight.ref;
+  const sha = publicSnapshotState.ref;
+  return sha ? url.replace('/github-data/', '/' + sha + '/') : url;
+}
+async function fetchPublicSnapshot(kind, url, force = false) {
+  if (publicSnapshotInflight[kind]) return publicSnapshotInflight[kind];
+  if (!force && publicSnapshotState[kind] && Date.now() - publicSnapshotChecked[kind] < 60000) return publicSnapshotState[kind];
+  publicSnapshotInflight[kind] = (async () => {
+    try {
+      let resolved = url;
+      try { resolved = await githubDataUrl(url); } catch (_) {}
+      const response = await fetch(resolved, { credentials: 'omit', cache: 'no-cache', signal: AbortSignal.timeout(12000) });
+      if (!response.ok) throw new Error('snapshot unavailable');
+      const value = await response.json();
+      if (!value || value.ok !== true) throw new Error('invalid snapshot');
+      publicSnapshotState[kind] = value;
+    } catch (_) {
+      if (!publicSnapshotState[kind]) throw _;
+    } finally { publicSnapshotChecked[kind] = Date.now(); }
+    return publicSnapshotState[kind];
+  })().finally(() => { publicSnapshotInflight[kind] = null; });
+  return publicSnapshotInflight[kind];
+}
+function validatePublicGithubSnapshot(value) {
+  const activity = value?.activity;
+  if (activity?.ok === true && Number.isFinite(activity.updated_at) &&
+      activity.updated_at >= (publicGithubKeys.activity?.updated_at || 0) && Array.isArray(activity.events) &&
+      activity.events.every(e => e?.kind === 'commit' && e.src === 'github' && Number.isFinite(e.ts) &&
+        typeof e.repo === 'string' && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/commit\/[a-f0-9]{40}$/.test(e.url)))
+    publicGithubKeys.activity = activity;
+  const prs = value?.pullrequests;
+  if (prs?.ok === true && Array.isArray(prs.items) && prs.items.every(p => p?.private === false &&
+      /^[\w.-]+\/[\w.-]+$/.test(p.repo || '') && Number.isSafeInteger(p.number) && p.number > 0)) publicGithubKeys.pullrequests = prs;
+  const contributions = value?.githubContributions;
+  if (contributions?.ok === true && Array.isArray(contributions.weeks) && Array.isArray(contributions.projectCommits)) publicGithubKeys.githubContributions = contributions;
+  const issues = value?.chezmoiIssues;
+  if (issues && typeof issues === 'object' && (issues.ok === true || issues.error === 'private_repository_unavailable')) publicGithubKeys.chezmoiIssues = issues;
+  return publicGithubKeys;
+}
+async function loadStaticGithubSnapshot(force = false) {
+  if (!BOOT.static || !BOOT.githubSnapshotUrl) return publicGithubKeys;
+  const value = await fetchPublicSnapshot('github', BOOT.githubSnapshotUrl, force).catch(() => null);
+  if (value) validatePublicGithubSnapshot(value);
+  return publicGithubKeys;
+}
+async function loadStaticMachineSnapshot(force = false) {
+  if (!BOOT.static || !BOOT.machineSnapshotUrl) return null;
+  const value = await fetchPublicSnapshot('machine', BOOT.machineSnapshotUrl, force).catch(() => null);
+  const lang = BOOT.lang || 'zh';
+  const page = value?.pages?.[lang];
+  if (!page || typeof page !== 'object') return null;
+  Object.assign(BOOT, page);
+  BOOT.chartData = Array.isArray(value.chartData) ? value.chartData : [];
+  BOOT.generatedAt = Number(value.generated_at) || 0;
+  lastUpdatedTs = BOOT.generatedAt * 1000;
+  const updated = $('updated');
+  if (updated && BOOT.generatedAt) updated.textContent = new Date(BOOT.generatedAt * 1000).toLocaleString({zh:'zh-CN',en:'en-US',ja:'ja-JP'}[lang]);
+  renderSys(BOOT.sysData || {});
+  drawChart();
+  return page;
+}
+async function loadStaticMagpieSnapshot() {
+  if (!BOOT.static || !BOOT.magpieSnapshotUrl) return null;
+  const value = await fetchPublicSnapshot('magpie', BOOT.magpieSnapshotUrl).catch(() => null);
+  if (value?.snapshot && typeof value.snapshot === 'object') {
+    window.SVC_MAGPIE_SNAPSHOT = value.snapshot;
+    return value.snapshot;
+  }
+  return null;
+}
+if (BOOT.static) {
+  const nativeFetch = window.fetch.bind(window);
+  window.fetch = (input, options) => {
+    try {
+      const target = new URL(typeof input === 'string' ? input : input.url, location.href);
+      if (target.origin === location.origin && target.pathname.startsWith('/api/')) return Promise.reject(new Error('Static snapshots do not use dashboard APIs'));
+    } catch (_) {}
+    return nativeFetch(input, options);
+  };
+}
 if (BOOT.readonly) {
   document.documentElement.classList.add("is-readonly");
   if (document.body) document.body.classList.add("is-readonly");
@@ -94,36 +201,79 @@ function initLanguageMenu() {
     if (e.key === "Escape" && !menu.hidden) { setOpen(false); trigger.focus(); }
   });
 }
+let authState = { authenticated: false, available: false };
+let authBusy = false;
+
+function updateAuthState(state) {
+  if (authState.authenticated !== state.authenticated) tmuxHubCache = { t: 0, data: null };
+  authState = state;
+  const btn = $("h-login-btn");
+  if (!btn) return;
+  const label = t(state.authenticated ? "auth_console" : "btn_login");
+  btn.classList.toggle("is-logged", state.authenticated);
+  btn.setAttribute("aria-label", label);
+  btn.querySelector("span").textContent = label;
+}
+function enterConsole() {
+  const route = new URLSearchParams(location.hash.slice(1));
+  const device = route.get('device'), panel = route.get('panel');
+  const target = device && /^[a-zA-Z0-9_-]{1,128}$/.test(device) && ['ollama','cindy','hermes'].includes(panel)
+    ? '#' + new URLSearchParams({ device, panel }) : '';
+  location.assign('/console?lang=' + encodeURIComponent(LANG) + target);
+}
+async function requestAuth(action) {
+  const response = await fetch("/api/auth/" + action, { cache: "no-store", credentials: "******",
+    ...(action === "session" ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }) });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.code || "auth_unavailable");
+  updateAuthState(data);
+}
+async function loginToConsole() {
+  if (BOOT.static || authBusy) return;
+  const btn = $("h-login-btn");
+  if (!btn) return;
+  authBusy = btn.disabled = true;
+  try {
+    await requestAuth("login");
+    enterConsole();
+  } catch (_) {
+    uiNotice(t("auth_unavailable"));
+  } finally { authBusy = btn.disabled = false; }
+}
 function initLoginButton() {
   const btn = $("h-login-btn");
-  if (!btn || btn.dataset.bound) return;
-  btn.dataset.bound = "1";
-  if (svcTok) {
-    btn.classList.add("is-logged");
-    const span = btn.querySelector("span");
-    if (span) span.textContent = "iamcheyan";
-  }
-  btn.addEventListener("click", () => {
-    uiNotice(t("login_phase1_tip"));
+  if (BOOT.static || !btn) return;
+  try {
+    sessionStorage.removeItem("svcTok");
+    localStorage.removeItem("svc-snap1:tmux");
+  } catch (_) {}
+  btn.addEventListener("click", loginToConsole);
+  document.addEventListener("click", e => {
+    if (e.target.closest("[data-auth-open]")) loginToConsole();
   });
+  const url = new URL(location.href);
+  if (url.searchParams.get("login") === "1") {
+    url.searchParams.delete("login");
+    history.replaceState(null, "", url);
+  }
+  requestAuth("session").then(() => { if (curCat === 'agent' && curAgentTab === 'groups') ensureNativeMagpie('groups'); }).catch(() => {});
 }
-// --- POST 令牌: 管理动作需 X-Svc-Token(服务器 /etc/svc-dashboard/token 内容)。
-// 页面不内嵌 token(匿名访客拿不到); 首次动作弹输入框, 存 sessionStorage(标签页会话级)。 ---
-let svcTok = (typeof BOOT !== "undefined" && BOOT.token) || sessionStorage.getItem("svcTok") || "";
+function authReadNotice() {
+  return `<div class="gempty">${escHtml(t("auth_required"))} <button class="btn" type="button" data-auth-open>${escHtml(t("btn_login"))}</button></div>`;
+}
+async function showLoginRequired() {
+  if (!BOOT.static) uiNotice(t("auth_required"));
+}
+
 async function apiPost(url, body) {
-  const withLang = (u) => u + (u.includes("?") ? "&" : "?") + "lang=" + encodeURIComponent(LANG);
-  const send = () => fetch(withLang(url), { method: "POST",
-    headers: { "Content-Type": "application/json", "X-Svc-Token": svcTok },
-    body: JSON.stringify(body), cache: "no-store" });
-  let r = await send();
-  if (r.status === 403) {
-    const d = await r.clone().json().catch(() => ({}));
-    if (d.needToken) {                       // 令牌缺失/失效 → 问一次, 重试一次
-      const tok = (window.prompt(t("tok_prompt")) || "").trim();
-      if (!tok) return r;
-      svcTok = tok; sessionStorage.setItem("svcTok", tok);
-      r = await send();
-    }
+  if (BOOT.static || BOOT.readonly) return Response.json({ ok: false, msg: t("auth_unavailable") }, { status: 403 });
+  const path = url + (url.includes("?") ? "&" : "?") + "lang=" + encodeURIComponent(LANG);
+  const r = await fetch(path, { method: "POST", credentials: "******", cache: "no-store",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  // Do not replay an operator action after login. The operator confirms it again.
+  if (r.status === 401 || (r.status === 403 && !authState.available)) {
+    const { code } = await r.clone().json().catch(() => ({}));
+    if (code === "login_required" || code === "origin_rejected") await showLoginRequired();
   }
   return r;
 }
@@ -150,10 +300,13 @@ let filter = "user"; // 默认只显示用户服务, 隐藏系统服务
 let services = [];
 const svcView = { tab: "svc", query: "", sort: "port", systemLogTimer: null, systemLogBusy: false };
 const nativeMagpieViews = {};
-let curUsageTab="usage";
+let curUsageTab="magpie-usage";
 let homeUsageBusy=false,homeUsageAt=0;
 let githubHeatmapAt=0,githubHeatmapBusy=false,githubHeatmapAnimated=false;
 let githubHeatmapData=null,githubHeatmapYear='all';
+let githubCommitsByDay=new Map(),githubActivityByDay=new Map(),githubTipPinned=false,githubDayTooltip=null;
+let githubTipAnchor = null, githubTipFrame = 0, githubTipPointer = null;
+let githubCountByDay = new Map();
 const $ = (id) => document.getElementById(id);
 
 const FILTERS = {
@@ -315,7 +468,7 @@ function applyFilter() {
     if (tasksEl) {
       tasksEl.hidden = false;
       tasksEl.className = "watchdog-panel";
-      tasksEl.innerHTML = `<h2>${t("a_title")} <span style="color:var(--text-dead);font-weight:400">${t("a_loading")}</span></h2>`;
+      tasksEl.innerHTML = `<h2 class="title-with-icon">${icon('bot')} ${t("a_title")} <span style="color:var(--text-dead);font-weight:400">${t("a_loading")}</span></h2>`;
       loadAgents().then(renderAgentPanel);
     }
     $("count").textContent = t("chip_omp");
@@ -326,7 +479,7 @@ function applyFilter() {
     if (tasksEl) {
       tasksEl.hidden = false;
       tasksEl.className = "watchdog-panel";
-      tasksEl.innerHTML = `<h2>${t("tmux_panel")} <span style="color:var(--text-dead);font-weight:400">${t("a_loading")}</span></h2>`;
+      tasksEl.innerHTML = `<h2 class="title-with-icon">${icon('term')} ${t("tmux_panel")} <span style="color:var(--text-dead);font-weight:400">${t("a_loading")}</span></h2>`;
       loadTmux().then(renderTmuxPanel);
     }
     $("count").textContent = t("chip_tmux");
@@ -337,7 +490,7 @@ function applyFilter() {
     if (tasksEl) {
       tasksEl.hidden = false;
       tasksEl.className = "watchdog-panel";
-      tasksEl.innerHTML = `<h2>${t("panel_watchdog")} <span style="color:var(--text-dead);font-weight:400">${t("a_loading")}</span></h2>`;
+      tasksEl.innerHTML = `<h2 class="title-with-icon">${icon('bell')} ${t("panel_watchdog")} <span style="color:var(--text-dead);font-weight:400">${t("a_loading")}</span></h2>`;
       loadTasks().then(renderWatchdogPanel);
     }
     $("count").textContent = t("chip_watchdog");
@@ -348,7 +501,7 @@ function applyFilter() {
     if (tasksEl) {
       tasksEl.hidden = false;
       tasksEl.className = "watchdog-panel manage-panel";
-      tasksEl.innerHTML = `<h2>${t("m_panel")} <span style="color:var(--text-dead);font-weight:400">${t("a_loading")}</span></h2>`;
+      tasksEl.innerHTML = `<h2 class="title-with-icon">${icon('tool')} ${t("m_panel")} <span style="color:var(--text-dead);font-weight:400">${t("a_loading")}</span></h2>`;
       loadManage();
     }
     $("count").textContent = t("chip_manage");
@@ -383,16 +536,26 @@ function renderSys(s) {
   };
   const mem = s.mem || {}, disk = s.disk || {};
   const SYS_ICONS = { load: "load", cpu: "cpu", mem: "mem", disk: "disk", up: "clock" };
-  const zone = (p) => (p > 90 ? " bad" : p >= 75 ? " warn" : "");   // P1-2: >90 红 / ≥75 黄
+  const zone = p => p > 90 ? " bad" : p >= 75 ? " warn" : "";
+  const percent = p => Number.isFinite(p) ? `${p.toFixed(1)}%` : "—";
   const cards = [
     ["load", t("sys_load"), (s.loadavg || []).join(" / ") || "—", ""],
-    ["cpu", "CPU", `${s.cpu_usage}% · ${s.cpu_count} ${t("unit_core")}`, zone(s.cpu_usage)],
-    ["mem", t("sys_mem"), `${fmtBytes(mem.used)} / ${fmtBytes(mem.total)} (${mem.percent || 0}%)`, zone(mem.percent || 0)],
-    ["disk", t("sys_disk"), `${fmtBytes(disk.used)} / ${fmtBytes(disk.total)} (${disk.percent || 0}%)`, zone(disk.percent || 0)],
+    ["cpu", "CPU", percent(s.cpu_usage), s.cpu_usage, s.cpu_count && `${s.cpu_count} ${t("unit_core")}`],
+    ["mem", t("sys_mem"), percent(mem.percent), mem.percent, mem.total && `${fmtBytes(mem.used)} / ${fmtBytes(mem.total)}`],
+    ["disk", t("sys_disk"), percent(disk.percent), disk.percent, disk.total && `${fmtBytes(disk.used)} / ${fmtBytes(disk.total)}`],
     ["up", t("sys_up"), fmtUp(s.uptime), ""],
   ];
-  $("sysbar").innerHTML = cards.map(([k, l, v, cls]) =>
-    `<div class='stat' data-k='${k}'><div class='label'><span class='lb-ico'>${icon(SYS_ICONS[k] || "dot", 13)}</span>${l}</div><div class='value${cls}'>${v}</div></div>`).join("");
+  const bar = $("sysbar");
+  if (bar) bar.innerHTML = cards.map(([k, label, value, p, detail]) => {
+    const meter = Number.isFinite(p);
+    return `<div class="stat${meter ? " has-meter" : ""}" data-k="${k}"><div class="label"><span class="lb-ico">${icon(SYS_ICONS[k], 13)}</span>${escHtml(label)}</div><div class="value${zone(p)}">${escHtml(value)}</div>${meter ? `<span class="hp-meter${zone(p)}" aria-hidden="true"><i style="width:${Math.max(0, Math.min(100, p))}%"></i></span>` : ""}${detail ? `<small class="hp-meter-detail">${escHtml(detail)}</small>` : ""}</div>`;
+  }).join("");
+  const sampled = $("hp-resource-sampled");
+  if (sampled) {
+    const time = monitorTime(s.sampled_at);
+    sampled.hidden = !time;
+    sampled.innerHTML = time ? `${escHtml(t(BOOT.static ? "monitor_snapshot" : "monitor_sample"))} ${time}` : "";
+  }
   const upEl = $("hp-server-uptime-val");
   if (upEl && s.uptime) upEl.textContent = fmtUp(s.uptime);
 }
@@ -400,10 +563,8 @@ function renderSys(s) {
 // --- 仓库面板: agent/goal 改动过的仓库(/api/repos; 客户端 60s 缓存) ---
 let reposCache = { t: 0, data: null }, reposInflight = false;
 async function loadRepos(force) {
-  if (BOOT.static && BOOT.reposData) {
-    reposCache.data = BOOT.reposData;
-    reposCache.t = Date.now();
-    renderRepos(reposCache.data);
+  if (BOOT.static) {
+    if (BOOT.reposData) { reposCache.data = BOOT.reposData; reposCache.t = Date.now(); renderRepos(reposCache.data); }
     return;
   }
   const now = Date.now();
@@ -615,7 +776,7 @@ function taskRow(x) {
     lastStr = `<span title="${new Date(x.last * 1000).toLocaleString(LOCALE_TAG)}">${ago || t("ago_just_now")}</span>`;
   }
   let triggerBtn = "";
-  if (x.kind === "timer") {
+  if (!BOOT.readonly && x.kind === "timer") {
     triggerBtn = `<button type="button" class="btn-ts-mini btn-task-trigger" data-name="${esc(x.name)}" data-kind="${esc(x.kind)}" data-scope="${esc(x.scope)}" title="${t("tac_trigger_title")}">▶ ${t("tac_trigger")}</button>`;
   }
   return `<tr>
@@ -706,7 +867,7 @@ function renderAgentPanel(agents) {
 
   const total = all.length;
   el.innerHTML = `
-    <h2>${t("a_title")} <span style="color:var(--text-dead);font-weight:400">${t("a_hint", { n: total })} · ${t("latest_active_first")}</span></h2>
+    <h2 class="title-with-icon">${icon('bot')} ${t("a_title")} <span style="color:var(--text-dead);font-weight:400">${t("a_hint", { n: total })} · ${t("latest_active_first")}</span></h2>
     <table><thead><tr><th>${t("a_th_agent")}</th><th>${t("a_status")}</th><th>${t("a_loc")}</th><th>${t("a_active")}</th><th>${t("a_tool")}</th></tr></thead>
     <tbody>${rows || "<tr><td class='empty' colspan='5'>" + t("a_none") + "</td></tr>"}</tbody></table>
   `;
@@ -716,6 +877,7 @@ function renderAgentPanel(agents) {
 
 async function fetchAgentLog(sid, cwd, tmx) {
   const r = await fetch("/api/agentlog?sid=" + encodeURIComponent(sid) + "&cwd=" + encodeURIComponent(cwd) + "&tmux=" + encodeURIComponent(tmx) + "&lang=" + encodeURIComponent(LANG), { cache: "no-store" });
+  if (r.status === 401) { await showLoginRequired(); throw new Error(t("auth_required")); }
   return r.json();
 }
 // --- tmux capture-pane -e 的 ANSI(SGR) → HTML: 真彩/256色/16色 + 粗/暗, 其余 CSI/OSC 丢弃 ---
@@ -832,8 +994,8 @@ function toggleAgentLog(a) {
 
 let tmuxCache = null;
 async function loadTmux() {
-  if (BOOT.static && BOOT.tmuxData) {
-    const panes = BOOT.tmuxData.panes || [];
+  if (BOOT.static) {
+    const panes = BOOT.tmuxData?.panes || [];
     tmuxCache = panes;
     return panes;
   }
@@ -885,7 +1047,7 @@ function renderTmuxPanel(panes) {
   }).join("");
 
   el.innerHTML = `
-    <h2>${t("tmux_panel")} <span style="color:var(--text-dead);font-weight:400">${t("tmux_panes", { n: sorted.length })} · ${t("latest_active_priority")}</span></h2>
+    <h2 class="title-with-icon">${icon('term')} ${t("tmux_panel")} <span style="color:var(--text-dead);font-weight:400">${t("tmux_panes", { n: sorted.length })} · ${t("latest_active_priority")}</span></h2>
     <table><thead><tr><th>${t("tmux_th_pane")}</th><th>${t("t_cmd")}</th><th>${t("tmux_th_title")}</th><th>${t("th_cwd")}</th><th>${t("th_active_time")}</th><th>${t("th_action")}</th></tr></thead>
     <tbody>${rows || "<tr><td class='empty' colspan='6'>" + t("tmux_none") + "</td></tr>"}</tbody></table>
   `;
@@ -894,8 +1056,8 @@ function renderTmuxPanel(panes) {
 let tasksCache = null; // 懒加载缓存
 
 async function loadTasks() {
-  if (BOOT.static && BOOT.tasksData) {
-    tasksCache = BOOT.tasksData.tasks || [];
+  if (BOOT.static) {
+    tasksCache = BOOT.tasksData?.tasks || [];
     return tasksCache;
   }
   if (tasksCache) return tasksCache;
@@ -927,7 +1089,7 @@ function renderWatchdogPanel(tasks) {
   const nwd = sorted.filter(t => t.type === "watchdog").length;
   const nrd = sorted.filter(t => t.type === "reminder").length;
   const nsc = sorted.length - nwd - nrd;
-  el.innerHTML = `<h2>${t("panel_watchdog")}
+  el.innerHTML = `<h2 class="title-with-icon">${icon('bell')} ${t("panel_watchdog")}
     <span style='color:var(--ch-mem)'>${nwd} ${t("tbd_wd")}</span> ·
     <span style='color:var(--ch-cpu)'>${nrd} ${t("tbd_rd")}</span> ·
     <span style='color:var(--text-dim)'>${nsc} ${t("tbd_sc")}</span> ·
@@ -958,7 +1120,7 @@ async function loadManage() {
   if (filter !== "manage") { el.hidden = true; return; }
   el.hidden = false;
   el.className = "watchdog-panel manage-panel";
-  el.innerHTML = `<h2>${t("m_panel")} <span style="color:var(--text-dead);font-weight:400">${t("a_loading")}</span></h2>`;
+  el.innerHTML = `<h2 class="title-with-icon">${icon('tool')} ${t("m_panel")} <span style="color:var(--text-dead);font-weight:400">${t("a_loading")}</span></h2>`;
 
   const [unitStatuses, ctlData] = await Promise.all([
     Promise.all(MANAGE_UNITS.map(async (u) => {
@@ -1063,11 +1225,11 @@ function renderManagePanel(unitStatuses, ctlData) {
   ` : `<div class="gempty" style="padding:10px 0;">${t("sc_no_history")}</div>`;
 
   el.innerHTML = `
-    <h2>${t("m_panel")} <span class="ghint">${t("m_hint")}</span></h2>
+    <h2 class="title-with-icon">${icon('tool')} ${t("m_panel")} <span class="ghint">${t("m_hint")}</span></h2>
     <div class="manage-grid">${cardsHtml}</div>
 
     <div style="margin-top:20px;">
-      <h2>${t("sc_panel_title")} <span class="ghint">${t("sc_panel_hint", { n: pausedList.length })}</span></h2>
+      <h2 class="title-with-icon">${icon('pause')} ${t("sc_panel_title")} <span class="ghint">${t("sc_panel_hint", { n: pausedList.length })}</span></h2>
       ${pausedHtml}
     </div>
 
@@ -1291,6 +1453,7 @@ async function hydrateFragments() {
 function applyApiData(data) {
   $("updated").textContent = new Date(data.updated * 1000).toLocaleString(LOCALE_TAG);
   lastUpdatedTs = data.updated * 1000;
+  updateFooter(data.updated);
   services = data.services;
   renderToolchips();
   applyFilter();
@@ -1299,6 +1462,12 @@ function applyApiData(data) {
 }
 
 let refreshInFlight = null;
+function updateFooter(ts) {
+  const el = $("footer-updated");
+  if (!el) return;
+  const when = Number(ts) ? new Date(Number(ts) * 1000).toLocaleString(LOCALE_TAG) : "";
+  el.textContent = when ? ' · ' + t("footer_updated", {time: when}) : "";
+}
 async function load(alsoSys) {
   if (refreshInFlight) return refreshInFlight;
   const btns = [$("refresh"), $("fab-refresh")].filter(Boolean);
@@ -1308,9 +1477,15 @@ async function load(alsoSys) {
   refreshInFlight = (async () => {
     try {
       if (BOOT.static) {
-        if (BOOT.apiData) applyApiData(BOOT.apiData);
-        if (alsoSys && BOOT.sysData) renderSys(BOOT.sysData);
+        await loadStaticMachineSnapshot(!!alsoSys);
+        if (BOOT.apiData && BOOT.apiData.ok !== false) applyApiData(BOOT.apiData);
+        if (BOOT.sysData) renderSys(BOOT.sysData);
         if (BOOT.vmsData) renderVms(BOOT.vmsData);
+        if (BOOT.generatedAt) {
+          lastUpdatedTs = BOOT.generatedAt * 1000;
+          const sampled = $('hp-resource-sampled');
+          if (sampled) sampled.innerHTML = `${escHtml(t('monitor_snapshot'))} ${new Date(lastUpdatedTs).toLocaleString(LOCALE_TAG)}${Date.now() - lastUpdatedTs > 86400000 || BOOT.apiData?.stale || BOOT.sysData?.stale ? ' · ' + escHtml(t('pr_stale')) : ''}`;
+        }
         return;
       }
       ompCache = null; tasksCache = null; tmuxCache = null; // 手动刷新清面板缓存,拿到最新 agent/tmux/任务状态
@@ -1389,43 +1564,19 @@ const LOG_LIMIT = 200;
 let publicActivity = null, publicActivityRequest = null, publicActivityCheckedAt = 0;
 
 async function fetchStaticGoalsData(force) {
-  const baked = BOOT.goalsData;
-  if (!baked || !BOOT.githubSnapshotUrl) return baked;
+  const page = BOOT.goalsData || { events: [] };
   if (!publicActivityRequest && (force || Date.now() - publicActivityCheckedAt >= 120000)) {
     publicActivityRequest = (async () => {
       try {
-        let url = BOOT.githubSnapshotUrl;
-        try {
-          const ref = await fetch('https://api.github.com/repos/iamcheyan/svc-dashboard/git/ref/heads/github-data', {
-            credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(5000),
-          });
-          const sha = ref.ok ? (await ref.json())?.object?.sha : '';
-          if (/^[a-f0-9]{40}$/.test(sha || '')) url = url.replace('/github-data/', '/' + sha + '/');
-        } catch { /* Fall back to the public branch URL. */ }
-        const r = await fetch(url, {
-          credentials: 'omit', cache: 'no-cache', signal: AbortSignal.timeout(5000),
-        });
-        if (!r.ok) return;
-        const data = (await r.json()).activity;
-        if (data?.ok !== true || !Array.isArray(data.events) ||
-            !Number.isFinite(data.updated_at) ||
-            data.updated_at < (BOOT.githubActivityUpdatedAt || 0) ||
-            data.updated_at < (publicActivity?.updated_at || 0) ||
-            !data.events.every(e => e?.kind === 'commit' && e.src === 'github' &&
-              Number.isFinite(e.ts) && typeof e.repo === 'string' &&
-              /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/commit\/[a-f0-9]{40}$/.test(e.url))) return;
-        publicActivity = data;
-      } catch {
-        // Keep the last good data (or the embedded snapshot) if GitHub is unreachable.
-      } finally {
-        publicActivityCheckedAt = Date.now();
-      }
-    })().finally(() => { publicActivityRequest = null; });
+        await loadStaticGithubSnapshot(force);
+        publicActivity = publicGithubKeys.activity || publicActivity;
+      } finally { publicActivityCheckedAt = Date.now(); }
+    })().catch(() => {}).finally(() => { publicActivityRequest = null; });
   }
-  await publicActivityRequest;
-  if (!publicActivity) return baked;
-  const localEvents = (baked.events || []).filter(e => e.kind !== 'commit');
-  return { ...baked, events: [...publicActivity.events, ...localEvents].sort((a, b) => b.ts - a.ts) };
+  if (publicActivityRequest) await publicActivityRequest;
+  const localEvents = (page.events || []).filter(event => event.kind !== 'commit');
+  if (!publicActivity) return page.events?.length ? page : null;
+  return { ...page, events: [...publicActivity.events, ...localEvents].sort((a, b) => b.ts - a.ts) };
 }
 
 async function fetchGoalsData(force) {
@@ -1553,15 +1704,154 @@ function withLatestStaticPublishCommit(events) {
   return list.filter((e, i) => !isStaticPublishCommit(e) || i === latestIndex);
 }
 
+function isGithubCommit(event) {
+  return event.kind === 'commit' && ['github', 'both'].includes(event.origin);
+}
 let homeActFilter = "all";
 let cachedHomeEvents = null;
 let cachedHomeGoals = null;
+let homeGithubPushes = [];
+function publicPushEvents(events) {
+  return (Array.isArray(events) ? events : []).filter(e => isGithubCommit(e) && /^[a-f0-9]{40}$/.test(e.sha || '') &&
+    !['gh-pages', 'github-data'].includes(e.branch || '') && typeof (e.repo || e.name) === 'string');
+}
+let repoShareSource = 'pushes';
+let homePrData, homePrRequest, homePrAt = 0;
+
+function homePrItems() {
+  return (Array.isArray(homePrData?.items) ? homePrData.items : []).filter(p => p?.private === false);
+}
+function homePrLink(p) {
+  return /^[\w.-]+\/[\w.-]+$/.test(p.repo || '') && Number.isSafeInteger(p.number) && p.number > 0
+    ? `https://github.com/${p.repo}/pull/${p.number}` : '#cat=activity&tab=prs';
+}
+function refreshHomePr(force = false) {
+  if (!$('hp-pr-body') || homePrRequest || (!force && Date.now() - homePrAt < 120000)) return homePrRequest;
+  homePrAt = Date.now();
+  homePrRequest = (async () => {
+    const data = BOOT.static ? (await loadStaticGithubSnapshot(force)).pullrequests : await tlGet('/api/pullrequests');
+    if (data?.ok || !homePrData?.ok) homePrData = data;
+  })().catch(() => {}).finally(() => { homePrRequest = null; renderHomePr(); renderHomeActivityLog(); renderHomeRepoRanks(); });
+  return homePrRequest;
+}
+let homeRepoShareData = {commits: null, prs: null};
+function summarizeRepoRows(rows, now = Date.now()) {
+  const start = Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth() - 11, 1);
+  const totals = new Map();
+  for (const {repo, date, count} of rows || []) {
+    if (typeof repo !== 'string' || !/^[a-zA-Z0-9-]{1,39}\/[a-zA-Z0-9_.-]{1,100}$/.test(repo) || repo.endsWith('/.') || repo.endsWith('/..')) continue;
+    const ts = Date.parse(date);
+    if (!Number.isFinite(ts) || ts < start || ts > now || !Number.isSafeInteger(count) || count < 1) continue;
+    const key = repo.toLowerCase(), row = totals.get(key) || {repo, count:0, latest:0};
+    row.count += count;
+    if (ts > row.latest) { row.latest = ts; row.repo = repo; }
+    totals.set(key, row);
+  }
+  return [...totals.values()].sort((a,b) => b.count - a.count || b.latest - a.latest || a.repo.localeCompare(b.repo));
+}
+function renderHomeRepoRanks() {
+  const render = (id, rows, countKey, stale, truncated = false) => {
+    const host = $(id);
+    if (!host || rows === undefined) return null;
+    if (rows === null) { host.innerHTML = `<p class="page-hint">${escHtml(t('hp_repo_rank_unavailable'))}</p>`; return null; }
+    const totals = summarizeRepoRows(rows);
+    const top = totals.slice(0, 5);
+    host.innerHTML = (top.length ? `<ol>${top.map(({repo,count}) => `<li><a href="${escAttr(`https://github.com/${repo}`)}" title="${escAttr(repo)}" target="_blank" rel="noopener">${escHtml(repo)}</a><span>${escHtml(t(countKey, {n:count.toLocaleString(LANG)}))}</span></li>`).join('')}</ol>` : `<p class="page-hint">${escHtml(t('ev_none'))}</p>`)
+      + (stale || truncated ? `<p class="page-hint">${[stale && t('pr_stale'), truncated && t('pr_truncated')].filter(Boolean).map(escHtml).join(' · ')}</p>` : '');
+    return totals;
+  };
+  const commits = render('hp-repo-rank-list', githubHeatmapData?.ok && Array.isArray(githubHeatmapData.projectCommits) ? githubHeatmapData.projectCommits.map(p => ({repo:p.repo,date:p.date,count:p.commits})) : githubHeatmapData === undefined ? undefined : null, 'hp_repo_rank_count', githubHeatmapData?.stale);
+  if (commits) homeRepoShareData.commits = commits;
+  const prs = render('hp-upstream-rank-list', homePrData?.ok ? homePrItems().map(p => ({repo:p.repo,date:p.createdAt,count:1})) : homePrData === undefined ? undefined : null, 'hp_upstream_rank_count', homePrData?.stale, homePrData?.truncated);
+  if (prs) homeRepoShareData.prs = prs;
+  if ($('repo-share-dialog')?.open) renderRepoShareChart();
+}
+function homePrList(items) {
+  return `<ul class="hp-pr-recent">${items.map(p => {
+    const href = homePrLink(p);
+    const status = p.state === 'MERGED' ? 'pr_merged' : p.state === 'CLOSED' ? 'pr_closed' : 'pr_open';
+    return `<li><a href="${escAttr(href)}"${href.startsWith('https:') ? ' target="_blank" rel="noopener"' : ''}>${escHtml(p.title || '')}</a><small>${escHtml(p.repo)} #${Number(p.number)} · ${escHtml(t(status))}</small></li>`;
+  }).join('')}</ul>`;
+}
+function showHomePrMonth(date, items) {
+  let dialog = $('hp-pr-month-dialog');
+  if (!dialog) {
+    dialog = document.createElement('dialog');
+    dialog.id = 'hp-pr-month-dialog';
+    dialog.setAttribute('aria-labelledby', 'hp-pr-month-title');
+    const isBackdrop = event => {
+      if (event.target !== dialog) return false;
+      const {left, right, top, bottom} = dialog.getBoundingClientRect();
+      return event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom;
+    };
+    let startedOutside = false;
+    dialog.addEventListener('pointerdown', event => { startedOutside = isBackdrop(event); });
+    dialog.addEventListener('pointercancel', () => { startedOutside = false; });
+    dialog.addEventListener('click', event => {
+      if (startedOutside && isBackdrop(event)) dialog.close();
+      startedOutside = false;
+    });
+    document.body.append(dialog);
+  }
+  const label = new Intl.DateTimeFormat(LANG, {year:'numeric', month:'long', timeZone:'UTC'}).format(date);
+  dialog.innerHTML = `<form method="dialog"><button type="submit" class="btn" aria-label="${escAttr(t('pr_nudge_close'))}">×</button></form>
+    <h3 id="hp-pr-month-title" class="title-with-icon">${icon('calendar', 15)} ${escHtml(label)} · ${items.length.toLocaleString(LANG)} PR</h3>
+    ${items.length ? homePrList(items) : `<p class="page-hint">${escHtml(t('pr_empty'))}</p>`}`;
+  if (!dialog.open) dialog.showModal();
+}
+function renderHomePr() {
+  const host = $('hp-pr-body');
+  if (!host) return;
+  if (!homePrData?.ok) { host.innerHTML = `<p class="page-hint">${escHtml(t('pr_unavailable'))}</p>`; return; }
+  const now = new Date();
+  const months = Array.from({length:12}, (_, i) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 11 + i, 1)));
+  const index = new Map(months.map((date, i) => [date.toISOString().slice(0,7), i]));
+  const byMonth = Array.from({length:12}, () => []);
+  const selected = homePrItems().filter(p => {
+    const ts = Date.parse(p.createdAt);
+    return Number.isFinite(ts) && ts >= months[0].getTime() && ts <= now.getTime();
+  }).sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  for (const p of selected) byMonth[index.get(new Date(p.createdAt).toISOString().slice(0,7))].push(p);
+  const counts = byMonth.map(items => items.length);
+  const max = Math.max(1,...counts);
+  const month = new Intl.DateTimeFormat(LANG, {month:'short',timeZone:'UTC'});
+  const stats = [['hp_pr_opened', selected.length], ['pr_merged',selected.filter(p=>p.state==='MERGED').length], ['pr_open',selected.filter(p=>p.state==='OPEN').length]];
+  host.innerHTML = `<div class="hp-pr-grid"><div><div class="page-hint">${escHtml(t('hp_pr_period'))}</div>
+    <div class="hp-pr-stats">${stats.map(([label,n])=>`<div><strong>${n.toLocaleString(LANG)}</strong><small>${escHtml(t(label))}</small></div>`).join('')}</div></div>
+    <div class="hp-pr-freq"><div class="page-hint">${escHtml(t('hp_pr_frequency'))}</div><div class="hp-pr-months">${counts.map((n,i)=>{
+      const label = month.format(months[i]);
+      const name = escAttr(`${label} · ${n} PR`);
+      const dot = `<span class="hp-pr-dot"${n ? ` style="--pr-level:${.3 + .7*n/max}"` : ''} data-active="${n > 0}" aria-hidden="true"></span><small>${escHtml(label)}</small>`;
+      return n ? `<div><button type="button" class="hp-pr-month" data-pr-month="${i}" aria-haspopup="dialog" title="${name}" aria-label="${name}">${dot}</button></div>`
+        : `<div><span class="hp-pr-month" role="img" aria-label="${name}">${dot}</span></div>`;
+    }).join('')}</div></div></div>
+    ${selected.length ? homePrList(selected.slice(0,3)) : `<p class="page-hint">${escHtml(t('pr_empty'))}</p>`}
+    ${(homePrData.truncated || homePrData.stale) ? `<p class="page-hint">${[homePrData.stale && t('pr_stale'),homePrData.truncated && t('pr_truncated')].filter(Boolean).map(escHtml).join(' · ')}</p>` : ''}`;
+  host.querySelectorAll('[data-pr-month]').forEach(button => button.addEventListener('click', () => {
+    const i = Number(button.dataset.prMonth);
+    showHomePrMonth(months[i], byMonth[i]);
+  }));
+}
+
+function activityLink(value, fallback = '#cat=activity') {
+  if (typeof value !== 'string') return fallback;
+  if (value.startsWith('#cat=')) return value;
+  try {
+    const url = new URL(value);
+    if (url.origin === 'https://github.com' && !url.username && !url.password) return url.href;
+  } catch { /* Use the activity page for missing or invalid links. */ }
+  return fallback;
+}
 
 function renderHomeActivityLog(events, goals) {
-  if (events) cachedHomeEvents = events;
+  if (events) {
+    cachedHomeEvents = events;
+    homeGithubPushes = publicPushEvents(events);
+    if ($('repo-share-dialog')?.open) renderRepoShareChart();
+  }
   if (goals) cachedHomeGoals = goals;
-  const tbody = $("hp-act-tbody");
-  if (!tbody) return;
+  const list = $("hp-activity-list");
+  if (!list) return;
 
   bindHomeActFilters();
 
@@ -1594,60 +1884,63 @@ function renderHomeActivityLog(events, goals) {
     const isSync = isCommit && e.origin === "both";
     const kind = isSync ? "sync" : isCommit ? "commit" : "goal";
     const msg = (e.text || "").split("\n")[0].trim() || (e.short_sha || "commit");
-    const ago = agoFromTs(e.ts);
-    const th = getRepoTheme(e.repo || "repo");
     items.push({
       ts: Number(e.ts) || 0,
       kind: kind,
-      theme: th,
-      name: e.repo || "git",
+      github: isGithubCommit(e),
+      name: e.repo || e.name || (isCommit ? 'GitHub' : 'Goal'),
       detail: msg,
-      duration: ago,
-      status: isSync ? "✓ Synced" : "✓ Pushed",
-      statusCls: "ok",
-      url: e.url || (e.repo ? `https://github.com/iamcheyan/${e.repo}` : "#cat=activity")
+      duration: '—',
+      status: isCommit ? (isSync ? t('gh_synced') : isGithubCommit(e) ? '' : t('gh_local')) : '',
+      statusCls: '',
+      url: e.url || (isCommit && e.repo ? `https://github.com/${PUBLIC_GITHUB_OWNER}/${encodeURIComponent(e.repo)}` : '#cat=activity')
     });
   });
 
+  for (const p of homePrItems()) {
+    for (const [date, label, cls] of [[p.createdAt, 'hp_pr_opened', 'running'], [p.mergedAt, 'pr_merged', 'ok']]) {
+      const ts = Date.parse(date) / 1000;
+      if (!Number.isFinite(ts)) continue;
+      items.push({ ts, kind:'pr', name:p.repo, detail:`#${p.number} ${p.title || ''}`, status:t(label), statusCls:cls, url:homePrLink(p) });
+    }
+  }
   items.sort((a, b) => (b.ts || 0) - (a.ts || 0));
 
   const filtered = items.filter(it => {
     if (homeActFilter === "all") return true;
-    if (homeActFilter === "commit") return it.kind === "commit" || it.kind === "sync";
+    if (homeActFilter === "pr") return it.kind === "pr";
     if (homeActFilter === "goal") return it.kind === "goal";
-    if (homeActFilter === "sync") return it.kind === "sync";
+    if (homeActFilter === "github") return it.github === true;
     return true;
   });
 
   const countHint = $("hp-act-count-hint");
   if (countHint) {
-    countHint.textContent = `Showing 1-${Math.min(filtered.length, 16)} of ${filtered.length}`;
+    countHint.textContent = t('hp_pr_activity_count', {n:Math.min(filtered.length,16),total:filtered.length});
   }
 
   const displayList = filtered.slice(0, 16);
   if (!displayList.length) {
-    tbody.innerHTML = `<tr><td colspan="6" class="gempty">${escHtml(t("ev_none"))}</td></tr>`;
+    list.innerHTML = `<li class="gempty">${escHtml(t('ev_none'))}</li>`;
     return;
   }
 
-  tbody.innerHTML = displayList.map(it => {
-    const dateObj = it.ts ? new Date(it.ts * 1000) : new Date();
-    const dateStr = dateObj.toLocaleDateString(LOCALE_TAG, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
-    const typeLabel = it.kind === "goal" ? "Goal" : it.kind === "sync" ? "Sync" : "Commit";
-    const typeIco = it.kind === "goal" ? icon("bolt", 12) : it.kind === "sync" ? icon("activity", 12) : icon("git", 12);
-    const th = it.theme || getRepoTheme(it.name || "repo");
-    const namePill = `<span class="hp-act-repo-pill" style="--rc-col:${th.color};--rc-bg:${th.bg};--rc-bd:${th.border};">` +
-      `<span class="act-repo-dot"></span><span>${escHtml(it.name)}</span></span>`;
-
-    return `<tr class="hp-act-table-row" data-href="${escAttr(it.url)}">
-      <td class="hp-col-date"><time title="${escAttr(new Date(it.ts * 1000).toLocaleString(LOCALE_TAG))}">${escHtml(dateStr)}</time></td>
-      <td class="hp-col-type"><span class="hp-act-type-tag ${escAttr(it.kind)}">${typeIco} ${escHtml(typeLabel)}</span></td>
-      <td class="hp-col-name">${namePill}</td>
-      <td class="hp-col-detail"><span class="hp-act-detail-text" title="${escAttr(it.detail)}">${escHtml(it.detail)}</span></td>
-      <td class="hp-col-time">${escHtml(it.duration)}</td>
-      <td class="hp-col-status"><span class="hp-act-status-badge ${escAttr(it.statusCls)}">${escHtml(it.status)}</span></td>
-    </tr>`;
-  }).join("");
+  list.innerHTML = displayList.map(it => {
+    const href = activityLink(it.url);
+    const external = href.startsWith('https:');
+    const date = new Date(it.ts * 1000);
+    const type = it.kind === 'pr' ? 'PR' : it.kind === 'goal' ? 'Goal' : t(it.github ? 'act_github' : 'act_commits');
+    const glyph = it.kind === 'pr' ? 'branch' : it.kind === 'goal' ? 'bolt' : 'git';
+    const time = it.ts > 0 && Number.isFinite(date.getTime())
+      ? `<time datetime="${date.toISOString()}" title="${escAttr(date.toLocaleString(LOCALE_TAG))}">${escHtml(agoFromTs(it.ts))}</time>` : '';
+    return `<li><a class="hp-activity-entry" href="${escAttr(href)}"${external ? ' target="_blank" rel="noopener"' : ''}>
+      <span class="hp-activity-icon" data-kind="${escAttr(it.kind)}" aria-hidden="true">${icon(glyph, 15)}</span>
+      <span class="hp-activity-copy"><strong title="${escAttr(it.detail)}">${escHtml(it.detail)}</strong>
+        <span class="hp-activity-meta"><span>${escHtml(it.name)}</span><span>${escHtml(type)}</span>${it.status ? `<span data-state="${escAttr(it.statusCls)}">${escHtml(it.status)}</span>` : ''}${it.kind === 'goal' && it.duration && it.duration !== '—' ? `<span>${escHtml(it.duration)}</span>` : ''}</span>
+      </span>
+      <span class="hp-activity-tail">${time}<span aria-hidden="true">${icon(external ? 'ext' : 'chev', 13)}</span></span>
+    </a></li>`;
+  }).join('');
 }
 
 function bindHomeActFilters() {
@@ -1657,23 +1950,114 @@ function bindHomeActFilters() {
   container.addEventListener("click", e => {
     const btn = e.target.closest(".hp-act-pill");
     if (!btn) return;
-    container.querySelectorAll(".hp-act-pill").forEach(b => b.classList.toggle("active", b === btn));
-    homeActFilter = btn.dataset.filter || "all";
+    container.querySelectorAll('.hp-act-pill').forEach(b => {
+      b.classList.toggle('active', b === btn);
+      b.setAttribute('aria-pressed', String(b === btn));
+    });
+    homeActFilter = btn.dataset.filter || 'all';
     renderHomeActivityLog();
   });
-  const tbody = $("hp-act-tbody");
-  if (tbody && !tbody.dataset.rowClick) {
-    tbody.dataset.rowClick = "1";
-    tbody.addEventListener("click", e => {
-      const row = e.target.closest(".hp-act-table-row");
-      if (!row) return;
-      const href = row.dataset.href;
-      if (href) {
-        if (href.startsWith("http")) window.open(href, "_blank", "noopener");
-        else location.hash = href;
+}
+
+function repoShareItems() {
+  let sourceRows;
+  if (repoShareSource === 'commits') sourceRows = homeRepoShareData.commits || [];
+  else if (repoShareSource === 'prs') sourceRows = homeRepoShareData.prs || [];
+  else {
+    const counts = new Map();
+    for (const event of (homeGithubPushes.length ? homeGithubPushes : publicPushEvents(cachedHomeEvents))) {
+      const repo = event.repo || event.name;
+      counts.set(repo, (counts.get(repo) || 0) + 1);
+    }
+    sourceRows = [...counts].map(([repo,count]) => ({repo,count}));
+  }
+  const sorted = sourceRows.map(row => [row.repo, row.count]).sort((a,b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  if (sorted.length > 12) {
+    const rest = sorted.splice(11);
+    sorted.push([t('repo_share_other'), rest.reduce((sum,row) => sum + row[1], 0)]);
+  }
+  const total = sorted.reduce((sum,row) => sum + row[1], 0);
+  return { total, rows: sorted.map(([repo,count]) => ({repo,count,percent:total ? count*100/total : 0})) };
+}
+
+function repoShareWedge(start, end) {
+  const radius = 47, center = 50;
+  if (end - start >= Math.PI*2 - 1e-5) {
+    return `M 50 3 A 47 47 0 1 1 50 97 A 47 47 0 1 1 50 3 Z`;
+  }
+  const point = angle => [center + radius*Math.cos(angle), center + radius*Math.sin(angle)];
+  const a = point(start), b = point(end), large = end-start > Math.PI ? 1 : 0;
+  return `M ${center} ${center} L ${a[0]} ${a[1]} A ${radius} ${radius} 0 ${large} 1 ${b[0]} ${b[1]} Z`;
+}
+
+function renderRepoShareChart(activeIndex = 0) {
+  const chart=$('repo-share-chart'), detail=$('repo-share-detail'), legend=$('repo-share-legend');
+  if (!chart || !detail || !legend) return;
+  const {total,rows}=repoShareItems();
+  const titleKey = repoShareSource === 'commits' ? 'repo_share_commits_title' : repoShareSource === 'prs' ? 'repo_share_prs_title' : 'repo_share_title';
+  const hintKey = repoShareSource === 'commits' ? 'repo_share_commits_hint' : repoShareSource === 'prs' ? 'repo_share_prs_hint' : 'repo_share_hint';
+  const itemKey = repoShareSource === 'commits' ? 'repo_share_commit_item' : repoShareSource === 'prs' ? 'repo_share_pr_item' : 'repo_share_item';
+  const selectedKey = repoShareSource === 'commits' ? 'repo_share_commit_selected' : repoShareSource === 'prs' ? 'repo_share_pr_selected' : 'repo_share_selected';
+  $('repo-share-title').textContent = t(titleKey);
+  $('repo-share-hint').textContent = t(hintKey);
+  if (!total || !rows.length) {
+    chart.innerHTML=''; detail.textContent=t('repo_share_empty'); legend.replaceChildren(); return;
+  }
+  const colors=CURATED_PALETTE;
+  const wedges=[]; let angle=-Math.PI/2;
+  rows.forEach((row,index)=>{
+    const next=angle+2*Math.PI*row.count/total, color=colors[index%colors.length];
+    wedges.push(`<path class="repo-share-wedge${index===activeIndex?' active':''}" d="${repoShareWedge(angle,next)}" fill="${color}" stroke="var(--bg-elev)" stroke-width=".7" tabindex="0" role="button" aria-label="${escAttr(t(itemKey,{repo:row.repo,count:row.count,percent:row.percent.toFixed(1)}))}" data-share-index="${index}"><title>${escHtml(t(itemKey,{repo:row.repo,count:row.count,percent:row.percent.toFixed(1)}))}</title></path>`);
+    angle=next;
+  });
+  chart.setAttribute('aria-label',t(repoShareSource === 'commits' ? 'repo_share_commit_total' : repoShareSource === 'prs' ? 'repo_share_pr_total' : 'repo_share_total',{count:total}));
+  chart.innerHTML=wedges.join('');
+  detail.innerHTML=`<strong>${escHtml(rows[activeIndex].repo)}</strong><span>${escHtml(t(selectedKey,{count:rows[activeIndex].count,percent:rows[activeIndex].percent.toFixed(1)}))}</span>`;
+  legend.innerHTML=rows.map((row,index)=>`<li><button type="button" class="repo-share-legend-button${index===activeIndex?' active':''}" data-share-index="${index}" aria-pressed="${index===activeIndex}"><i style="--repo-share-color:${colors[index%colors.length]}" aria-hidden="true"></i><span>${escHtml(row.repo)}</span><b>${row.count}</b><small>${row.percent.toFixed(1)}%</small></button></li>`).join('');
+  const select=index=>{if(!Number.isInteger(index)||!rows[index])return;renderRepoShareChart(index);};
+  chart.querySelectorAll('[data-share-index]').forEach(path=>{
+    path.addEventListener('pointerenter',()=>select(Number(path.dataset.shareIndex)));
+    path.addEventListener('focus',()=>select(Number(path.dataset.shareIndex)));
+    path.addEventListener('click',()=>select(Number(path.dataset.shareIndex)));
+  });
+  legend.querySelectorAll('[data-share-index]').forEach(button=>{
+    button.addEventListener('pointerenter',()=>select(Number(button.dataset.shareIndex)));
+    button.addEventListener('focus',()=>select(Number(button.dataset.shareIndex)));
+    button.addEventListener('click',()=>select(Number(button.dataset.shareIndex)));
+  });
+}
+
+function bindRepoShareDialog() {
+  const dialog=$('repo-share-dialog'), buttons=[...document.querySelectorAll('.hp-repo-share-trigger')];
+  if (!dialog || !buttons.length || buttons.every(button=>button.dataset.bound)) return;
+  const close=()=>{if(dialog.open)dialog.close();};
+  buttons.forEach(trigger => {
+    if (trigger.dataset.bound) return;
+    trigger.dataset.bound='1';
+    trigger.addEventListener('click', async () => {
+      repoShareSource = trigger.dataset.repoShare || 'pushes';
+      if (!dialog.open) dialog.showModal();
+      renderRepoShareChart();
+      if (repoShareSource === 'pushes') {
+        const data=await fetchGoalsData(true);
+        if(data?.events) {
+          cachedHomeEvents = data.events;
+          cachedHomeGoals = data.goals || cachedHomeGoals;
+          homeGithubPushes = publicPushEvents(data.events);
+          renderHomeActivityLog(data.events,data.goals);
+          renderRepoShareChart();
+        }
+      } else {
+        await refreshGithubHeatmap(true);
+        if (repoShareSource === 'prs') await refreshHomePr(true);
+        renderHomeRepoRanks();
+        renderRepoShareChart();
       }
     });
-  }
+  });
+  $('repo-share-close')?.addEventListener('click',close);
+  dialog.addEventListener('click',event=>{if(event.target===dialog)close();});
+  dialog.addEventListener('close',()=>document.querySelector(`.hp-repo-share-trigger[data-repo-share="${repoShareSource}"]`)?.focus());
 }
 
 function renderPortalActivity(events) {
@@ -1839,11 +2223,9 @@ async function renderPortalAgent() {
 // --- PVE 虚拟机状态面板 (Windows11 / DEBIAN) ---
 let vmsCache = { t: 0, data: null };
 async function loadVms(force) {
-  if (BOOT.static && BOOT.vmsData) {
-    vmsCache.data = BOOT.vmsData;
-    vmsCache.t = Date.now();
-    renderVms(BOOT.vmsData);
-    return BOOT.vmsData;
+  if (BOOT.static) {
+    if (BOOT.vmsData) { vmsCache.data = BOOT.vmsData; vmsCache.t = Date.now(); renderVms(BOOT.vmsData); }
+    return BOOT.vmsData || null;
   }
   const now = Date.now();
   if (!force && vmsCache.data && now - vmsCache.t < 15000) {
@@ -1926,8 +2308,6 @@ function renderVms(d) {
       ipsHtml = `<span class="hp-vm-v" style="color:var(--text-muted);font-weight:400;">${escHtml(t("vm_no_agent"))}</span>`;
     }
 
-    const pveLink = linkHost(v.pve_url || "");
-
     return `<div class="gpanel hp-vm-card" id="hp-vm-${escAttr(v.vmid)}" data-vmid="${escAttr(v.vmid)}" role="button" tabindex="0">
       <div class="hp-vm-head">
         <div class="hp-vm-title-wrap">
@@ -1957,12 +2337,12 @@ function renderVms(d) {
             <span class="hp-vm-v">${escHtml(haStr)}</span>
           </div>
         </div>
-        <div class="hp-vm-row">
+        ${!BOOT.static ? `<div class="hp-vm-row">
           <div class="hp-vm-row-kv">
             <span class="hp-vm-k">${icon("box", 13)} ${escHtml(t("vm_node"))}</span>
-            <span class="hp-vm-v">${escHtml(v.node || "pve")}</span>
+            <span class="hp-vm-v">${escHtml(v.node || "—")}</span>
           </div>
-        </div>
+        </div>` : ""}
         <div class="hp-vm-row">
           <div class="hp-vm-row-kv">
             <span class="hp-vm-k">${icon("cpu", 13)} ${escHtml(t("vm_cpu"))}</span>
@@ -1993,80 +2373,131 @@ function renderVms(d) {
             <span class="hp-vm-v">${escHtml(diskStr)}</span>
           </div>
         </div>
-        <div class="hp-vm-row">
+        ${!BOOT.static ? `<div class="hp-vm-row">
           <div class="hp-vm-row-kv" style="align-items:flex-start;">
             <span class="hp-vm-k" style="margin-top:2px;">${icon("network", 13)} ${escHtml(t("vm_ips"))}</span>
             ${ipsHtml}
           </div>
-        </div>
+        </div>` : ""}
       </div>
     </div>`;
   }).join("");
 }
 
-// --- PVE 虚拟机详情全屏浮层 (VM Details Sheet) ---
+// --- PVE 虚拟机详情面板 ---
 let curVmDetailId = null;
 let curVmTab = "summary";
 let vmDetailCache = {};
 
-function makeVmAreaChart(points, valKey, color, gradId, maxScale, isBytes) {
-  if (!points || !points.length) {
-    return `<div class="gempty" style="height:120px;display:flex;align-items:center;justify-content:center;">${escHtml(t("es_sub"))}</div>`;
+const VM_PERIODS = { hour: "1h", day: "24h", week: "7d" };
+const VM_CHARTS = {
+  cpu: ["cpu", "vmd_chart_cpu", [["cpu", "vm_cpu", "cpu"]]],
+  mem: ["mem", "vmd_chart_mem", [["mem", "vm_mem", "load"]]],
+  net: ["network", "vmd_chart_net", [["netin", "vmd_net_in", "cpu"], ["netout", "vmd_net_out", "load"]]],
+  disk: ["disk", "vmd_chart_disk", [["diskread", "vmd_disk_read", "mem"], ["diskwrite", "vmd_disk_write", "swap"]]],
+};
+let vmPeriod = "hour", vmExpanded = null, vmHistory = Object.create(null);
+
+function monitorTime(ts) {
+  return Number.isFinite(ts) && ts > 0
+    ? `<time datetime="${new Date(ts * 1000).toISOString()}">${escHtml(new Date(ts * 1000).toLocaleString(LOCALE_TAG))}</time>` : "";
+}
+function vmMetric(key, value, axis = false) {
+  if (!Number.isFinite(value)) return "—";
+  if (key === "cpu") return `${axis ? Math.round(value) : value.toFixed(1)}%`;
+  const bytes = value > 0 && value < 1 ? `${value.toFixed(1)} B` : fmtBytes(value);
+  return key === "mem" ? bytes : `${bytes}/s`;
+}
+function renderVmHistory(d, restore) {
+  const region = $("vm-history");
+  if (!region || !d) return;
+  const hasSamples = payload => payload?.rrd?.some(p => Object.values(VM_CHARTS).some(([, , metrics]) => metrics.some(([key]) => Number.isFinite(p[key]))));
+  const ranges = BOOT.static ? Object.keys(VM_PERIODS).filter(p => hasSamples(d.history?.[p] || (p === "hour" ? d : null))) : Object.keys(VM_PERIODS);
+  if (ranges.length && !ranges.includes(vmPeriod)) vmPeriod = ranges[0];
+  const data = BOOT.static ? d.history?.[vmPeriod] || (vmPeriod === "hour" && { ok: d.ok !== false, rrd: d.rrd, stale: d.stale })
+    : vmPeriod === "hour" ? { ok: d.ok !== false, rrd: d.rrd, stale: d.stale } : vmHistory[vmPeriod]?.data;
+  const points = (data?.rrd || []).filter(p => Number.isFinite(p.time));
+  const last = points.findLast(p => Object.values(VM_CHARTS).some(([, , metrics]) => metrics.some(([key]) => Number.isFinite(p[key]))));
+  const time = monitorTime(last?.time);
+  region.innerHTML = `<div class="vmd-history-head"><div class="filters vmd-periods" role="group" aria-label="${escAttr(t("vmd_history"))}">${ranges.map(p => `<button type="button" class="chip${p === vmPeriod ? " active" : ""}" data-vm-period="${p}" aria-pressed="${p === vmPeriod}">${VM_PERIODS[p]}</button>`).join("")}</div>
+    <small>${time ? `${escHtml(t(BOOT.static ? "monitor_snapshot" : "monitor_sample"))} ${time}` : ""}${data?.stale ? ` · ${escHtml(t("pr_stale"))}` : ""}</small></div>`;
+  if (!last) {
+    const key = data?.ok === false && !BOOT.static ? "vmd_history_error" : !data && !BOOT.static ? "st_loading" : "vmd_history_empty";
+    region.insertAdjacentHTML("beforeend", `<div class="gempty" role="status">${escHtml(t(key))}</div>`);
+  } else {
+    const keys = vmExpanded ? [vmExpanded] : Object.keys(VM_CHARTS);
+    region.insertAdjacentHTML("beforeend", `<div class="vmd-charts-grid${vmExpanded ? " is-expanded" : ""}">${keys.map(id => {
+      const [ico, title, metrics] = VM_CHARTS[id];
+      return `<section class="vmd-chart-card" data-vm-chart="${id}"><div class="vmd-chart-head"><h3 class="vmd-chart-title">${icon(ico, 14)} ${escHtml(t(title))}</h3><button type="button" class="btn vmd-chart-toggle" data-vm-expand="${id}" aria-expanded="${vmExpanded === id}">${escHtml(t(vmExpanded ? "vmd_chart_reduce" : "vmd_chart_expand"))}</button></div>
+        <div class="vmd-chart-readout"><time></time>${metrics.map(([key, label, color]) => `<span><i style="--series:var(--ch-${color})"></i>${escHtml(t(label))} <b data-metric="${key}"></b></span>`).join("")}</div><div class="vmd-chart-box"></div></section>`;
+    }).join("")}</div>`);
+    region.querySelectorAll("[data-vm-chart]").forEach(card => mountVmPlot(card, points, d.mem_total));
   }
-  const vals = points.map(p => Number(p[valKey]) || 0);
-  const maxV = Math.max(...vals, maxScale || 1);
-  const W = 500, H = 130, padTop = 15, padBottom = 22, padLeft = 45, padRight = 12;
-  const plotW = W - padLeft - padRight;
-  const plotH = H - padTop - padBottom;
-
-  const pts = points.map((p, i) => {
-    const x = padLeft + (i / Math.max(points.length - 1, 1)) * plotW;
-    const v = Number(p[valKey]) || 0;
-    const y = padTop + plotH - (maxV > 0 ? (v / maxV) * plotH : 0);
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  });
-
-  const polylinePts = pts.join(" ");
-  const polygonPts = `${padLeft},${H - padBottom} ` + polylinePts + ` ${W - padRight},${H - padBottom}`;
-
-  const fmtTime = (ts) => ts ? new Date(ts * 1000).toTimeString().slice(0, 5) : "";
-  const tStart = fmtTime(points[0].time);
-  const tMid = fmtTime(points[Math.floor(points.length / 2)].time);
-  const tEnd = fmtTime(points[points.length - 1].time);
-
-  const fmtAxis = (v) => {
-    if (isBytes) {
-      if (v >= 1073741824) return (v / 1073741824).toFixed(1) + "G";
-      if (v >= 1048576) return (v / 1048576).toFixed(0) + "M";
-      if (v >= 1024) return (v / 1024).toFixed(0) + "K";
-      return Math.round(v);
-    }
-    return Math.round(v) + (maxScale === 100 ? "%" : "");
+  if (restore) region.querySelector(restore)?.focus({ preventScroll: true });
+}
+function mountVmPlot(card, points, memTotal) {
+  const id = card.dataset.vmChart;
+  const [, title, metrics] = VM_CHARTS[id];
+  const box = card.querySelector(".vmd-chart-box"), time = card.querySelector(".vmd-chart-readout time");
+  const values = metrics.map(([key]) => card.querySelector(`[data-metric="${key}"]`));
+  const readings = points.map((p, i) => metrics.some(([key]) => Number.isFinite(p[key])) ? i : -1).filter(i => i >= 0);
+  if (!readings.length) { box.textContent = t("vmd_history_empty"); box.classList.add("gempty"); return; }
+  const top = 10, bottom = 90, start = points[0].time, end = points.at(-1).time;
+  const x = p => 1 + 98 * (p.time - start) / (end - start || 1);
+  const max = Math.max(id === "cpu" ? 100 : id === "mem" ? memTotal || 1 : 1,
+    ...points.flatMap(p => metrics.map(([key]) => Number.isFinite(p[key]) ? p[key] : 0)));
+  const y = value => bottom - (bottom - top) * value / max;
+  const axisFormat = new Intl.DateTimeFormat(LOCALE_TAG, vmPeriod === "hour" ? { hour: "2-digit", minute: "2-digit" }
+    : { month: "short", day: "numeric", ...(vmPeriod === "day" ? { hour: "2-digit" } : {}) });
+  const readoutFormat = new Intl.DateTimeFormat(LOCALE_TAG, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  box.innerHTML = `<div class="vmd-plot-axis"><span>${escHtml(vmMetric(metrics[0][0], max, true))}</span><span>0</span></div>
+    <div class="vmd-plot" tabindex="0" role="group" aria-label="${escAttr(t(title))}"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+    <path class="vmd-chart-gridline" d="M0,10H100 M0,50H100 M0,90H100"/>${metrics.map(([key, , color]) => {
+      let path = "", single = "", run = 0, previous;
+      const finish = () => { if (run === 1) single += `M${x(previous).toFixed(3)},${y(previous[key]).toFixed(3)}h0.001 `; run = 0; };
+      for (const point of points) {
+        if (!Number.isFinite(point[key])) { finish(); continue; }
+        path += `${run++ ? "L" : "M"}${x(point).toFixed(3)},${y(point[key]).toFixed(3)} `;
+        previous = point;
+      }
+      finish();
+      return `<path class="vmd-chart-line" style="--series:var(--ch-${color})" d="${path}${single}"/>`;
+    }).join("")}<line class="vmd-chart-cursor" x1="0" x2="0" y1="${top}" y2="${bottom}" hidden/></svg>
+    ${metrics.map(([, , color]) => `<i class="vmd-chart-dot" style="--series:var(--ch-${color})" hidden></i>`).join("")}</div>
+    <div class="vmd-plot-times"><span>${escHtml(axisFormat.format(start * 1000))}</span><span>${end !== start ? escHtml(axisFormat.format(end * 1000)) : ""}</span></div>`;
+  const plot = box.querySelector(".vmd-plot"), guide = box.querySelector(".vmd-chart-cursor"), dots = [...box.querySelectorAll(".vmd-chart-dot")];
+  let selected = -1;
+  const show = (i, highlight = true) => {
+    if (selected === i && !guide.hasAttribute("hidden") && highlight) return;
+    const point = points[selected = i], pos = x(point);
+    time.dateTime = new Date(point.time * 1000).toISOString();
+    time.textContent = readoutFormat.format(point.time * 1000);
+    guide.setAttribute("x1", pos); guide.setAttribute("x2", pos); guide.toggleAttribute("hidden", !highlight);
+    metrics.forEach(([key], j) => {
+      values[j].textContent = vmMetric(key, point[key]);
+      const visible = highlight && Number.isFinite(point[key]);
+      dots[j].hidden = !visible;
+      if (visible) { dots[j].style.left = `${pos}%`; dots[j].style.top = `${y(point[key])}%`; }
+    });
   };
-
-  return `
-    <svg class="vmd-svg-chart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
-      <defs>
-        <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="${color}" stop-opacity="0.45"/>
-          <stop offset="100%" stop-color="${color}" stop-opacity="0.02"/>
-        </linearGradient>
-      </defs>
-      <line x1="${padLeft}" y1="${padTop}" x2="${W - padRight}" y2="${padTop}" stroke="rgba(255,255,255,0.06)" stroke-width="1" />
-      <line x1="${padLeft}" y1="${padTop + plotH / 2}" x2="${W - padRight}" y2="${padTop + plotH / 2}" stroke="rgba(255,255,255,0.06)" stroke-width="1" stroke-dasharray="3,3" />
-      <line x1="${padLeft}" y1="${H - padBottom}" x2="${W - padRight}" y2="${H - padBottom}" stroke="rgba(255,255,255,0.12)" stroke-width="1" />
-
-      <text x="${padLeft - 6}" y="${padTop + 4}" font-size="9" fill="rgba(255,255,255,0.4)" text-anchor="end" font-family="monospace">${fmtAxis(maxV)}</text>
-      <text x="${padLeft - 6}" y="${H - padBottom}" font-size="9" fill="rgba(255,255,255,0.4)" text-anchor="end" font-family="monospace">0</text>
-
-      <polygon fill="url(#${gradId})" points="${polygonPts}" />
-      <polyline fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="${polylinePts}" />
-
-      <text x="${padLeft}" y="${H - 6}" font-size="9" fill="rgba(255,255,255,0.45)" font-family="monospace">${tStart}</text>
-      <text x="${padLeft + plotW / 2}" y="${H - 6}" font-size="9" fill="rgba(255,255,255,0.45)" text-anchor="middle" font-family="monospace">${tMid}</text>
-      <text x="${W - padRight}" y="${H - 6}" font-size="9" fill="rgba(255,255,255,0.45)" text-anchor="end" font-family="monospace">${tEnd}</text>
-    </svg>
-  `;
+  const latest = readings.at(-1);
+  show(latest, false);
+  const inspect = e => {
+    const rect = plot.getBoundingClientRect();
+    const target = start + ((e.clientX - rect.left) / rect.width * 100 - 1) / 98 * (end - start);
+    let low = 0, high = points.length - 1;
+    while (low < high) { const mid = (low + high) >> 1; if (points[mid].time < target) low = mid + 1; else high = mid; }
+    show(low > 0 && target - points[low - 1].time < points[low].time - target ? low - 1 : low);
+  };
+  plot.addEventListener("pointerdown", inspect);
+  plot.addEventListener("pointermove", e => { if (e.pointerType !== "touch") inspect(e); });
+  plot.addEventListener("pointerleave", e => { if (e.pointerType !== "touch" && document.activeElement !== plot) show(latest, false); });
+  plot.addEventListener("blur", () => show(latest, false));
+  plot.addEventListener("keydown", e => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    show(Math.max(0, Math.min(points.length - 1, selected + (e.key === "ArrowLeft" ? -1 : 1))));
+  });
 }
 
 function renderVmDetailHeader(v) {
@@ -2078,7 +2509,7 @@ function renderVmDetailHeader(v) {
   const pveLink = $("vm-sheet-pve-link");
 
   if (title) title.textContent = v.name || ("VM-" + v.vmid);
-  if (sub) sub.textContent = `${v.node || "pve"} · qemu/${v.vmid}` + (isRun && v.uptime ? ` · ${t("vm_uptime_prefix")}: ${fmtUptimeLang(v.uptime)}` : "");
+  if (sub) sub.textContent = `${!BOOT.static && v.node ? `${v.node} · ` : ""}qemu/${v.vmid}` + (isRun && v.uptime ? ` · ${t("vm_uptime_prefix")}: ${fmtUptimeLang(v.uptime)}` : "");
   if (badge) {
     badge.className = "hp-vm-status-badge " + (isRun ? "running" : "stopped");
     badge.innerHTML = `${icon("dot", 8)} ${isRun ? "running" : "stopped"}`;
@@ -2087,7 +2518,9 @@ function renderVmDetailHeader(v) {
     ico.className = "hp-vm-ico " + (isRun ? "running" : "stopped");
   }
   if (pveLink) {
-    pveLink.href = linkHost(v.pve_url || "");
+    pveLink.hidden = BOOT.static || !v.pve_url;
+    if (pveLink.hidden) pveLink.removeAttribute("href");
+    else pveLink.href = linkHost(v.pve_url);
   }
 }
 
@@ -2097,13 +2530,7 @@ function renderVmDetailTab(d, tab) {
   const isRun = d.status === "running";
   const hw = d.hardware || {};
   const opt = d.options || {};
-  const rrd = d.rrd || [];
-  const latestRrd = rrd.length ? rrd[rrd.length - 1] : {};
-
   if (tab === "summary") {
-    const cpuChartSvg = makeVmAreaChart(rrd, "cpu", "#38bdf8", "grad-cpu-vmd", 100, false);
-    const memChartSvg = makeVmAreaChart(rrd, "mem", "#22c55e", "grad-mem-vmd", d.mem_total || (hw.memory_mb * 1048576), true);
-
     const ipsHtml = (d.ips && d.ips.length)
       ? d.ips.map(ip => `<span class="hp-vm-ip-tag" title="${escAttr(ip)}">${escHtml(ip)}</span>`).join(" ")
       : `<span style="color:var(--text-muted);">${escHtml(t("vm_no_agent"))}</span>`;
@@ -2123,49 +2550,18 @@ function renderVmDetailTab(d, tab) {
         <div class="vmd-kpi">
           <span class="vmd-kpi-lbl">${icon("disk", 13)} ${escHtml(t("vm_boot_disk"))}</span>
           <span class="vmd-kpi-val">${fmtGib(d.boot_disk)}</span>
-          <span class="vmd-kpi-sub">${escHtml(d.node || "pve")}</span>
+          ${!BOOT.static && d.node ? `<span class="vmd-kpi-sub">${escHtml(d.node)}</span>` : ""}
         </div>
-        <div class="vmd-kpi">
+        ${!BOOT.static ? `<div class="vmd-kpi">
           <span class="vmd-kpi-lbl">${icon("network", 13)} ${escHtml(t("vm_ips"))}</span>
           <div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:4px;">${ipsHtml}</div>
-        </div>
+        </div>` : ""}
       </div>
 
-      <div class="vmd-charts-grid">
-        <div class="vmd-chart-card">
-          <div class="vmd-chart-head">
-            <span class="vmd-chart-title">${icon("cpu", 14)} ${escHtml(t("vmd_chart_cpu"))}</span>
-            <span class="vmd-chart-badge">${Number(d.cpu_usage || 0).toFixed(1)}%</span>
-          </div>
-          <div class="vmd-chart-box">${cpuChartSvg}</div>
-        </div>
-        <div class="vmd-chart-card">
-          <div class="vmd-chart-head">
-            <span class="vmd-chart-title">${icon("mem", 14)} ${escHtml(t("vmd_chart_mem"))}</span>
-            <span class="vmd-chart-badge">${fmtGib(d.mem_used)}</span>
-          </div>
-          <div class="vmd-chart-box">${memChartSvg}</div>
-        </div>
-      </div>
-
-      <div class="vmd-table-card">
-        <h3>${icon("activity", 15)} ${escHtml(t("vmd_chart_io"))}</h3>
-        <div class="vmd-kv-list">
-          <div class="vmd-kv-item">
-            <span class="vmd-kv-k">${escHtml(t("vmd_net_in"))} / ${escHtml(t("vmd_net_out"))}</span>
-            <span class="vmd-kv-v">${fmtGib(latestRrd.netin || 0)}/s · ${fmtGib(latestRrd.netout || 0)}/s</span>
-          </div>
-          <div class="vmd-kv-item">
-            <span class="vmd-kv-k">${escHtml(t("vmd_disk_read"))} / ${escHtml(t("vmd_disk_write"))}</span>
-            <span class="vmd-kv-v">${fmtGib(latestRrd.diskread || 0)}/s · ${fmtGib(latestRrd.diskwrite || 0)}/s</span>
-          </div>
-          <div class="vmd-kv-item">
-            <span class="vmd-kv-k">${escHtml(t("vm_host_mem"))}</span>
-            <span class="vmd-kv-v">${fmtGib(d.mem_host)}</span>
-          </div>
-        </div>
-      </div>
+      <div id="vm-history"></div>
+      <div class="vmd-kv-item"><span class="vmd-kv-k">${escHtml(t("vm_host_mem"))}</span><span class="vmd-kv-v">${fmtGib(d.mem_host)}</span></div>
     `;
+    renderVmHistory(d);
     return;
   }
 
@@ -2269,10 +2665,10 @@ function renderVmDetailTab(d, tab) {
             <span class="vmd-kv-k">${escHtml(t("vm_ha"))}</span>
             <span class="vmd-kv-v">${escHtml(d.ha === "none" ? t("vm_ha_none") : d.ha)}</span>
           </div>
-          <div class="vmd-kv-item">
+          ${!BOOT.static ? `<div class="vmd-kv-item">
             <span class="vmd-kv-k">${escHtml(t("vm_node"))}</span>
-            <span class="vmd-kv-v">${escHtml(d.node || "pve")}</span>
-          </div>
+            <span class="vmd-kv-v">${escHtml(d.node || "—")}</span>
+          </div>` : ""}
         </div>
       </div>
     `;
@@ -2340,16 +2736,25 @@ async function openVmDetail(vmid) {
     renderVmDetailHeader(vmBasics);
   }
 
+  if (curVmDetailId !== idStr) {
+    vmPeriod = "hour";
+    vmExpanded = null;
+    vmHistory = Object.create(null);
+    curVmTab = "summary";
+  }
   curVmDetailId = idStr;
-  if (!curVmTab) curVmTab = "summary";
-  document.querySelectorAll("#vm-sheet-nav .chip").forEach(c => {
+  document.querySelectorAll("#vm-sheet-nav [data-vmtab]").forEach(c => {
     c.classList.toggle("active", c.getAttribute("data-vmtab") === curVmTab);
   });
 
   // Check static / cache
-  if (BOOT.static && BOOT.vmsDetail && BOOT.vmsDetail[idStr]) {
-    renderVmDetailHeader(BOOT.vmsDetail[idStr]);
-    renderVmDetailTab(BOOT.vmsDetail[idStr], curVmTab);
+  if (BOOT.static) {
+    const detail = BOOT.vmsDetail?.[idStr];
+    const body = $("vm-sheet-body");
+    if (detail?.ok !== false && detail) {
+      renderVmDetailHeader(detail);
+      renderVmDetailTab(detail, curVmTab);
+    } else if (body) body.innerHTML = `<div class="gempty">${escHtml(t("vmd_history_empty"))}</div>`;
     return;
   }
 
@@ -2369,6 +2774,7 @@ async function openVmDetail(vmid) {
     const r = await fetch(`/api/vms/detail?vmid=${encodeURIComponent(idStr)}`, { cache: "no-store" });
     if (!r.ok) throw new Error("HTTP " + r.status);
     const d = await r.json();
+    if (d.ok === false) throw new Error(t("vmd_history_error"));
     vmDetailCache[idStr] = { t: Date.now(), data: d };
     if (curVmDetailId === idStr) {
       renderVmDetailHeader(d);
@@ -2381,13 +2787,13 @@ async function openVmDetail(vmid) {
   }
 }
 
-function closeVmDetail() {
+function closeVmDetail(updateRoute = true) {
   curVmDetailId = null;
   const sheet = $("vm-detail-sheet");
   if (sheet) sheet.hidden = true;
   document.documentElement.classList.remove("traj-noscroll");
-  if (location.hash.startsWith("#vm=")) {
-    history.replaceState(null, "", location.pathname + location.search);
+  if (updateRoute && location.hash.startsWith("#vm=")) {
+    saveDashboardRoute('home');
   }
 }
 
@@ -2401,20 +2807,63 @@ $("hp-vms-grid")?.addEventListener("click", (e) => {
 });
 
 $("vm-sheet-back")?.addEventListener("click", closeVmDetail);
+$("vm-detail-sheet")?.addEventListener("click", (e) => {
+  if (e.target === e.currentTarget) closeVmDetail();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !curVmDetailId) return;
+  if (vmExpanded && $("vm-history")) {
+    const selector = `[data-vm-expand="${vmExpanded}"]`;
+    vmExpanded = null;
+    renderVmHistory(currentVmDetail(), selector);
+  } else closeVmDetail();
+});
 
 $("vm-sheet-nav")?.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-vmtab]");
   if (!btn) return;
   const tab = btn.getAttribute("data-vmtab");
   curVmTab = tab;
-  document.querySelectorAll("#vm-sheet-nav .chip").forEach(c => c.classList.toggle("active", c === btn));
-  let d = null;
-  if (BOOT.static && BOOT.vmsDetail && BOOT.vmsDetail[curVmDetailId]) {
-    d = BOOT.vmsDetail[curVmDetailId];
-  } else if (curVmDetailId && vmDetailCache[curVmDetailId]) {
-    d = vmDetailCache[curVmDetailId].data;
+  document.querySelectorAll("#vm-sheet-nav [data-vmtab]").forEach(c => c.classList.toggle("active", c === btn));
+  const d = currentVmDetail();
+  if (d && d.ok !== false) renderVmDetailTab(d, tab);
+});
+
+function currentVmDetail() {
+  return BOOT.static ? BOOT.vmsDetail?.[curVmDetailId] : vmDetailCache[curVmDetailId]?.data;
+}
+$("vm-sheet-body")?.addEventListener("click", async e => {
+  const period = e.target.closest("[data-vm-period]")?.dataset.vmPeriod;
+  const chartId = e.target.closest("[data-vm-expand]")?.dataset.vmExpand;
+  const detail = currentVmDetail();
+  if (!detail || !$("vm-history")) return;
+  if (chartId && Object.hasOwn(VM_CHARTS, chartId)) {
+    vmExpanded = vmExpanded === chartId ? null : chartId;
+    const selector = `[data-vm-expand="${chartId}"]`;
+    renderVmHistory(detail, selector);
+    $("vm-history").querySelector(selector)?.scrollIntoView({ block: "nearest" });
+    return;
   }
-  if (d) renderVmDetailTab(d, tab);
+  if (!period || !Object.hasOwn(VM_PERIODS, period)) return;
+  vmPeriod = period;
+  const selector = `[data-vm-period="${period}"]`;
+  const id = curVmDetailId, cache = vmHistory;
+  if (BOOT.static || period === "hour" || cache[period]?.pending || (cache[period]?.data?.ok && Date.now() - cache[period].at < 15000)) {
+    renderVmHistory(detail, selector);
+    return;
+  }
+  cache[period] = { pending: true };
+  renderVmHistory(detail, selector);
+  try {
+    const response = await fetch(`/api/vms/history?vmid=${encodeURIComponent(id)}&period=${period}`, { cache: "no-store" });
+    if (!response.ok) throw new Error(response.status);
+    cache[period] = { data: await response.json(), at: Date.now() };
+  } catch (_) {
+    cache[period] = { data: { ok: false } };
+  }
+  if (curVmDetailId === id && vmHistory === cache && vmPeriod === period && curVmTab === "summary") {
+    renderVmHistory(currentVmDetail(), document.activeElement?.matches(selector) ? selector : null);
+  }
 });
 
 window.addEventListener("hashchange", () => {
@@ -2438,6 +2887,8 @@ async function renderOverview(apiData) {
   const d = await fetchGoalsData();
   const goals = (d && d.goals) || [];
   const events = (d && d.events) || [];
+  if (BOOT.static) renderSnapshotRepositories(withLatestStaticPublishCommit(events));
+  else loadRecentRepositories();
   const alerts = goalAlerts(goals).filter(a => !ignoredSet().has(a.key));
   const nRun = goals.filter(g => g.light === "active" || g.light === "retry").length;
   const nBad = goals.filter(g => g.light === "paused" || g.light === "lost" || g.stalled).length;
@@ -2523,8 +2974,8 @@ function svcIdentity(e) {
   else if (realUnit) { main = realUnit; sub = unit; }
   else {
     const generic = isModule || !scriptBase || interp.has(scriptBase) || scriptBase === "dashboard";
-    if (!generic && scriptBase !== cwdBase && cwdBase !== "tetsuya") { main = scriptBase; sub = cwd; }
-    else if (cwdBase && cwdBase !== "tetsuya") { main = cwdBase; sub = cmdShort; }
+    if (!generic && scriptBase !== cwdBase && cwdBase !== SERVICE_USER) { main = scriptBase; sub = cwd; }
+    else if (cwdBase && cwdBase !== SERVICE_USER) { main = cwdBase; sub = cmdShort; }
     else { main = (e.name || "?").replace(/\s*\(docker\)/, ""); sub = cmdShort; }
   }
   const tip = [cmdline, cwd ? `cwd: ${cwd}` : "", unit ? `unit: ${unit}` : ""].filter(Boolean).join("\n");
@@ -2554,13 +3005,13 @@ function updateBadge(n) {
 document.addEventListener("click", (e) => {
   const jump = e.target.closest("[data-nav]");
   if (jump) {
-    if(jump.dataset.nav === "usage"){e.preventDefault();curUsageTab="usage";isMobile()?setPage(3):setCat("usage");scrollTo({top:0,behavior:"smooth"});return;}
+    if(jump.dataset.nav === "usage"){e.preventDefault();curUsageTab="magpie-usage";isMobile()?setPage(3):setCat("usage");scrollTo({top:0,behavior:"smooth"});return;}
     if (e.target.closest("a[href]") || e.target.closest(".gcopy") || e.target.closest(".svctl-btn")) return;
     const nav = jump.dataset.nav;
     if (nav === "activity") { isMobile() ? setPage(1) : setCat("activity"); }
     else if (nav === "tmux") { isMobile() ? openActivityTasks() : setCat("tmux"); }
     else if (nav === "agent") { isMobile() ? setPage(2) : setCat("agent"); }
-    else if (nav === "usage") { curUsageTab="usage"; isMobile() ? setPage(3) : setCat("usage"); }
+    else if (nav === "usage") { curUsageTab="magpie-usage"; isMobile() ? setPage(3) : setCat("usage"); }
     else if (nav === "svc") { isMobile() ? setPage(4) : setCat("svc"); }
     else if (nav === "network" || nav === "ts") {
       if (isMobile()) setPage(4); else setCat("svc");
@@ -2720,10 +3171,52 @@ function getRepoTheme(repo) {
   };
 }
 
+let recentRepositoryRequest = null;
+let recentRepositoryCheckedAt = 0;
+function renderRecentRepositories(data) {
+  const host = $('act-repo-updates-list');
+  if (!host) return;
+  const rows = (Array.isArray(data?.repositories) ? data.repositories : []).filter(repo =>
+    repo?.name && activityLink(repo.html_url, '').startsWith('https:') && Number.isFinite(new Date(repo.pushed_at ?? NaN).getTime())
+  ).slice(0, 8);
+  host.innerHTML = rows.length ? rows.map(repo => {
+    const date = new Date(repo.pushed_at);
+    return `<li><a class="act-repo-entry" href="${escAttr(activityLink(repo.html_url))}" target="_blank" rel="noopener">
+      <span class="act-repo-entry-icon" aria-hidden="true">${icon('folder', 15)}</span>
+      <span class="act-repo-entry-copy"><strong>${escHtml(repo.name)}</strong>${repo.description || repo.language ? `<small title="${escAttr(repo.description || repo.language)}">${escHtml(repo.description || repo.language)}</small>` : ''}</span>
+      <time datetime="${date.toISOString()}" title="${escAttr(date.toLocaleString(LOCALE_TAG))}">${escHtml(agoFromTs(date.getTime() / 1000))}</time>
+      <span class="act-repo-entry-arrow" aria-hidden="true">${icon('ext', 12)}</span>
+    </a></li>`;
+  }).join('') : `<li class="gempty">${escHtml(t(data?.ok ? 'act_no_recent_repositories' : 'act_recent_repositories_unavailable'))}</li>`;
+}
+
+function loadRecentRepositories() {
+  if (recentRepositoryRequest || Date.now() - recentRepositoryCheckedAt < 60_000) return;
+  recentRepositoryRequest = tlGet('/api/github/repositories')
+    .then(renderRecentRepositories, () => renderRecentRepositories(null))
+    .finally(() => {
+      recentRepositoryCheckedAt = Date.now();
+      recentRepositoryRequest = null;
+    });
+}
+
+function renderSnapshotRepositories(events) {
+  const repos = new Map();
+  for (const event of events) {
+    const match = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/commit\/[a-f0-9]{40}$/.exec(event.url || '');
+    if (!isGithubCommit(event) || !match || !event.repo || !Number.isFinite(event.ts)) continue;
+    const previous = repos.get(match[1]);
+    if (!previous || event.ts > previous.ts) repos.set(match[1], {
+      name: event.repo, html_url: `https://github.com/${match[1]}`, ts: event.ts, pushed_at: event.ts * 1000,
+    });
+  }
+  renderRecentRepositories({ok: true, repositories: [...repos.values()].sort((a, b) => b.ts - a.ts)});
+}
+
 async function renderActivityPage() {
   bindActivityTabs();
-  if (prState().tab === "prs") { loadPullRequests(); return; }
-  if (prState().tab === "tasks") { tmuxInitSubnav(); renderTmuxPage(); return; }
+  if (prState().tab === 'prs') { loadPullRequests(); return; }
+  if (prState().tab === 'tasks') { tmuxInitSubnav(); renderTmuxPage(); return; }
   const ap = $("activity-page");
   if (ap) ap.hidden = false;
   const container = $("activity-body");
@@ -2753,7 +3246,7 @@ async function renderActivityPage() {
   const nAll = activityEvents.length;
   const nCommit = activityEvents.filter(e => e.kind === "commit").length;
   const nImg = activityEvents.filter(e => e.kind === "commit" && (e.files || []).some(f => IMG_EXT_RE.test(f.path))).length;
-  const nBoth = activityEvents.filter(e => e.kind === "commit" && e.origin === "both").length;
+  const nGithub = activityEvents.filter(isGithubCommit).length;
   const nLocal = activityEvents.filter(e => e.kind === "commit" && e.origin === "local").length;
   const nDone = activityEvents.filter(e => e.src === "done" || e.kind === "complete").length;
   const nWd = activityEvents.filter(e => e.src === "watchdog").length;
@@ -2762,7 +3255,7 @@ async function renderActivityPage() {
   setCnt("n-act-all", nAll);
   setCnt("n-act-commit", nCommit);
   setCnt("n-act-img", nImg);
-  setCnt("n-act-both", nBoth);
+  setCnt("n-act-github", nGithub);
   setCnt("n-act-local", nLocal);
   setCnt("n-act-done", nDone);
   setCnt("n-act-watchdog", nWd);
@@ -2777,7 +3270,7 @@ async function renderActivityPage() {
   const filtered = activityEvents.filter(e => {
     if (curActivityFilter === "commit") { if (e.kind !== "commit") return false; }
     else if (curActivityFilter === "img") { if (e.kind !== "commit" || !(e.files || []).some(f => IMG_EXT_RE.test(f.path))) return false; }
-    else if (curActivityFilter === "both") { if (e.kind !== "commit" || e.origin !== "both") return false; }
+    else if (curActivityFilter === "github") { if (!isGithubCommit(e)) return false; }
     else if (curActivityFilter === "local") { if (e.kind !== "commit" || e.origin !== "local") return false; }
     else if (curActivityFilter === "done") { if (e.src !== "done" && e.kind !== "complete") return false; }
     else if (curActivityFilter === "watchdog") { if (e.src !== "watchdog" && e.kind !== "watchdog") return false; }
@@ -2856,7 +3349,7 @@ async function renderActivityPage() {
       if (e.url) {
         ghBtn = `<a class="btn-act btn-act-gh" href="${escAttr(e.url)}" target="_blank" rel="noopener">${icon("git", 13)} ${escHtml(t("act_diff_gh"))} ↗</a>`;
       } else if (sha) {
-        ghBtn = `<a class="btn-act btn-act-gh" href="https://github.com/iamcheyan/${encodeURIComponent(repo)}/commit/${encodeURIComponent(sha)}" target="_blank" rel="noopener">${icon("git", 13)} ${escHtml(t("act_diff_gh"))} ↗</a>`;
+        ghBtn = `<a class="btn-act btn-act-gh" href="https://github.com/${PUBLIC_GITHUB_OWNER}/${encodeURIComponent(repo)}/commit/${encodeURIComponent(sha)}" target="_blank" rel="noopener">${icon("git", 13)} ${escHtml(t("act_diff_gh"))} ↗</a>`;
       }
 
       let diffBtn = "";
@@ -2866,7 +3359,7 @@ async function renderActivityPage() {
 
       const subj = e.subject || e.text || "—";
       const timeStr = e.time || (e.ts ? new Date(e.ts * 1000).toLocaleString(LOCALE_TAG) : '');
-      const author = e.author || "cheyan";
+      const author = e.author || PUBLIC_GITHUB_OWNER;
       const initial = (author.slice(0, 1) || "C").toUpperCase();
       const metaRow = `<div class="act-meta-row">
         <span class="act-author-wrap"><span class="act-avatar-badge">${escHtml(initial)}</span> <span class="act-author">${escHtml(author)}</span></span>
@@ -2904,7 +3397,7 @@ async function renderActivityPage() {
       const ico = isDone ? "ok" : (m.ico || "branch");
       const kindLabel = t(m.key);
       const timeStr = e.time || (e.ts ? new Date(e.ts * 1000).toLocaleString(LOCALE_TAG) : '');
-      const resumeBtn = e.resume_cmd ? `<button class="btn-act-resume gcopy" data-copy="${escAttr(e.resume_cmd)}" title="${escAttr(t("act_copy_resume"))}">${icon("copy", 11)} <span>${t("g_resume")}</span></button>` : "";
+      const resumeBtn = !BOOT.readonly && e.resume_cmd ? `<button class="btn-act-resume gcopy" data-copy="${escAttr(e.resume_cmd)}" title="${escAttr(t("act_copy_resume"))}">${icon("copy", 11)} <span>${t("g_resume")}</span></button>` : "";
       return `<div class="act-card act-card-event" data-pos="${pos}">
         ${nodeEl}
         ${spineEl}
@@ -3139,6 +3632,14 @@ async function fetchTmuxPaneCapture(target, lines) {
 
 // --- Tailscale 组网与服务中枢 (Tailscale Network & Services Hub) ---
 let tsCache = { t: 0, data: null };
+const tsMeasurements = new Map();
+
+function showPeerMeasurement(element, result) {
+  element.hidden = !result;
+  if (!result) return;
+  element.classList.toggle("err", !!result.error);
+  element.innerHTML = `<b>${escHtml(result.text)}</b>${result.at ? `<small>${escHtml(t("ts_measured"))} ${monitorTime(result.at)}</small>` : ""}`;
+}
 
 async function fetchTailscaleData(force) {
   if (BOOT.static) return { ok: false, static: true };
@@ -3278,21 +3779,28 @@ async function renderNetworkPage(force) {
               <div class="ts-peer-ip">${escHtml(ip)}</div>
               ${trafficText ? `<div class="ts-peer-traffic">${trafficText}</div>` : ''}
             </div>
-            <div class="ts-peer-actions">
+            <div class="ts-ping-res" role="status" hidden></div>
+            ${BOOT.readonly ? '' : `<div class="ts-peer-actions">
               <button type="button" class="btn-ts-mini btn-peer-ping" data-peer="${escAttr(ip || p.hostname)}">
                 ${icon("bolt", 11)} <span>${t("ts_ping")}</span>
               </button>
-              <span class="ts-ping-res" hidden></span>
+
               <button type="button" class="btn-ts-mini gcopy" data-copy="${escAttr(ip)}" title="${t("ts_copy_ip")}">
                 ${icon("copy", 11)} <span>${t("ts_copy_ip")}</span>
               </button>
-              <button type="button" class="btn-ts-mini gcopy" data-copy="ssh tetsuya@${escAttr(ip)}" title="${t("ts_copy_ssh")}">
+              <button type="button" class="btn-ts-mini gcopy" data-copy="ssh ${escAttr(SERVICE_USER)}@${escAttr(ip)}" title="${t("ts_copy_ssh")}">
                 ${icon("term", 11)} <span>${t("ts_copy_ssh")}</span>
               </button>
-            </div>
+            </div>`}
           </div>
         `;
       }).join("");
+      peersList.querySelectorAll(".ts-peer-card").forEach(card => {
+        const peer = card.querySelector(".btn-peer-ping").dataset.peer;
+        const result = tsMeasurements.get(peer);
+        showPeerMeasurement(card.querySelector(".ts-ping-res"), result);
+        card.querySelector(".btn-peer-ping").disabled = result?.pending === true;
+      });
     }
   }
 }
@@ -3360,26 +3868,27 @@ document.addEventListener("click", async (e) => {
     const peer = pingBtn.dataset.peer;
     const card = pingBtn.closest(".ts-peer-card");
     const resEl = card ? card.querySelector(".ts-ping-res") : null;
-    if (!peer || !resEl) return;
+    if (BOOT.static || !peer || !resEl || tsMeasurements.get(peer)?.pending) return;
     pingBtn.disabled = true;
-    resEl.hidden = false;
-    resEl.className = "ts-ping-res";
-    resEl.textContent = t("ts_pinging");
+    const pending = { text: t("ts_pinging"), pending: true };
+    tsMeasurements.set(peer, pending);
+    showPeerMeasurement(resEl, pending);
     haptic(6);
+    let result;
     try {
       const r = await tlPost("/api/tailscale/ping", { peer });
-      if (r && r.ok && r.rtt_ms !== null) {
-        const mode = r.direct ? t("ts_direct") : (r.via || t("ts_relay"));
-        resEl.textContent = `${r.rtt_ms} ms (${mode})`;
-      } else {
-        resEl.className = "ts-ping-res err";
-        resEl.textContent = t("ts_ping_timeout");
-      }
+      if (r?.ok && Number.isFinite(r.rtt_ms)) {
+        const mode = r.direct ? t("ts_direct") : t("ts_relay");
+        result = { text: `${r.rtt_ms} ms · ${mode}`, at: r.measured_at };
+      } else result = { text: t("ts_ping_timeout"), at: r?.measured_at, error: true };
     } catch (_) {
-      resEl.className = "ts-ping-res err";
-      resEl.textContent = t("ts_ping_error");
-    } finally {
-      pingBtn.disabled = false;
+      result = { text: t("ts_ping_error"), error: true };
+    }
+    tsMeasurements.set(peer, result);
+    const current = [...document.querySelectorAll(".btn-peer-ping")].find(button => button.dataset.peer === peer);
+    if (current) {
+      showPeerMeasurement(current.closest(".ts-peer-card").querySelector(".ts-ping-res"), result);
+      current.disabled = false;
     }
     return;
   }
@@ -3387,17 +3896,16 @@ document.addEventListener("click", async (e) => {
 
 async function fetchTmuxData(force) {
   const now = Date.now();
-  if (BOOT.static && BOOT.tmuxData) return BOOT.tmuxData;
+  if (BOOT.static) return BOOT.tmuxData || { sessions: [], panes: [] };
   if (!force && tmuxHubCache.data && now - tmuxHubCache.t < 4000) return tmuxHubCache.data;
   try {
     const r = await fetch("/api/tmux", { cache: "no-store" });
     if (!r.ok) throw new Error("HTTP " + r.status);
     const d = await r.json();
     tmuxHubCache = { t: now, data: d };
-    snapSet("tmux", d);
   } catch (err) {
     console.error("tmux refresh failed", err);
-    if (!tmuxHubCache.data) tmuxHubCache.data = snapGet("tmux");
+    tmuxHubCache = { t: 0, data: null };
   }
   return tmuxHubCache.data;
 }
@@ -3415,6 +3923,10 @@ async function renderTmuxPage() {
   }
 
   const { sessions, summary } = data;
+  if (!BOOT.static && !authState.authenticated && !sessions.length) {
+    body.innerHTML = authReadNotice();
+    return;
+  }
 
   // 1. 顶部汇总卡片
   const statsEl = $("tmux-stats");
@@ -3547,7 +4059,7 @@ async function renderTmuxPage() {
             ${icon("target", 13)} <b>${escHtml(t("tmux_linked_goal"))}</b>
             <span class="tmux-goal-banner-obj">${escHtml(g.objective || g.label || g.gid)}</span>
           </div>
-          ${g.resume_cmd ? `
+          ${!BOOT.readonly && g.resume_cmd ? `
             <div class="tmux-goal-banner-acts">
               <button class="btn-tmux-act g-resume-btn" data-resume-cmd="${escAttr(g.resume_cmd)}" title="${t("tmux_resume_bg_title")}">
                 ${icon("play", 11)} <span>${escHtml(t("g_resume_run"))}</span>
@@ -3575,21 +4087,21 @@ async function renderTmuxPage() {
             <span class="tmux-badge tmux-badge-det">${s.windows_count} ${escHtml(t("tmux_total_windows"))}</span>
           </div>
           <div class="tmux-card-actions">
-            <button class="btn-tmux-act btn-tmux-wake" data-sname="${escAttr(s.name)}" data-target="${escAttr(activePane.pane ? `${s.name}:${activePane.pane}` : s.name)}" title="${escAttr(t("tmux_wake_title"))}">
+            ${BOOT.readonly ? '' : `<button class="btn-tmux-act btn-tmux-wake" data-sname="${escAttr(s.name)}" data-target="${escAttr(activePane.pane ? `${s.name}:${activePane.pane}` : s.name)}" title="${escAttr(t("tmux_wake_title"))}">
               ${icon("bolt", 12)} <span>${escHtml(t("tmux_wake"))}</span>
-            </button>
+            </button>`}
             <button class="btn-tmux-act btn-tmux-fullscreen" data-sname="${escAttr(s.name)}" data-target="${escAttr(activePane.pane ? `${s.name}:${activePane.pane}` : s.name)}" title="${escAttr(t('tmux_fullscreen'))}">
               ${icon("expand", 12)} <span>${escHtml(t("tmux_fullscreen"))}</span>
             </button>
             <button class="btn-tmux-act btn-tmux-term-toggle ${showTerm ? 'active' : ''}" data-sname="${escAttr(s.name)}" title="${escAttr(t('tmux_term_toggle'))}">
               ${icon("term", 12)} <span>${escHtml(showTerm ? t("tmux_term_hide") : t("tmux_term_toggle"))}</span>
             </button>
-            <button class="btn-tmux-act btn-tmux-copy-attach gcopy" data-copy="${escAttr(s.attach_cmd)}" title="${escAttr(t('tmux_copy_attach'))}">
+            ${BOOT.readonly ? '' : `<button class="btn-tmux-act btn-tmux-copy-attach gcopy" data-copy="${escAttr(s.attach_cmd)}" title="${escAttr(t('tmux_copy_attach'))}">
               ${icon("copy", 12)} <span>attach</span>
             </button>
             <button class="btn-tmux-act btn-tmux-kill danger" data-sname="${escAttr(s.name)}" title="${escAttr(t('tmux_kill_session'))}">
               ${icon("close", 12)} <span>${escHtml(t("tmux_kill"))}</span>
-            </button>
+            </button>`}
           </div>
         </div>
         <div class="tmux-meta-bar">
@@ -3609,6 +4121,10 @@ async function renderTmuxPage() {
 async function openTmuxSheet(sname, target) {
   const sheet = $("tmux-term-sheet");
   if (!sheet) return;
+  if (!BOOT.static) {
+    try { await requestAuth("session"); } catch (_) { updateAuthState({ authenticated: false, available: false }); }
+    if (!authState.authenticated) { await loginToConsole(); return; }
+  }
 
   // 优先用已有缓存立即开窗(内容本身由 capture 接口拉取), 无缓存才阻塞请求, 避免并发扫描卡顿
   const data = (tmuxHubCache.data && tmuxHubCache.data.sessions) ? tmuxHubCache.data : await fetchTmuxData();
@@ -3687,7 +4203,7 @@ async function refreshTmuxSheetOutput() {
 
 function startTmuxSheetLive() {
   stopTmuxSheetLive();
-  if (!curTmuxSheet.live) return;
+  if (BOOT.readonly || !curTmuxSheet.live) return;
   curTmuxSheet.timer = setInterval(async () => {
     const sheet = $("tmux-term-sheet");
     if (!sheet || sheet.hidden || document.hidden) return;
@@ -3755,11 +4271,7 @@ function stopTmuxSheetLive() {
       uiConfirm(t("tmux_kill_confirm", { sname })).then(async ok => {
         if (!ok) return;
         try {
-          const r = await fetch("/api/tmux/kill", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "X-Svc-Token": BOOT.token || "" },
-            body: JSON.stringify({ session: sname })
-          });
+          const r = await apiPost("/api/tmux/kill", { session: sname });
           const res = await r.json();
           if (res.ok) {
             uiNotice(t("tmux_killed") || "Session terminated");
@@ -3790,11 +4302,7 @@ function stopTmuxSheetLive() {
         uiConfirm(t("tmux_kill_confirm", { sname })).then(async ok => {
           if (!ok) return;
           try {
-            const r = await fetch("/api/tmux/kill", {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "X-Svc-Token": BOOT.token || "" },
-              body: JSON.stringify({ session: sname })
-            });
+            const r = await apiPost("/api/tmux/kill", { session: sname });
             const res = await r.json();
             if (res.ok) {
               closeTmuxSheet();
@@ -3893,13 +4401,10 @@ function stopTmuxSheetLive() {
       if (!termInput || !curTmuxSheet.target) return;
       const text = termInput.value;
       if (!text && text !== "") return;
-      termInput.value = "";
       try {
-        await fetch("/api/tmux/send", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Svc-Token": BOOT.token || "" },
-          body: JSON.stringify({ target: curTmuxSheet.target, text, enter: true })
-        });
+        const r = await apiPost("/api/tmux/send", { target: curTmuxSheet.target, text, enter: true });
+        if (!r.ok) return;
+        if (termInput.value === text) termInput.value = "";
         await refreshTmuxSheetOutput();
       } catch (err) {
         console.error("send error:", err);
@@ -3926,19 +4431,11 @@ function stopTmuxSheetLive() {
         const key = keyBtn.dataset.key;
         const cmd = keyBtn.dataset.cmd;
         try {
-          if (key) {
-            await fetch("/api/tmux/send", {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "X-Svc-Token": BOOT.token || "" },
-              body: JSON.stringify({ target: curTmuxSheet.target, key })
-            });
-          } else if (cmd) {
-            await fetch("/api/tmux/send", {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "X-Svc-Token": BOOT.token || "" },
-              body: JSON.stringify({ target: curTmuxSheet.target, text: cmd, enter: true })
-            });
-          }
+          if (!key && !cmd) return;
+          const r = await apiPost("/api/tmux/send", key
+            ? { target: curTmuxSheet.target, key }
+            : { target: curTmuxSheet.target, text: cmd, enter: true });
+          if (!r.ok) return;
           await refreshTmuxSheetOutput();
         } catch (err) {
           console.error("key send error:", err);
@@ -4227,7 +4724,7 @@ const ptrController = (function setupPullToRefresh() {
 })();
 
 document.querySelectorAll("#filters .chip").forEach(c =>
-  c.addEventListener("click", () => { svcView.tab = "svc"; filter = c.dataset.f; applyFilter(); }));
+  c.addEventListener("click", () => { svcView.tab = "svc"; filter = c.dataset.f; applyFilter(); saveDashboardRoute('svc'); }));
 document.querySelectorAll(".tcol").forEach(b =>
   b.addEventListener("click", () => {
     $("svc").dataset.col = b.dataset.col;
@@ -4295,7 +4792,7 @@ const PAGE_GROUPS = [
   ["#activity-page"],
   ["#agents-page"],
   ["#usage-page"],
-  ["#svc-page"],
+  ["#extensions-page"],
 ];
 let pagesHomeOrder = null, pgWrappers = null, trackEl = null, headerHome = null;
 function placeHeader(mobile) {
@@ -4347,15 +4844,15 @@ mqMobile.addEventListener("change", () => {
   if (mqMobile.matches) {
     document.querySelectorAll(".cat-off").forEach(el => el.classList.remove("cat-off"));
     const currentIndex = CATS.findIndex(x => x[0] === curCat);
-    setPage(currentIndex >= 0 ? currentIndex : page);
+    setPage(currentIndex >= 0 ? currentIndex : page, { route: false, force: true });
   } else setCat(CATS[page]?.[0] || curCat, false);   // 切回桌面: 恢复选中分类的过滤
 });
 // --- 分页(概览/活动/Tmux/Agent/服务) ---
 const pages = $("pages");
-const N_PAGES = 5;
+const N_PAGES = PAGE_GROUPS.length;
 const PAGE_W = 100 / N_PAGES;   // 轨道宽 500%, 每页位移 = 轨道的 1/5
 var page = 0;   // var: 挂到 window, 便于外部调试/测试读取
-function pageLabels() { return [t("tab_home"), t("tab_activity"), t("tab_agent"), t("tab_usage"), t("tab_svc")]; }
+function pageLabels() { return CATS.map(([, label]) => t(label)); }
 function applyPagesX(withTransition) {
   const tr = trackEl; // 移动端才有轨道
   if (!tr) return;
@@ -4390,8 +4887,10 @@ function setPage(i, opts) {
     haptic(8);
     console.log("[svc-dashboard] page -> " + i + " " + pageLabels()[i]);
   }
-  const changed = i !== page || first;
+  const changed = i !== page || first || opts?.force;
   page = i;
+  curCat = CATS[i][0];
+  if (opts?.route !== false) saveDashboardRoute(curCat);
   syncConnbarVisibility();
   applyPagesX(true);
   document.querySelectorAll("#tabbar .tab").forEach(b => b.classList.toggle("active", +b.dataset.p === i));
@@ -4402,7 +4901,7 @@ function setPage(i, opts) {
   requestAnimationFrame(() => applyPagesX(false));
 }
 function activatePage(i) {
-  if (i === 0) { requestAnimationFrame(drawChart); refreshHomeUsage(); refreshGithubHeatmap(); }
+  if (i === 0) { requestAnimationFrame(drawChart); refreshHomeUsage(); refreshGithubHeatmap(); if (!BOOT.static) refreshHomeQuotas(true); }
   if (i === 1) { const ap = $("activity-page"); if (ap) ap.hidden = false; renderActivityPage(); }
   if (i === 2) {
     const ap = $("agents-page");
@@ -4410,14 +4909,7 @@ function activatePage(i) {
     initAgentsPage();
   }
   if (i === 3) initUsagePage();
-  if (i === 4 && isMobile()) {       // 服务页: 骨架 → 渲染
-    const sp = $("svc-page");
-    if (sp) sp.hidden = false;
-    const tbody = $("svc")?.querySelector("tbody");
-    if (tbody && !tbody.children.length) tbody.innerHTML = mobileSkel(4);
-    applyFilter();
-  }
-  if (i === 4) { applyFilter(); loadSvcSubview(); }
+  if (i === 4) loadExtensions();
 }
 document.addEventListener("click", (e) => {
   const b = e.target.closest("#tabbar .tab");
@@ -4804,10 +5296,7 @@ function toastCopied(anchor) {
 let rtLoadPromise=null;
 let agentsInit = false, rtCache = null, rtT = 0, rtTimer = null, rtFilter = null, rtModelTimer = null;
 async function loadRuntimes(force) {
-  if (BOOT.static && BOOT.runtimesData) {
-    rtCache = BOOT.runtimesData;
-    return rtCache;
-  }
+  if (BOOT.static) { rtCache = BOOT.runtimesData || null; return rtCache; }
   const n = Date.now();
   if (!force && rtCache && n - rtT < 15000) return rtCache;
   if(rtLoadPromise)return rtLoadPromise;
@@ -5024,9 +5513,9 @@ function fmtRelTime(isoStr) {
 
 
 async function loadMagpieUsage(period = "today", force = false) {
-  if (BOOT.static && BOOT.magpieUsage) {
+  if (BOOT.static) {
     if (BOOT.magpieUsagePeriods?.[period]) return BOOT.magpieUsagePeriods[period];
-    if (period === "today") return BOOT.magpieUsage;
+    if (period === "today") return BOOT.magpieUsage || { ok: false, static: true };
     return { ok: false, static: true, calls: 0, cost: 0, agents: [], models: [], series: [] };
   }
   if (!force && magpieUsageCache[period] && Date.now() / 1000 - magpieUsageCache[period].fetched_at < 15) {
@@ -5413,7 +5902,7 @@ async function refreshMagpieUsage(force = false) {
 }
 
 async function loadMagpieRouting(force = false) {
-  if (BOOT.static && BOOT.magpieRouting) return BOOT.magpieRouting;
+  if (BOOT.static) return BOOT.magpieRouting || { ok: false, routes: [], totals: {} };
   if (!force && magpieRoutingCache && Date.now()/1000 - magpieRoutingCache.fetched_at < 8) return magpieRoutingCache;
   try {
     const r = await tlGet(`/api/magpie/routing${force ? "?refresh=1" : ""}`);
@@ -5578,7 +6067,7 @@ function mpGroupSnapshot(group) {
   return `<details class="mp-config-item"><summary><b>${escHtml(group.name || group.id)}</b><span>${(group.members || []).length} ${escHtml(t('mp_models_label'))}</span></summary>
     <div class="mp-config-body"><code>group/${escHtml(group.id || group.name)}</code><p>${escHtml(t('rt_routing_lbl'))}: ${escHtml(mode)}${group.affinity?' · '+escHtml(group.affinity):''}</p>
     <ul>${(group.members || []).map(m=>`<li><code>${escHtml(m)}</code></li>`).join('')}</ul>
-    ${(group.rules || []).length?`<h4>${escHtml(t('rt_rules_lbl'))}</h4><ul>${group.rules.map(r=>`<li>${escHtml(ruleSummaryText(r))} → <code>${escHtml(r.use || '—')}</code></li>`).join('')}</ul>`:''}</div></details>`;
+    ${(group.rules || []).length?`<h4 class="title-with-icon">${icon('checklist', 14)} ${escHtml(t('rt_rules_lbl'))}</h4><ul>${group.rules.map(r=>`<li>${escHtml(ruleSummaryText(r))} → <code>${escHtml(r.use || '—')}</code></li>`).join('')}</ul>`:''}</div></details>`;
 }
 function renderMagpieRouting(data) {
   const box=$('rt'),more=$('rtMore');if(!box || !data)return;
@@ -5593,21 +6082,21 @@ function renderMagpieRouting(data) {
   const listScroll=box.querySelector('.mp-route-rows')?.scrollTop || 0;
   box.innerHTML=`<div class="mp-observer-note"><span>${escHtml(t('mp_readonly'))}</span><span>${data.stale?'⚠ '+escHtml(t('pr_stale'))+' · ':''}${data.fetched_at?escHtml(new Date(data.fetched_at*1000).toLocaleTimeString(LOCALE_TAG)):''}</span></div>
     <div class="mp-route-stats">${stats.map(([key,value])=>`<div class="mp-stat"><strong>${mpValue(value,n=>Number(n).toLocaleString(LOCALE_TAG))}</strong><span>${escHtml(t(key))}</span></div>`).join('')}</div>
-    ${!data.ok?`<div class="gempty">${escHtml(t('a_fail',{e:'Magpie'}))}</div>`:`<div class="mp-route-columns"><section class="mp-route-list"><div class="mp-section-title"><h3>${escHtml(t('mp_recent_requests'))}</h3><div class="filters"><button type="button" class="chip ${routingReqTab==='all'?'active':''}" data-mp-filter="all">${escHtml(t('pr_all'))}</button><button type="button" class="chip ${routingReqTab==='errors'?'active':''}" data-mp-filter="errors">${escHtml(t('mp_errors'))}</button></div></div>
+    ${!data.ok?`<div class="gempty">${escHtml(t('a_fail',{e:'Magpie'}))}</div>`:`<div class="mp-route-columns"><section class="mp-route-list"><div class="mp-section-title"><h3 class="title-with-icon">${icon('clock', 15)} ${escHtml(t('mp_recent_requests'))}</h3><div class="filters"><button type="button" class="chip ${routingReqTab==='all'?'active':''}" data-mp-filter="all">${escHtml(t('pr_all'))}</button><button type="button" class="chip ${routingReqTab==='errors'?'active':''}" data-mp-filter="errors">${escHtml(t('mp_errors'))}</button></div></div>
     <div class="mp-route-rows">${visible.length?visible.map((r,index)=>`<button type="button" class="mp-request-row ${r===picked?'active':''}" aria-pressed="${r===picked}" data-mp-route="${index}"><span class="mp-request-meta"><span>#${escHtml(r.seq ?? '—')} · ${escHtml(r.agent || '—')}</span><time>${escHtml(r.time?new Date(r.time).toLocaleTimeString(LOCALE_TAG):'—')}</time></span><b>${escHtml(r.served || r.model || '—')}</b><span class="mp-request-meta"><span>${escHtml(r.provider || '—')}</span><span class="${failed(r)?'t-red':''}">${escHtml(mpRouteStatus(r))}</span></span></button>`).join(''):`<div class="gempty">${escHtml(t('mp_empty'))}</div>`}</div></section>
     <section class="mp-route-detail">${picked?mpRouteDetail(picked):`<div class="gempty">${escHtml(t('mp_empty'))}</div>`}</section></div>`}`;
   box.querySelectorAll('[data-mp-filter]').forEach(b=>b.addEventListener('click',()=>{routingReqTab=b.dataset.mpFilter;curRoutingPicked=null;renderMagpieRouting(curMagpieRoutingData);}));
   if(data.ok && picked) renderMagpieGraph(picked,data);
   const requestList=box.querySelector('.mp-route-rows');if(requestList)requestList.scrollTop=listScroll;
   box.querySelectorAll('[data-mp-route]').forEach(b=>b.addEventListener('click',()=>{curRoutingPicked=visible[Number(b.dataset.mpRoute)];renderMagpieRouting(curMagpieRoutingData);if(isMobile())requestAnimationFrame(()=>{applyPagesX(false);const main=document.querySelector('main'),detail=box.querySelector('.mp-route-detail');if(main && detail)main.scrollTop+=detail.getBoundingClientRect().top-main.getBoundingClientRect().top-12;});}));
-  if(more){more.innerHTML=`<div class="mp-config-grid"><section><h3>${escHtml(t('rt_groups_title'))}</h3>${(data.groups || []).map(mpGroupSnapshot).join('') || `<div class="gempty">${escHtml(t('mp_empty'))}</div>`}</section><section><h3>${escHtml(t('rt_pools_title'))}</h3>${(data.pools || []).map(p=>`<details class="mp-config-item"><summary><b>${escHtml(p.name || p.provider)}</b><span>${(p.who || []).length} ${escHtml(t('mp_accounts_label'))}</span></summary><div class="mp-config-body"><p>${escHtml(t('rt_routing_lbl'))}: ${escHtml(getRoutingModesMap()[p.routing || '']?.[0] || p.routing || '—')}</p><p>${escHtml(t('rt_stays_lbl'))}: ${escHtml(p.affinity || '—')}</p><ul>${(p.who || []).map(w=>`<li class="pii">${escHtml(w)}</li>`).join('')}</ul></div></details>`).join('') || `<div class="gempty">${escHtml(t('mp_empty'))}</div>`}</section></div>`;}
+  if(more){more.innerHTML=`<div class="mp-config-grid"><section><h3 class="title-with-icon">${icon('branch', 15)} ${escHtml(t('rt_groups_title'))}</h3>${(data.groups || []).map(mpGroupSnapshot).join('') || `<div class="gempty">${escHtml(t('mp_empty'))}</div>`}</section><section><h3 class="title-with-icon">${icon('provider_pool', 15)} ${escHtml(t('rt_pools_title'))}</h3>${(data.pools || []).map(p=>`<details class="mp-config-item"><summary><b>${escHtml(p.name || p.provider)}</b><span>${(p.who || []).length} ${escHtml(t('mp_accounts_label'))}</span></summary><div class="mp-config-body"><p>${escHtml(t('rt_routing_lbl'))}: ${escHtml(getRoutingModesMap()[p.routing || '']?.[0] || p.routing || '—')}</p><p>${escHtml(t('rt_stays_lbl'))}: ${escHtml(p.affinity || '—')}</p><ul>${(p.who || []).map(w=>`<li class="pii">${escHtml(w)}</li>`).join('')}</ul></div></details>`).join('') || `<div class="gempty">${escHtml(t('mp_empty'))}</div>`}</section></div>`;}
 }
 function mpRouteDetail(route) {
   const input=typeof route.tokens==='object' ? route.tokens?.input : route.tokens;
   const output=route.out;
   const metrics=[['mp_duration',route.ms,v=>rtTook(v)],['mp_first_token',route.ttft,v=>rtTook(v)],['mp_input',input,fmtTokens],['mp_output',output,fmtTokens],['mp_reasoning',route.reasoning,fmtTokens],['mp_cost',route.priced?route.cost:null,fmtCost]];
   const tries=route.tries || [], prompt=route.prompt || {};
-  return `<header class="mp-request-head"><div class="mp-request-meta"><b>#${escHtml(route.seq ?? '—')} · ${escHtml(route.agent || '—')}</b><span>${escHtml(mpRouteStatus(route))}</span></div><h3>${escHtml(route.served || route.model || '—')}</h3><p>${escHtml(route.provider || '—')} · ${escHtml(route.time?new Date(route.time).toLocaleString(LOCALE_TAG):'—')}</p></header>
+  return `<header class="mp-request-head"><div class="mp-request-meta"><b>#${escHtml(route.seq ?? '—')} · ${escHtml(route.agent || '—')}</b><span>${escHtml(mpRouteStatus(route))}</span></div><h3 class="title-with-icon">${icon('code', 15)} ${escHtml(route.served || route.model || '—')}</h3><p>${escHtml(route.provider || '—')} · ${escHtml(route.time?new Date(route.time).toLocaleString(LOCALE_TAG):'—')}</p></header>
     <dl class="mp-metrics">${metrics.map(([key,value,format])=>`<div><dt>${escHtml(t(key))}</dt><dd>${escHtml(mpValue(value,format))}</dd></div>`).join('')}</dl>
     <details class="mp-detail-section" open><summary>${escHtml(t('mp_attempts'))} (${tries.length})</summary><ol class="mp-attempts">${tries.map(tr=>{const seat=(route.order || []).find(w=>w.id===tr.id && w.model===tr.model) || (route.order || []).find(w=>w.id===tr.id) || {};return `<li><div><b>${escHtml(tr.served || tr.model || '—')}</b><span>${escHtml(mpRouteStatus(tr))} · ${escHtml(mpValue(tr.ms,rtTook))}</span></div><small class="pii">${escHtml(seat.who || tr.id || '—')}</small>${tr.error?`<p class="t-red">${escHtml(tr.error)}</p>`:''}</li>`;}).join('') || `<li>${escHtml(t('mp_empty'))}</li>`}</ol></details>
     ${prompt.parts?.length?`<details class="mp-detail-section"><summary>${escHtml(t('rt_ctx_content'))} · ${mpValue(prompt.tokens,fmtTokens)} tokens</summary><div class="mp-context-parts">${prompt.parts.map(part=>`<details><summary>${escHtml(T['rt_tab_'+({system:'sys'}[part.kind] || part.kind)] || part.kind)} · ${mpValue(part.tokens,fmtTokens)}</summary><ul>${(part.items || []).map(item=>`<li><span>${escHtml(item.name || item.kind || '—')}</span><span>${mpValue(item.tokens,fmtTokens)}</span></li>`).join('')}</ul></details>`).join('')}</div></details>`:''}
@@ -5619,13 +6108,69 @@ function nativeMagpiePost(view,message) { view.magpieControl?.(message); }
 function staticMagpieEmpty() {
   return t("mp_snapshot_empty") || t('mp_empty');
 }
-function ensureNativeMagpie(view,refresh=false) {
-  const host=$(view==='routing'?'agent-view-routing':'agent-view-magpie-usage');if(!host)return;
+function renderStaticRoutingGroups(host) {
+  const groups = BOOT.magpieGroupPreview || [];
+  if (!groups.length) {
+    host.innerHTML = `<p class="gempty">${escHtml(t('mp_snapshot_empty'))}</p>`;
+    return;
+  }
+  if (host.firstElementChild?.classList.contains('mp-group-preview')) return;
+  const modes = t('mp_group_modes').split('|');
+  const modeIds = ['', 'order', 'drain', 'rotate', 'usage', 'pace', 'free', 'fast', 'cheap', 'expiring', 'weight', 'manual'];
+  const number = n => Number(n).toLocaleString(LOCALE_TAG);
+  host.innerHTML = `<div class="mp-group-preview">
+    <p class="page-hint">${escHtml(t('mp_group_preview_hint'))}</p>
+    ${groups.map(group => {
+      const mode = modes[modeIds.indexOf(group.routing)] || modes[0];
+      const state = group.disabled ? t('extensions_stopped') : group.ready === true ? t('extensions_online') : group.ready === false ? t('extensions_offline') : '';
+      const rules = group.rules.map(rule => {
+        const conditions = [rule.tokens && `≥ ${number(rule.tokens)} tokens`, rule.images && t('mp_group_image'),
+          rule.effort && `${t('mp_group_effort')} ≥ ${rule.effort}`, rule.compact && t('mp_group_compact'),
+          rule.privateConditions && t('mp_group_private_conditions')].filter(Boolean);
+        const targets = [rule.pause && t('m_pause'), ...rule.targets, rule.useEffort && `${t('mp_group_effort')}: ${rule.useEffort}`].filter(Boolean);
+        return `<li>${escHtml(conditions.join(' · ') || '—')} → <strong>${escHtml(targets.join(' → ') || '—')}</strong></li>`;
+      }).join('');
+      return `<details class="mp-group-preview-card">
+        <summary><strong>${escHtml(group.name)}</strong><span>${escHtml(mode)} · ${escHtml(t('mp_group_members', {n: group.members.length}))}${state ? ' · ' + escHtml(state) : ''}</span></summary>
+        <div class="mp-group-preview-body"><h3>${escHtml(t('mp_group_member_order'))}</h3>
+          ${group.members.length ? `<ol>${group.members.map(member => `<li><code>${escHtml(member.name)}</code><small>${[member.weight != null && t('mp_group_weight', {n: number(member.weight)}), member.off ? t('extensions_stopped') : member.selected && t('mp_group_selected')].filter(Boolean).map(escHtml).join(' · ')}</small></li>`).join('')}</ol>` : '<p>—</p>'}
+          ${rules ? `<h3>${escHtml(t('mp_group_rules'))}</h3><ol>${rules}</ol>` : ''}
+        </div></details>`;
+    }).join('')}</div>`;
+}
+
+async function ensureNativeMagpie(view,refresh=false) {
+  const routing = view === 'routing';
+  const groups = view === 'groups';
+  const host=$(routing?'agent-view-routing':groups?'agent-view-groups':'agent-view-magpie-usage');if(!host)return;
+  if (groups && (BOOT.static || BOOT.readonly)) {
+    renderStaticRoutingGroups(host);
+    return;
+  }
+  if (BOOT.static && routing) {
+    renderMagpieRouting(BOOT.magpieRouting || {ok:false,routes:[],totals:{}});
+    return;
+  }
+  if (groups && !authState.authenticated) {
+    nativeMagpieViews.groups?.magpieDispose?.();
+    delete nativeMagpieViews.groups;
+    if (!host.querySelector('[data-group-login]')) {
+      host.innerHTML = `<div class="gempty">${escHtml(t('auth_required'))} <button class="btn" data-group-login type="button">${escHtml(t('btn_login'))}</button></div>`;
+      const button = host.querySelector('[data-group-login]');
+      if (button) button.onclick = async () => {
+        button.disabled = true;
+        try { await requestAuth('login'); if (curAgentTab === 'groups') ensureNativeMagpie('groups'); }
+        catch (_) { uiNotice(t('auth_unavailable')); }
+        finally { button.disabled = false; }
+      };
+    }
+    return;
+  }
   if (BOOT.static && !(view==='routing'?BOOT.magpieNativeHasRouting:BOOT.magpieNativeHasUsage)) {
     if (view==='usage') {
       const data=BOOT.magpieUsagePeriods?.all?.ok?BOOT.magpieUsagePeriods.all:BOOT.magpieUsage;
       if (data?.ok && (data.calls || data.agents?.length || data.models?.length)) {
-        const ranking=(rows,label)=>`<section class="mp-column-card"><h4>${escHtml(t(label))}</h4><div class="mp-list">${(rows||[]).slice(0,12).map(row=>`<div class="mp-item"><span>${escHtml(row.name||row.model||row.id||'—')}</span><b>${Number(row.calls||0).toLocaleString()}</b></div>`).join('')}</div></section>`;
+        const ranking=(rows,label)=>`<section class="mp-column-card"><h4 class="title-with-icon">${icon(label === 'mp_agent_ranking' ? 'bot' : 'spark', 14)} ${escHtml(t(label))}</h4><div class="mp-list">${(rows||[]).slice(0,12).map(row=>`<div class="mp-item"><span>${escHtml(row.name||row.model||row.id||'—')}</span><b>${Number(row.calls||0).toLocaleString()}</b></div>`).join('')}</div></section>`;
         host.innerHTML=`<div class="agent-kpi-grid mp-kpis">${magpieKpisHtml(data)}</div><div class="mp-grid-columns">${ranking(data.agents,'mp_agent_ranking')}${ranking(data.models,'mp_model_ranking')}</div>`;
         return;
       }
@@ -5633,13 +6178,21 @@ function ensureNativeMagpie(view,refresh=false) {
     host.innerHTML=`<div class="gempty">${escHtml(staticMagpieEmpty())}</div>`;
     return;
   }
+  let snapshot = null;
+  if (BOOT.static && view === 'usage') {
+    snapshot = await loadStaticMagpieSnapshot();
+    if (!snapshot) {
+      host.innerHTML = `<div class="gempty">${escHtml(staticMagpieEmpty())}</div>`;
+      return;
+    }
+  }
   let component=nativeMagpieViews[view];
   if(!component){
     component=document.createElement('section');component.className='magpie-native-view';component.id='magpie-native-'+view;
-    component.setAttribute('aria-label',t(view==='routing'?'agent_sub_routing':'agent_sub_magpie_usage'));
+    component.setAttribute('aria-label',t(routing?'agent_sub_routing':groups?'agent_sub_groups':'agent_sub_magpie_usage'));
     component.textContent=t('a_loading');
     nativeMagpieViews[view]=component;host.replaceChildren(component);
-    component.magpieReady=window.mountSvcMagpie(component,{view,lang:LANG,theme:nativeMagpieTheme()}).then(()=>{nativeMagpiePost(component,{type:'svc-magpie-active',active:!!component.getClientRects().length});}).catch(error=>{component.textContent=t('a_fail',{e:error.message});console.error(error);});
+    component.magpieReady=window.mountSvcMagpie(component,{view:routing?'routing':view,groupEditor:groups,lang:LANG,theme:nativeMagpieTheme(),snapshot}).then(()=>{nativeMagpiePost(component,{type:'svc-magpie-active',active:!!component.getClientRects().length});}).catch(error=>{component.textContent=t('a_fail',{e:error.message});console.error(error);});
     new IntersectionObserver(entries=>{for(const entry of entries)nativeMagpiePost(component,{type:'svc-magpie-active',active:entry.isIntersecting});}).observe(component);
   }else if(refresh && component.magpieReload)component.magpieReady=component.magpieReload();
   return component.magpieReady;
@@ -5649,7 +6202,7 @@ new MutationObserver(()=>Object.values(nativeMagpieViews).forEach(view=>nativeMa
 async function refreshMagpieRouting(force=false) { ensureNativeMagpie('routing',force); }
 
 async function loadMagpieProviders(force = false) {
-  if (BOOT.static && BOOT.magpieProviders) return BOOT.magpieProviders;
+  if (BOOT.static) return BOOT.magpieProviders || { ok: false, providers: [], presets: {} };
   if (!force && magpieProvidersCache && Date.now()/1000 - magpieProvidersCache.fetched_at < 30) {
     return magpieProvidersCache;
   }
@@ -5741,6 +6294,36 @@ function renderProviderIcon(iconName, fallbackChar = "") {
   return `<img src="${escAttr(path)}" alt="" onerror="this.onerror=null;this.outerHTML='${fallbackAttr}';" />`;
 }
 
+let providerSwitchBusy = false;
+async function switchMagpieProvider(button) {
+  if (providerSwitchBusy || BOOT.static || BOOT.readonly) return;
+  const id = button.dataset.providerSwitch;
+  const provider = curMagpieProvidersData?.providers?.find(p => p.id === id);
+  if (!provider) return;
+  providerSwitchBusy = true;
+  button.disabled = true;
+  try {
+    if (!authState.authenticated) await requestAuth('login');
+    const enabled = !!provider.off;
+    if (!enabled && !await uiConfirm(t('mp_provider_confirm_off', {name:provider.name || id}))) return;
+    const response = await apiPost('/api/magpie/providers/switch', {id, enabled});
+    const result = await response.json();
+    if (!response.ok || result.ok !== true || result.enabled !== enabled) throw new Error();
+    const updated = {...curMagpieProvidersData, providers:curMagpieProvidersData.providers.map(p => p.id === id ? {...p, off:!enabled} : p)};
+    magpieProvidersCache = null;
+    renderMagpieProviders(updated);
+    const fresh = await loadMagpieProviders(true);
+    if (fresh?.ok && !fresh.stale) renderMagpieProviders(fresh);
+  } catch (_) {
+    uiNotice(t('mp_provider_switch_failed'));
+    const fresh = await loadMagpieProviders(true);
+    if (fresh) renderMagpieProviders(fresh);
+  } finally {
+    providerSwitchBusy = false;
+    if (button.isConnected) button.disabled = false;
+  }
+}
+
 function renderMagpieProviders(data) {
   const el = $("agent-view-providers");
   if (!el || !data) return;
@@ -5750,6 +6333,13 @@ function renderMagpieProviders(data) {
   if (!listEl) return;
 
   const provs = data.providers || [];
+  if (!listEl.dataset.switchBound && !BOOT.static && !BOOT.readonly) {
+    listEl.dataset.switchBound = '1';
+    listEl.addEventListener('click', e => {
+      const button = e.target.closest('[data-provider-switch]');
+      if (button) switchMagpieProvider(button);
+    });
+  }
 
   if (!provs.length) {
     listEl.innerHTML = `<div class="gempty" style="padding:32px 16px;">${escHtml(t("mp_empty"))}</div>`;
@@ -5826,6 +6416,7 @@ function renderMagpieProviders(data) {
             <span class="mp-pv-status-dot ${isOff ? 'off' : ''}"></span>
             <span class="${isMonoKey ? 'pii is-masked' : ''}" title="${escAttr(displayKeyLabel)}">${escHtml(displayKeyLabel)}</span>
           </div>
+          ${!BOOT.static && !BOOT.readonly && !data.stale && pv.id ? `<button type="button" class="mp-pv-switch" role="switch" aria-checked="${!isOff}" aria-label="${escAttr(t('mp_provider_switch', {name:pv.name || pv.id}))}" data-provider-switch="${escAttr(pv.id)}"><span aria-hidden="true"></span></button>` : ''}
         </div>
       </div>
     `;
@@ -5862,7 +6453,7 @@ function initUsagePage() {
   }
   const nav=$("usage-subnav");
   const select=tab=>{curUsageTab=tab;nav.querySelectorAll('[data-utab]').forEach(b=>b.classList.toggle('active',b.dataset.utab===tab));$("agent-view-usage").hidden=tab!=="usage";$("agent-view-magpie-usage").hidden=tab!=="magpie-usage";};
-  if(!nav.dataset.bound){nav.dataset.bound="1";nav.addEventListener('click',e=>{const btn=e.target.closest('[data-utab]');if(!btn)return;select(btn.dataset.utab);history.replaceState(null,'','#cat=usage&utab='+curUsageTab);refreshUsagePage();});
+  if(!nav.dataset.bound){nav.dataset.bound="1";nav.addEventListener('click',e=>{const btn=e.target.closest('[data-utab]');if(!btn)return;select(btn.dataset.utab);saveDashboardRoute('usage');refreshUsagePage();});
     $("btn-refresh-usage").addEventListener('click',async e=>{const btn=e.currentTarget;if(btn.disabled)return;btn.disabled=true;try{await refreshUsagePage(true);}finally{btn.disabled=false;}});
   }
   const trendEl=$("mp-timeline-chart");
@@ -5879,7 +6470,112 @@ function initUsagePage() {
   }
   select(curUsageTab);refreshUsagePage();
 }
+function startHomeRoutes() {
+  const host = $('hp-live-routing-view'), section = $('hp-live-routing');
+  if (!host || !section || BOOT.static || BOOT.readonly || !((isMobile() ? page === 0 : curCat === 'home'))) return;
+  section.hidden = false;
+  if (host.dataset.ready) return;
+  host.dataset.ready = '1';
+  let busy = false, visible = false;
+  function routeLaneIcon(src) {
+    if (typeof src !== 'string' || !/^(?:\/static\/magpie-native\/icons\/[a-zA-Z0-9_-]+\.(?:png|svg)|\/api\/magpie\/native\/icons\/[a-f0-9]+\.(?:png|svg|webp))$/.test(src)) return '';
+    return `<img class="hp-route-native-icon" src="${escAttr(src)}" alt="">`;
+  }
+  host.addEventListener('error', event => {
+    if (event.target.matches?.('.hp-route-native-icon')) event.target.hidden = true;
+  }, true);
+  function paint(rows, count, fallback) {
+    const wire = `<svg class="hp-route-wire" viewBox="0 0 44 14" preserveAspectRatio="none" aria-hidden="true"><path d="M1 10 H12 C19 10 25 4 32 4 H43"/><path class="signal" pathLength="100" d="M1 10 H12 C19 10 25 4 32 4 H43"/></svg>`;
+    const markup = Array.from({length:3}, (_, i) => {
+      const row = rows[i];
+      if (!row) return `<div class="hp-route-lane idle" ${i ? 'aria-hidden="true"' : ''}><span class="hp-route-index" aria-hidden="true">0${i+1}</span><span>${!i ? escHtml(t('hp_route_' + fallback)) : '—'}</span></div>`;
+      const parts = [`<span class="hp-route-part agent" title="${escAttr(row.agent || '—')}">${routeLaneIcon(row.agentIcon)}<span>${escHtml(row.agent || '—')}</span></span>`, `<span class="hp-route-part group" title="${escAttr(row.group || '—')}">${escHtml(row.group || '—')}</span>`, `<span class="hp-route-part model" title="${escAttr(row.model || '—')}">${routeLaneIcon(row.providerIcon)}<span>${escHtml(row.model || '—')}</span></span>`].join(wire);
+      return `<div class="hp-route-lane" data-state="${escAttr(row.state)}"><span class="hp-route-index" aria-hidden="true">0${i+1}</span><div class="hp-route-path">${parts}</div><span class="hp-route-state" data-state="${escAttr(row.state)}">${escHtml(t('hp_route_' + row.state))}${i === 0 && count > 3 ? ` <small title="${escAttr(t('hp_route_more_active'))}">+${count - 3}</small>` : ''}</span></div>`;
+    }).join('');
+    if (host.routeMarkup !== markup) { host.routeMarkup = markup; host.innerHTML = markup; }
+  }
+  paint([], 0, 'loading');
+  async function refresh() {
+    if (busy || !visible || document.hidden || !(isMobile() ? page === 0 : curCat === 'home')) return;
+    busy = true;
+    try {
+      const response = await fetch('/api/magpie/home-routes', {cache:'no-store', signal:AbortSignal.timeout(20000)});
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      paint(data.rows, data.activeCount, 'idle');
+    } catch (_) { paint([], 0, 'offline'); }
+    finally { busy = false; }
+  }
+  new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; if (visible) refresh(); }).observe(section);
+  document.addEventListener('visibilitychange', refresh);
+  setInterval(refresh, 4000);
+}
+let homeQuotaBusy = false, homeQuotaAt = 0;
+function renderHomeQuotas(accounts, live) {
+  const list = $('hp-quota-list'), note = $('hp-quota-note');
+  if (!list || !note) return;
+  const valid = Array.isArray(accounts) ? accounts.filter(row => row && typeof row.name === 'string' && row.provider) : [];
+  if (!valid.length) {
+    list.innerHTML = `<li class="gempty">${escHtml(t('hp_quota_unavailable'))}</li>`;
+    note.textContent = '';
+    return;
+  }
+  const shortTime = value => {
+    const date = new Date(value);
+    return Number.isFinite(date.getTime()) ? new Intl.DateTimeFormat(LOCALE_TAG, {month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}).format(date) : '';
+  };
+  const dial = row => row.readAt ? new Date(row.readAt).toLocaleString(LOCALE_TAG) : '';
+  list.innerHTML = valid.map(row => {
+    const balance = row.balance ? `<div class="hp-quota-hero"><span>${escHtml(t('hp_quota_balance'))}</span><strong>${escHtml(row.balance)}</strong></div>` : '';
+    const windowRows = (Array.isArray(row.windows) ? row.windows : []).filter(window => window && Number.isFinite(Number(window.remaining)));
+    const upcoming = windowRows.filter(window => window.resetsAt && Number.isFinite(Date.parse(window.resetsAt)) && Date.parse(window.resetsAt) > Date.now())
+      .sort((a, b) => Date.parse(a.resetsAt) - Date.parse(b.resetsAt));
+    const nextReset = windowRows.length ? `<p class="hp-quota-next"><small>${escHtml(t('hp_quota_windows_count', {n: windowRows.length}))}</small>${upcoming.length ? `<span>${escHtml(t('hp_quota_next_reset', {time: shortTime(upcoming[0].resetsAt)}))} · ${escHtml(upcoming[0].name || '')}</span>` : ''}</p>` : '';
+    const resets = row.resets && Number.isSafeInteger(row.resets.count) && row.resets.count > 0
+      ? `<p class="hp-quota-resets"><span>${escHtml(t('hp_reset_cards', {n: row.resets.count.toLocaleString(LOCALE_TAG)}))}</span>${row.resets.nextExpiry && Date.parse(row.resets.nextExpiry) > 0 ? `<small>${escHtml(t('hp_reset_next_expiry', {time: shortTime(row.resets.nextExpiry)}))}</small>` : ''}</p>`
+      : '';
+    const windows = windowRows.map(window => {
+      if (!window || !Number.isFinite(Number(window.remaining))) return '';
+      if (window.display === 'Unknown') return '';  // no reading: show nothing
+      const remaining = Math.max(0, Math.min(100, Number(window.remaining)));
+      return `<li><div class="hp-quota-row"><span>${escHtml(window.name || '—')}</span><b>${escHtml(t('hp_quota_remaining', {n: remaining.toLocaleString(LOCALE_TAG)}))}</b></div>
+        <div class="hp-quota-meter" role="img" aria-label="${escAttr(t('hp_quota_remaining', {n: remaining}))}"><i style="width:${remaining}%" data-left="${remaining <= 10 ? 'low' : remaining <= 25 ? 'watch' : 'ok'}"></i></div>
+        ${window.display ? `<span class="hp-quota-reset">${escHtml(window.display)}</span>` : ''}</li>`;
+    }).join('');
+    const iconName = typeof row.icon === 'string' && /^[a-z0-9-]{1,40}$/.test(row.icon) ? row.icon : '';
+    const iconBase = BOOT.static ? './static/magpie-native/icons/' : '/static/magpie-native/icons/';
+    const monoIcons = new Set(['grok']);
+    return `<li><section class="hp-quota-card"${dial(row) ? ` title="${escAttr(dial(row))}"` : ''}>
+      <div class="hp-quota-name">${iconName ? (monoIcons.has(iconName) ? `<i class="hp-quota-icon hp-quota-icon-mono" style="--quota-icon:url('${escAttr(iconBase + iconName + '.svg')}')" aria-hidden="true"></i>` : `<img class="hp-quota-icon" src="${escAttr(iconBase + iconName + '.svg')}" alt="" width="16" height="16" loading="lazy">`) : ''}<strong>${escHtml(row.name)}</strong>${row.plan ? `<small>${escHtml(row.plan)}</small>` : ''}</div>
+      ${balance}${windows ? `<ul class="hp-quota-windows">${windows}</ul>` : ''}${nextReset}${resets}
+    </section></li>`;
+  }).join('');
+  note.textContent = BOOT.static ? t('hp_quota_snapshot') : dataNote(live);
+}
+function dataNote(live) {
+  const at = live && lastUpdatedTs ? new Date(lastUpdatedTs).toLocaleString(LOCALE_TAG) : '';
+  return at ? t('hp_quota_live', {time: at}) : '';
+}
+async function refreshHomeQuotas(force = false) {
+  if (homeQuotaBusy || (!force && Date.now() - homeQuotaAt < 30000)) return;
+  homeQuotaBusy = true;
+  try {
+    const response = await fetch('/api/magpie/home-quotas', {cache:'no-store', signal:AbortSignal.timeout(20000)});
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    if (!data?.ok || !Array.isArray(data.accounts)) throw new Error();
+    homeQuotaAt = Date.now();
+    renderHomeQuotas(data.accounts, true);
+  } catch (_) {
+    homeQuotaAt = Date.now();
+    renderHomeQuotas([], false);
+  } finally { homeQuotaBusy = false; }
+}
 async function refreshHomeUsage() {
+  startHomeRoutes();
+  if (BOOT.static) {
+    renderHomeQuotas(BOOT.homeQuotas, false);
+  } else if (!document.hidden && (isMobile() ? page === 0 : curCat === 'home')) refreshHomeQuotas();
   const target=$("hp-usage-kpis");if(!target || homeUsageBusy || Date.now()-homeUsageAt<15000)return;
   homeUsageBusy=true;
   try {const d=await loadMagpieUsage('today');homeUsageAt=Date.now();target.innerHTML=d?.ok?magpieKpisHtml(d):`<div class="gempty">${escHtml(t('mp_not_running'))}</div>`;}
@@ -5889,6 +6585,7 @@ async function refreshHomeUsage() {
 async function refreshAgentsPage() {
   const el = $("agents-page");
   if (!el || el.hidden) return;
+  if (curAgentTab === 'groups') { ensureNativeMagpie('groups'); return; }
   if (curAgentTab === "magpie-usage") { ensureNativeMagpie("usage",true); return; }
   if (curAgentTab === "usage") {
     await refreshMagpieUsage(true);
@@ -5910,22 +6607,11 @@ async function refreshAgentsPage() {
 }
 
 function setupMagpieLinks() {
-  const btnTopMagpie = $("btn-agent-magpie");
   const btnConsole = $("mp-btn-open-console");
-  if (BOOT.static) {
-    if (btnTopMagpie) btnTopMagpie.hidden = true;
-    if (btnConsole) btnConsole.hidden = true;
-    return;
-  }
-  const mUrl = getMagpieUrl();
-  if (btnTopMagpie) {
-    btnTopMagpie.href = mUrl;
-    btnTopMagpie.hidden = false;
-  }
-  if (btnConsole) {
-    btnConsole.href = mUrl;
-    btnConsole.hidden = false;
-  }
+  if (!btnConsole) return;
+  if (BOOT.static) { btnConsole.hidden = true; return; }
+  btnConsole.href = getMagpieUrl();
+  btnConsole.hidden = false;
 }
 
 function bindAgentSubnav() {
@@ -5947,50 +6633,19 @@ function bindAgentSubnav() {
   const subnav = $("agent-subnav");
   if (subnav && !subnav.dataset.bound) {
     subnav.dataset.bound = "1";
-    subnav.addEventListener("click", async (e) => {
+    subnav.addEventListener("click", e => {
       const btn = e.target.closest(".agent-subnav-btn");
-      if (!btn || !btn.dataset.atab) return;
-      subnav.querySelectorAll(".agent-subnav-btn").forEach(b => b.classList.remove("active"));
-      btn.classList.add("active");
-      const tab = btn.dataset.atab;
-      curAgentTab = tab;
-      try {
-        const u = new URL(location.href);
-        u.hash = `cat=agent&atab=${tab}`;
-        history.replaceState(null, "", u);
-      } catch (e) {}
-      const vRuntimes = $("agent-view-runtimes");
-      const vUsage = $("agent-view-usage");
-      const vRouting = $("agent-view-routing");
-      const vProviders = $("agent-view-providers");
-      const vNativeUsage = $("agent-view-magpie-usage");
-      if(vNativeUsage)vNativeUsage.hidden=tab!=="magpie-usage";
-      if (vRuntimes) vRuntimes.hidden = (tab !== "runtimes");
-      if (vUsage) vUsage.hidden = (tab !== "usage");
-      if (vRouting) vRouting.hidden = (tab !== "routing");
-      if (vProviders) vProviders.hidden = (tab !== "providers");
-
-      if(tab === "magpie-usage") { ensureNativeMagpie("usage"); }
-      else if (tab === "usage") {
-        await refreshMagpieUsage();
-      } else if (tab === "routing") {
-        await refreshMagpieRouting();
-      } else if (tab === "providers") {
-        await refreshMagpieProviders();
-      } else if (tab === "runtimes") {
-        const cards = $("agent-cards-container");
-        if (cards && !rtCache) cards.innerHTML = mobileSkelDiv(3);
-        try { renderRuntimes(await loadRuntimes()); } catch (e) {
-          if (cards) cards.innerHTML = esHtml("cpu", t("a_fail", { e: escHtml(e.message) }));
-        }
-      }
+      if (!btn?.dataset.atab) return;
+      curAgentTab = btn.dataset.atab;
+      saveDashboardRoute('agent');
+      initAgentsPage();
     });
-    const hashQ = new URLSearchParams(location.hash.replace(/^#/, ""));
-    const initTab = hashQ.get("atab") || curAgentTab;
-    if (["routing", "providers", "runtimes"].includes(initTab)) {
-      const targetBtn = subnav.querySelector(`[data-atab="${initTab}"]`);
-      if (targetBtn) targetBtn.click();
-    }
+  }
+  const tab = curAgentTab;
+  subnav?.querySelectorAll("[data-atab]").forEach(btn => btn.classList.toggle("active", btn.dataset.atab === tab));
+  for (const view of ['runtimes', 'routing', 'providers', 'groups']) {
+    const panel = $('agent-view-' + view);
+    if (panel) panel.hidden = view !== tab;
   }
 
   bindMagpieUsageControls();
@@ -6210,7 +6865,7 @@ function rtModelsSection(d) {
       ${rows}</div>`;
   }).join("");
   const hint = BOOT.readonly ? t("rt_static_hint") : t("rt_m_hint");
-  return `<section class="rt-sec"><h3 class="rt-sechead"><span class="rt-sq model"></span>${t("rt_m_title")} <em>${provs.length}</em></h3>
+  return `<section class="rt-sec"><h3 class="rt-sechead title-with-icon">${icon('box', 15)} ${t("rt_m_title")} <em>${provs.length}</em></h3>
     <div class="rt-mhint">${hint}</div>
     <div class="rt-mgrid">${cards}</div></section>`;
 }
@@ -6263,6 +6918,7 @@ async function initAgentsPage() {
   if (!el) return;
   el.hidden = false;  // 双端进入 agent 页即显示(移动页签 / 桌面 cat=agent)
   bindAgentSubnav();
+  if (curAgentTab === 'groups') { ensureNativeMagpie('groups'); return; }
   if (BOOT.static && BOOT.magpieUsage) {
     try { renderMagpieUsage(BOOT.magpieUsage); } catch (e) {}
   }
@@ -6593,8 +7249,13 @@ async function openAgentDetail(agentId) {
     // 静态公网优先使用 BOOT.agentDetails
     if (BOOT && BOOT.agentDetails && BOOT.agentDetails[agentId]) {
       d = BOOT.agentDetails[agentId];
-    } else {
+    } else if (!BOOT.static) {
       const r = await fetch("/api/agentdetail?agent=" + encodeURIComponent(agentId), { cache: "no-store" });
+      if (r.status === 401) {
+        body.innerHTML = authReadNotice();
+        revealAgentSheetBody();
+        return;
+      }
       d = await r.json();
     }
     if (!d || !d.ok) throw new Error((d && d.msg) || "failed to load");
@@ -6648,16 +7309,16 @@ function goalDetailHtml(d) {
   const capture = (d.capture || []).join("\n");
   return `<div class="g-detail-body">
     <div class="g-detail-grid">
-    <section class="g-detail-section"><h3>${t("g_status_detail")}</h3><div class="g-detail-kv">` +
+    <section class="g-detail-section"><h3 class="title-with-icon">${icon('gauge', 15)} ${t("g_status_detail")}</h3><div class="g-detail-kv">` +
       kv(t("g_field_status"), g.light) + kv(t("g_field_idle"), g.idle_sec == null ? "—" : t("g_seconds", { n: g.idle_sec })) +
       kv("Context", g.ctx_raw) + kv("Retry", g.retry) + kv(t("gd_progress"), (g.progress || []).join("\n")) + `</div></section>` +
-    `<section class="g-detail-section"><h3>${t("g_runtime_detail")}</h3><div class="g-detail-kv">` +
+    `<section class="g-detail-section"><h3 class="title-with-icon">${icon('cpu', 15)} ${t("g_runtime_detail")}</h3><div class="g-detail-kv">` +
       kv("Goal ID", g.gid || w.gid) + kv("Session", w.session) + kv("PID / Pane", `${p.pid || "—"} / ${p.pane || "—"}`) + kv(t("gd_workdir"), w.workdir) + kv("JSONL", w.jsonl) + `</div></section>
     </div>` +
-    (capture ? `<section class="g-detail-section"><h3>${t("g_terminal_detail")}</h3><pre class="g-detail-log">${ansiToHtml(capture)}</pre></section>` : "") +
+    (capture ? `<section class="g-detail-section"><h3 class="title-with-icon">${icon('term', 15)} ${t("g_terminal_detail")}</h3><pre class="g-detail-log">${ansiToHtml(capture)}</pre></section>` : "") +
     `<div class="g-detail-grid">
-    <section class="g-detail-section"><h3>${t("g_activity_detail")} (${nAct})</h3><div class="g-detail-events">${activity || `<div>${t("g_no_activity")}</div>`}</div></section>` +
-    `<section class="g-detail-section"><h3>${t("g_watchdog_detail")} (${nEvt})</h3><div class="g-detail-events">${events || `<div>${t("g_no_activity")}</div>`}</div></section>
+    <section class="g-detail-section"><h3 class="title-with-icon">${icon('activity', 15)} ${t("g_activity_detail")} (${nAct})</h3><div class="g-detail-events">${activity || `<div>${t("g_no_activity")}</div>`}</div></section>` +
+    `<section class="g-detail-section"><h3 class="title-with-icon">${icon('bell', 15)} ${t("g_watchdog_detail")} (${nEvt})</h3><div class="g-detail-events">${events || `<div>${t("g_no_activity")}</div>`}</div></section>
     </div>
   </div>`;
 }
@@ -6677,6 +7338,7 @@ async function openGoalDetail(btn) {
     const q = "gid=" + encodeURIComponent(btn.dataset.gid || "") + "&session=" + encodeURIComponent(btn.dataset.session || "");
     const r = await fetch("/api/goaldetail?" + q, { cache: "no-store" });
     const d = await r.json();
+    if (r.status === 401) await showLoginRequired();
     if (!r.ok || !d.ok) throw new Error(d.msg || "HTTP " + r.status);
     msg.innerHTML = goalDetailHtml(d);
   } catch (e) { msg.innerHTML = `<div class="g-detail-log">${escHtml(e.message)}</div>`; }
@@ -6835,6 +7497,7 @@ document.addEventListener("click", async (e) => {
   tr.after(newRow);
   try {
     const r = await fetch(`/api/tmux/capture?target=${encodeURIComponent(target)}&lines=40&ansi=1`, { cache: "no-store" });
+    if (r.status === 401) await showLoginRequired();
     const d = await r.json();
     const box = newRow.querySelector(".termlog");
     if (box) {
@@ -6943,6 +7606,12 @@ if (TOUCH) document.addEventListener("touchend", (e) => {
 
 // --- 负载/CPU 折线图(最近 24 采样存 localStorage, 捏合调时间窗) ---
 const chart = $("chart");
+const chartTip = $("chart-tip");
+if (chartTip) document.body.appendChild(chartTip);
+let chartDrawState = null;
+let chartHoverIndex = -1;
+let chartPointerClientX = 0;
+let chartPointerFrame = 0;
 let staticChartOffset = 0;
 let chartReplayTimer = null;
 const chartReplayMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -6987,7 +7656,7 @@ function syncChartSampling() {
   }
 }
 function chartData() {
-  if (BOOT.static && Array.isArray(BOOT.chartData)) return BOOT.chartData;
+  if (BOOT.static) return Array.isArray(BOOT.chartData) ? BOOT.chartData : [];
   try { return JSON.parse(localStorage.getItem("svc-chart") || "[]"); }
   catch (e) { return []; }
 }
@@ -7003,6 +7672,33 @@ function chartSample(s) {
   drawChart();
 }
 let chartWin = 24;
+function chartIndexAt(clientX) {
+  const state = chartDrawState;
+  if (!state || !state.data.length) return -1;
+  const x = clientX - chart.getBoundingClientRect().left;
+  const first = state.X(0), last = state.X(state.data.length - 1);
+  if (x < first - 8 || x > last + 8) return -1;
+  return Math.max(0, Math.min(state.data.length - 1, Math.round((x - first) / state.step)));
+}
+function updateChartTooltip(index) {
+  if (!chartTip || !chartDrawState) return;
+  const sample = chartDrawState.data[index];
+  if (!sample) { chartTip.hidden = true; return; }
+  const when = Number.isFinite(Number(sample.t))
+    ? new Intl.DateTimeFormat(LOCALE_TAG, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date(Number(sample.t)) )
+    : "—";
+  chartTip.innerHTML = `<time class="chart-tip-time">${escHtml(when)}</time><div class="chart-tip-rows">` +
+    chartDrawState.series.map(item => {
+      const value = sample[item.key];
+      return `<div class="chart-tip-row"><span><i style="background:${escAttr(item.color)}"></i>${escHtml(item.label)}</span><b>${value == null || !Number.isFinite(Number(value)) ? "—" : escHtml(item.format(value))}</b></div>`;
+    }).join("") + `</div>`;
+  chartTip.hidden = false;
+  const rect = chart.getBoundingClientRect();
+  const tip = chartTip.getBoundingClientRect();
+  const x = rect.left + chartDrawState.X(index);
+  chartTip.style.left = `${Math.max(tip.width / 2 + 10, Math.min(innerWidth - tip.width / 2 - 10, x))}px`;
+  chartTip.style.top = `${Math.max(10, Math.min(innerHeight - tip.height - 10, rect.top + 8))}px`;
+}
 function drawChart(now = performance.now()) {
   if (!chart) return;
   const rect = chart.getBoundingClientRect();
@@ -7026,6 +7722,9 @@ function drawChart(now = performance.now()) {
   const emptyEl = $("chart-empty");
   const winEl = $("chart-win");
   if (!all.length) {
+    chartDrawState = null;
+    chartHoverIndex = -1;
+    if (chartTip) chartTip.hidden = true;
     if (emptyEl) emptyEl.style.display = "";
     if (winEl) winEl.textContent = "";
     return;
@@ -7052,27 +7751,36 @@ function drawChart(now = performance.now()) {
   [0.25, 0.5, 0.75].forEach(f => { ctx.beginPath(); ctx.moveTo(0, h * f); ctx.lineTo(w, h * f); ctx.stroke(); });
 
   // 实际系统曲线只使用真实采样；新点到来时 24 点窗口从右向左推进。
-  const drawLine = (color, width, getY) => {
-    ctx.strokeStyle = color; ctx.lineWidth = width; ctx.beginPath();
-    data.forEach((d, i) => { const y = getY(d); i ? ctx.lineTo(X(i), y) : ctx.moveTo(X(i), y); });
+  const series = [
+    { key: "cpu", label: t("sys_cpu"), color: CH.cpu, format: v => `${Number(v).toFixed(1)}%`, y: d => h - 6 - (d.cpu || 0) / 100 * (h - 18) },
+    { key: "mem", label: t("sys_mem"), color: CH.mem, format: v => `${Number(v).toFixed(1)}%`, y: d => h - 6 - (d.mem || 0) / 100 * (h - 18) },
+    { key: "swap", label: "Swap", color: CH.swap, format: v => `${Number(v).toFixed(1)}%`, y: d => h - 6 - (d.swap || 0) / 100 * (h - 18) },
+    { key: "load", label: t("sys_load"), color: CH.load, format: v => Number(v).toFixed(2), y: d => h - 6 - (d.load || 0) / maxL * (h - 18) },
+  ];
+  chartDrawState = { data, w, h, step, X, series };
+  if (chartHoverIndex >= data.length) chartHoverIndex = data.length - 1;
+  const drawLine = (item, width) => {
+    ctx.strokeStyle = item.color; ctx.lineWidth = width; ctx.beginPath();
+    data.forEach((d, i) => { const y = item.y(d); i ? ctx.lineTo(X(i), y) : ctx.moveTo(X(i), y); });
     ctx.stroke();
-    if (data.length <= 8) {
-      ctx.fillStyle = color;
-      data.forEach((d, i) => {
-        const y = getY(d);
-        ctx.beginPath(); ctx.arc(X(i), y, 2.5, 0, Math.PI * 2); ctx.fill();
-      });
-    }
+    ctx.fillStyle = item.color;
+    data.forEach((d, i) => {
+      ctx.beginPath(); ctx.arc(X(i), item.y(d), 2.1, 0, Math.PI * 2); ctx.fill();
+    });
   };
+  series.forEach(item => drawLine(item, item.key === "load" ? 1.8 : 1.6));
 
-  // CPU %: 0-100 映射
-  drawLine(CH.cpu, 1.6, d => h - 6 - (d.cpu || 0) / 100 * (h - 18));
-  // 内存 %: 0-100 映射(橙)
-  drawLine(CH.mem, 1.6, d => h - 6 - (d.mem || 0) / 100 * (h - 18));
-  // Swap %: 0-100 映射(紫)
-  drawLine(CH.swap, 1.6, d => h - 6 - (d.swap || 0) / 100 * (h - 18));
-  // 负载: 按各自 max 缩放
-  drawLine(CH.load, 1.8, d => h - 6 - (d.load || 0) / maxL * (h - 18));
+  if (chartHoverIndex >= 0 && data[chartHoverIndex]) {
+    const pointX = X(chartHoverIndex);
+    ctx.strokeStyle = CH.grid; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(pointX, 0); ctx.lineTo(pointX, h); ctx.stroke(); ctx.setLineDash([]);
+    series.forEach(item => {
+      ctx.beginPath(); ctx.arc(pointX, item.y(data[chartHoverIndex]), 4.4, 0, Math.PI * 2);
+      ctx.fillStyle = item.color; ctx.fill();
+      ctx.strokeStyle = cssVar("--bg-elev") || "#11151c"; ctx.lineWidth = 1.5; ctx.stroke();
+    });
+    updateChartTooltip(chartHoverIndex);
+  }
 
   // 图例(现代无衬线体防宽体字畸变)
   ctx.font = "600 11px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'SF Pro Text', sans-serif";
@@ -7083,6 +7791,38 @@ function drawChart(now = performance.now()) {
   ctx.fillStyle = CH.load; ctx.fillText("load " + Number(lastD.load || 0).toFixed(1), 8, 64);
 }
 if (chart) {
+  chart.addEventListener("pointerdown", e => {
+    if (e.pointerType !== "touch" || !e.isPrimary) return;
+    chartHoverIndex = chartIndexAt(e.clientX);
+    if (chartHoverIndex < 0 && chartTip) chartTip.hidden = true;
+    drawChart();
+  });
+  document.addEventListener("pointerdown", e => {
+    if (e.pointerType === "touch" && !chart.contains(e.target) && chartHoverIndex >= 0) {
+      chartHoverIndex = -1;
+      if (chartTip) chartTip.hidden = true;
+      drawChart();
+    }
+  });
+  chart.addEventListener("pointermove", e => {
+    chartPointerClientX = e.clientX;
+    if (chartPointerFrame) return;
+    chartPointerFrame = requestAnimationFrame(() => {
+      chartPointerFrame = 0;
+      const index = chartIndexAt(chartPointerClientX);
+      if (index !== chartHoverIndex) {
+        chartHoverIndex = index;
+        if (index < 0 && chartTip) chartTip.hidden = true;
+        drawChart();
+      }
+    });
+  });
+  chart.addEventListener("pointerleave", e => {
+    if (e.pointerType === "touch") return;
+    chartHoverIndex = -1;
+    if (chartTip) chartTip.hidden = true;
+    drawChart();
+  });
   window.addEventListener("resize", () => requestAnimationFrame(drawChart));
   mqMobile.addEventListener("change", () => requestAnimationFrame(drawChart));
   if (window.ResizeObserver) {
@@ -7171,7 +7911,7 @@ setInterval(() => {
   if (document.hidden || (isMobile() ? page !== 1 : curCat !== 'activity')) return;
   if (prState().tab !== 'feed') return;
   renderActivityPage();
-}, 30000);
+}, BOOT.static ? 120000 : 30000);
 
 /* ================================================================
    明暗主题: 跟随系统 / 手动深色 / 手动浅色(localStorage 记住)。
@@ -7238,7 +7978,7 @@ if ($("logagent-sel")) $("logagent-sel").addEventListener("change", loadLogView)
 // ================================================================
 // 工具页: 健康检查 / 垃圾清理 / 网络速测 / 用户服务 / 计划任务
 // ================================================================
-const TL_CONF = BOOT.tl;
+const TL_CONF = BOOT.tl || { hosts: {} };
 let toolsInited = false;
 
 function fmtB(n) {
@@ -7254,7 +7994,7 @@ async function tlGet(url) {
   const withLang = (u) => u + (u.includes("?") ? "&" : "?") + "lang=" + encodeURIComponent(LANG);
   const r = await fetch(withLang(url), { cache: "no-store" });
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(d.msg || ("HTTP " + r.status));
+  if (!r.ok) throw Object.assign(new Error(d.msg || ("HTTP " + r.status)), { code: d.code });
   return d;
 }
 async function tlPost(url, body) {
@@ -7315,24 +8055,17 @@ function renderHealth(h) {
       `${x.up ? "●" : "○"} :${x.port} ${escHtml(x.name)}`).join("\n")}</div>` : "");
 }
 
-// --- 连接信息(IP 复制 chip): ssh/LAN 点击复制, 数据来自 TL_CONF(不写死) ---
+// --- Read-only Pages entry; connection IPs are omitted from the header. ---
 function renderConnbar() {
   const grid = $("conn-grid");
   if (!grid) return;
-  const hosts = TL_CONF.hosts || {};
-  const ts = hosts.tailscale || "", lan = hosts.lan || "";
-  const user = (hosts.ssh_user || "tetsuya");
   let h = "";
   if (BOOT.readonly) {
     const currentHost = String(location.hostname || "");
     const onlineHost = /^192\.168\./.test(currentHost) ? currentHost
       : (/^100\.(?:6[4-9]|[7-9]\d|1\d\d)\./.test(currentHost) ? currentHost : TS_HOST);
     const onlineUrl = `http://${onlineHost}/`;
-    h += `<a class="h-badge-ro h-online-link" href="${escAttr(onlineUrl)}" title="${escAttr(t("st_online_hint"))}" aria-label="${escAttr(t("st_online"))}">${icon("lock", 12)} ${escHtml(t("st_readonly"))} <span class="h-ro-arrow">↗ ${escHtml(t("st_online"))}</span></a>`;
-  }
-  if (!BOOT.readonly) {
-    if (ts) h += `<span class="gcopy h-live-conn" data-copy="ssh ${user}@${ts}" role="button" tabindex="0" title="ssh ${escAttr(user + '@' + ts)}"><b>${escHtml(ts)}</b></span>`;
-    if (lan) h += `<span class="gcopy h-live-conn" data-copy="${escAttr(lan)}" role="button" tabindex="0" title="LAN ${escAttr(lan)}"><b>${escHtml(lan)}</b></span>`;
+    h = `<a class="h-badge-ro h-online-link" href="${escAttr(onlineUrl)}" title="${escAttr(t("st_online_hint"))}" aria-label="${escAttr(t("st_online"))}">${icon("lock", 12)} ${escHtml(t("st_readonly"))} <span class="h-ro-arrow">↗ ${escHtml(t("st_online"))}</span></a>`;
   }
   grid.innerHTML = h;
   syncConnbarVisibility();
@@ -7341,7 +8074,7 @@ function renderConnbar() {
 function syncConnbarVisibility() {
   const grid = $("conn-grid");
   const home = isMobile() ? page === 0 : curCat === "home";
-  // SSH/IP 提示只属于首页；只读快照的“在线版”入口不受影响。
+  // Keep the static-page online link visible; no live IP chips are rendered.
   if (grid) grid.querySelectorAll(".h-live-conn").forEach(el => { el.hidden = !home; });
 }
 
@@ -7367,7 +8100,7 @@ async function cleanScan() {
     h += `<div class='tl-row'><span class='tl-dot off'></span><span class='tl-name'>${t("tl_clean_total")}</span>` +
       `<span class='tl-val'><b>${fmtB(cleanItems.reduce((a, x) => a + (x.size || 0), 0))}</b></span></div>`;
     if (docker && docker.raw) {
-      h += `<h3 style='margin-top:12px'>${t("tl_clean_docker")}</h3><div class='tl-docker-pre'>${escHtml(docker.raw)}</div>` +
+      h += `<h3 class="title-with-icon" style='margin-top:12px'>${icon('trash', 15)} ${t("tl_clean_docker")}</h3><div class='tl-docker-pre'>${escHtml(docker.raw)}</div>` +
         `<span class='btn tl-run' id='tl-clean-docker' role='button' tabindex='0'>${t("tl_clean_docker_prune")}</span>`;
     }
     body.innerHTML = h;
@@ -7572,7 +8305,7 @@ function initToolsPage() {
 // --- 桌面端分类条(右上角 #catbar): 概览/活动/Tmux/Agent/服务; 移动端隐藏(底部页签) ---
 const CATS = [
   ["home", "tab_home"], ["activity", "tab_activity"],
-  ["agent", "tab_agent"], ["usage", "tab_usage"], ["svc", "tab_svc"],
+  ["agent", "tab_agent"], ["usage", "tab_usage"], ["extensions", "tab_extensions"],
 ];
 const CAT_SELS = {
   home: ["#hp-workbench", "#toolchips"],
@@ -7581,11 +8314,14 @@ const CAT_SELS = {
   goal: ["#tmux-panel"],
   agent: ["#agents-page"],
   usage: ["#usage-page"],
+  extensions: ["#extensions-page"],
   manage: ["#agents-page"],
   svc: ["#svc-page"],
   network: ["#svc-page"],
 };
 var curCat = "all";
+const EXTENSION_TABS = ['nodes', 'mcp', 'skills'];
+let extensionTab = 'nodes', extensionNodesBusy = false, extensionLibraryRequest = null;
 function setCat(c, save) {
   if(c === "tmux" || c === "goal") { prState().tab="tasks"; c="activity"; }
   if (c === "network") {
@@ -7610,6 +8346,7 @@ function setCat(c, save) {
     renderTmuxPage();
   }
   if (c === "usage") initUsagePage();
+  if (c === 'extensions') loadExtensions();
   if (c === "svc") {
     const sp = $("svc-page");
     if (sp) sp.hidden = false;
@@ -7621,39 +8358,189 @@ function setCat(c, save) {
     if (ap) ap.hidden = false;
     initAgentsPage();
   }
-  if (save !== false) {
-    try { localStorage.setItem("svc-cat", c); } catch (e) {}
-    try {
-      const u = new URL(location.href);
-      if (c === "home") u.hash = ""; else u.hash = "cat=" + c;
-      history.replaceState(null, "", u);
-    } catch (e) {}
+  if (save !== false) saveDashboardRoute(c);
+}
+function saveDashboardRoute(cat) {
+  const q = new URLSearchParams({ cat });
+  if (cat === 'activity') q.set('tab', prState().tab);
+  if (cat === 'extensions' && extensionTab !== 'nodes') q.set('tab', extensionTab);
+  if (cat === 'agent') q.set('atab', curAgentTab);
+  if (cat === 'usage') q.set('utab', curUsageTab);
+  if (cat === 'svc') {
+    q.set('view', svcView.tab);
+    if (svcView.tab === 'manage' && filter === 'watchdog') q.set('mode', filter);
+    if (svcView.tab === 'svc' && filter !== 'user') q.set('filter', filter);
   }
+  const url = new URL(location.href);
+  url.hash = q.toString();
+  if (url.href !== location.href) history.pushState(null, '', url);
 }
 function catFromHash() {
   const m = location.hash.match(/^#cat=([a-z]+)/);
   let c = m && m[1] ? m[1] : null;
   if (c === "all") c = "home";
   if (c === "goal" || c === "tmux") { prState().tab="tasks"; c="activity"; }
-  if (c === "log") c = "svc";   // 旧 #cat=log 现落在服务页(日志迁入)
-  if (c === "network") { filter = "tailscale"; c = "svc"; }
+  const legacySvcView = c === 'log' ? 'logs' : c === 'network' ? 'network' : null;
+  if (legacySvcView) c = 'svc';
   if (c === "manage" || c === "tools") c = "agent";
   const query=new URLSearchParams(location.hash.slice(1));
   if(c==="agent" && ["usage","magpie-usage"].includes(query.get("atab"))){curUsageTab=query.get("atab");c="usage";}
-  if(c==="usage" && ["usage","magpie-usage"].includes(query.get("utab")))curUsageTab=query.get("utab");
-  const subtab=query.get("tab");
-  if(c === "activity" && ["feed","prs","tasks"].includes(subtab))prState().tab=subtab;
+  if(c==='usage') { const utab=query.get('utab') || query.get('atab'); curUsageTab=utab==='usage'?'usage':'magpie-usage'; }
+  if(c==='agent') curAgentTab = ['routing','providers','runtimes','groups'].includes(query.get('atab')) ? query.get('atab') : BOOT.static ? 'runtimes' : 'routing';
+  if (c === 'svc') {
+    const view = legacySvcView || query.get('view');
+    svcView.tab = ['manage','network','cron','logs'].includes(view) ? view : 'svc';
+    const listFilter = query.get('filter');
+    filter = svcView.tab === 'manage' ? (query.get('mode') === 'watchdog' ? 'watchdog' : 'manage') :
+      svcView.tab === 'network' ? 'tailscale' :
+      svcView.tab === 'svc' && ['user','web','docker','system','paused','all'].includes(listFilter) ? listFilter : 'user';
+  }
+  const subtab=query.get('tab');
+  if (c === 'extensions') extensionTab = EXTENSION_TABS.includes(subtab) ? subtab : 'nodes';
+  if(c === 'activity') prState().tab = ['feed','prs','tasks'].includes(subtab) ? subtab : ['goal','tmux'].includes(query.get('cat')) ? 'tasks' : 'feed';
   return CATS.some(x => x[0] === c) ? c : null;
 }
-window.addEventListener("hashchange", () => {   // 手改 hash/后退也跟随
-  const c = catFromHash();
-  if (!c) return;
-  if (isMobile()) {
-    document.querySelectorAll(".cat-off").forEach(el => el.classList.remove("cat-off"));
-    const index = CATS.findIndex(x => x[0] === c);
-    if(index >= 0) setPage(index);
-  } else if (c !== curCat) setCat(c, false);
-});
+function loadExtensions() {
+  const panel = $('extensions-page'), nav = $('extensions-subnav'), button = $('extensions-refresh');
+  if (!panel || !nav || !button) return;
+  panel.hidden = false;
+  button.hidden = !!BOOT.static;
+  if (!nav.dataset.bound) {
+    nav.dataset.bound = '1';
+    const select = tab => {
+      extensionTab = tab;
+      saveDashboardRoute('extensions');
+      loadExtensions();
+    };
+    nav.addEventListener('click', e => {
+      const tab = e.target.closest('[data-ext-tab]')?.dataset.extTab;
+      if (EXTENSION_TABS.includes(tab) && tab !== extensionTab) select(tab);
+    });
+    nav.addEventListener('keydown', e => {
+      if (!e.target.matches('[data-ext-tab]')) return;
+      const i = EXTENSION_TABS.indexOf(extensionTab);
+      const next = {ArrowLeft: (i + 2) % 3, ArrowRight: (i + 1) % 3, Home: 0, End: 2}[e.key];
+      if (typeof next !== 'number') return;
+      e.preventDefault();
+      const tab = EXTENSION_TABS[next];
+      select(tab);
+      $('extensions-tab-' + tab).focus();
+    });
+    button.addEventListener('click', loadExtensions);
+  }
+  for (const tab of EXTENSION_TABS) {
+    const selected = tab === extensionTab;
+    const btn = $('extensions-tab-' + tab);
+    btn.classList.toggle('active', selected);
+    btn.setAttribute('aria-selected', String(selected));
+    btn.tabIndex = selected ? 0 : -1;
+    $('extensions-view-' + tab).hidden = !selected;
+  }
+  if (extensionTab === 'nodes') loadExtensionNodes();
+  else loadExtensionLibrary(extensionTab);
+}
+
+let extensionSkillAgent = 'all';
+let extensionLibraryData = null;
+async function loadExtensionLibrary(tab) {
+  const view = $('extensions-view-' + tab);
+  if (!view) return;
+  if (BOOT.static) {
+    const catalog = BOOT.extensionCatalog;
+    const rows = catalog?.ok && Array.isArray(catalog[tab]) ? catalog[tab] : null;
+    if (!rows) { view.innerHTML = `<p class="gempty">${escHtml(t('extensions_library_unavailable'))}</p>`; return; }
+    renderExtensionCatalog(view, tab, {rows, agents: catalog.agents || [], static: true});
+    return;
+  }
+  view.innerHTML = `<p class="page-hint" role="status">${escHtml(t('a_loading'))}</p>`;
+  try {
+    extensionLibraryRequest ||= fetch('/api/extensions/library', {
+      credentials: '******', cache: 'no-store', signal: AbortSignal.timeout(12000),
+    }).then(async response => {
+      if (!response.ok) throw new Error('Library unavailable');
+      return response.json();
+    }).finally(() => { extensionLibraryRequest = null; });
+    const data = await extensionLibraryRequest;
+    if (!data?.ok || !Array.isArray(data[tab])) throw new Error('Invalid library catalog');
+    extensionLibraryData = data;
+    renderExtensionCatalog(view, tab, {rows: data[tab], agents: data.agents || [], static: false});
+  } catch (_) {
+    view.innerHTML = `<p class="gempty">${escHtml(t('extensions_library_unavailable'))}</p>`;
+  }
+}
+
+function renderExtensionCatalog(view, tab, mode) {
+  const agentNames = new Map((mode.agents || []).map(agent => [agent.id, agent.name]));
+  const agentChip = (id, label, count, active) =>
+    `<span class="chip${active ? ' active' : ''}" role="button" tabindex="0" data-ext-agent="${escAttr(id)}">${escHtml(label)} <span>${count}</span></span>`;
+  const visible = () => mode.rows.filter(row => tab !== 'skills' || extensionSkillAgent === 'all' || (row.agents || []).includes(extensionSkillAgent));
+  const chips = () => {
+    if (tab !== 'skills' || !mode.agents.length) return '';
+    const counts = new Map();
+    for (const row of mode.rows) for (const agent of row.agents || []) counts.set(agent, (counts.get(agent) || 0) + 1);
+    const order = [...mode.agents].filter(agent => counts.has(agent.id)).sort((a, b) => (counts.get(b.id) - counts.get(a.id)) || a.name.localeCompare(b.name));
+    return `<div class="filters ext-library-cats" role="group" aria-label="${escAttr(t('extensions_skill_category'))}">${agentChip('all', t('extensions_library_all'), mode.rows.length, extensionSkillAgent === 'all')}${order.map(agent => agentChip(agent.id, agent.name, counts.get(agent.id), extensionSkillAgent === agent.id)).join('')}</div>`;
+  };
+  const body = () => {
+    const rows = visible();
+    const meta = !mode.static && tab === 'skills';
+    const list = rows.map(row => `<li class="ext-library-entry${mode.static ? ' ext-library-masked' : ''}"><div class="ext-library-title">
+      <strong>${escHtml(row.name)}</strong>${mode.static ? '' : `<span>${escHtml(t(row.managed ? 'extensions_library_managed' : 'extensions_library_found'))}</span>`}</div>
+      ${mode.static ? `<span class="ext-masked-line" aria-hidden="true"></span><span class="ext-masked-line short" aria-hidden="true"></span>` : ''}
+      ${!mode.static && row.description ? `<p>${escHtml(row.description)}</p>` : ''}
+      ${meta && (row.agents || []).length ? `<small>${(row.agents || []).slice(0, 6).map(agent => escHtml(agentNames.get(agent) || agent)).join(' · ')}${row.agents.length > 6 ? ` +${row.agents.length - 6}` : ''}</small>` : ''}
+      ${!mode.static && tab === 'mcp' ? `<small>${[row.transport?.toUpperCase(), t('extensions_library_agents', {n: row.agentCount}), row.missing && t('extensions_library_missing')].filter(Boolean).map(escHtml).join(' · ')}</small>` : ''}
+      ${!mode.static && tab === 'skills' && !(row.agents || []).length ? `<small>${escHtml(t('extensions_library_agents', {n: 0}))}</small>` : ''}
+    </li>`).join('') || `<li class="gempty">${escHtml(t('extensions_library_empty'))}</li>`;
+    return list;
+  };
+  const draw = () => {
+    const count = visible().length;
+    view.innerHTML = `<p class="page-hint" role="status">${escHtml(t('extensions_library_count', {n: count}))}${mode.static ? ' · ' + escHtml(t('extensions_library_masked')) : ''}</p>${chips()}<ul class="ext-library-list">${body()}</ul>`;
+    view.querySelectorAll('[data-ext-agent]').forEach(chip => {
+      const pick = () => { extensionSkillAgent = chip.dataset.extAgent || 'all'; draw(); };
+      chip.addEventListener('click', pick);
+      chip.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+    });
+  };
+  draw();
+}
+
+async function loadExtensionNodes() {
+  const list = $('extensions-nodes'), status = $('extensions-status');
+  if (!list || !status || extensionNodesBusy) return;
+  extensionNodesBusy = true;
+  status.textContent = t('a_loading');
+  try {
+    const data = BOOT.static ? BOOT.extensionsData : await tlGet('/api/extensions');
+    if (!data?.ok || !Array.isArray(data.nodes)) throw new Error('Extensions unavailable');
+    const names = {cindy:'Cindy', magpie:'Magpie', hermes:'Hermes', orca:'Orca', svc:'SVC', tmux:'tmux', kitty:'Kitty'};
+    const badge = state => `<span class="ext-state" data-state="${escAttr(state)}">${escHtml(t('extensions_' + state))}</span>`;
+    function nodeHeading(node) {
+      const os = (node.os || '').toLowerCase();
+      const [osIcon, label] = os === 'linux' ? ({debian:['debian','Debian'], hx90:['nixos','NixOS']}[node.name] || ['linux','Linux']) :
+        ({ios:['phone','iOS'], macos:['apple','macOS'], android:['android','Android'], windows:['generic','Windows']}[os] || ['generic', '']);
+      const platform = [label, node.osVersion].filter(Boolean).join(' ');
+      const network = Array.isArray(node.addresses) ? node.addresses.join(' · ') :
+        node.addressesMasked ? t('extensions_address_hidden') : '';
+      return `<div class="ext-node-head"><div class="ext-node-identity"><span class="cx-os-icon" data-os-icon="${osIcon}" aria-hidden="true"></span><div><h3>${escHtml(node.name)}</h3>
+        <small>${escHtml([platform, node.clientVersion && 'Tailscale ' + node.clientVersion].filter(Boolean).join(' · ') || '—')}</small></div></div>${badge(node.online ? 'online' : 'offline')}</div>
+        ${network ? `<p class="ext-node-address"><span>${escHtml(t('cx_fleet_addresses'))}</span> <code>${escHtml(network)}</code></p>` : ''}`;
+    }
+    list.innerHTML = data.nodes.map(node => `<section class="ext-node">${nodeHeading(node)}
+      ${node.tools.length ? `<ul>${node.tools.filter(tool => Object.hasOwn(names, tool.tool)).map(tool => `<li><div class="ext-tool"><strong>${names[tool.tool]}</strong>${tool.version ? `<code>${escHtml(tool.version)}</code>` : ''}${badge(tool.state)}</div>${tool.services.length ? `<div class="ext-units">${tool.services.map(unit => `<span><code>${escHtml(unit.name)}</code> ${badge(unit.state)}</span>`).join('')}</div>` : ''}</li>`).join('')}</ul>` : `<p class="page-hint">${escHtml(t('extensions_' + (node.status === 'ok' ? 'empty' : node.status)))}</p>`}</section>`).join('');
+    status.textContent = t(BOOT.static ? 'extensions_snapshot' : 'extensions_sampled', {time:new Date(data.sampledAt * 1000).toLocaleString(LANG)});
+  } catch (_) {
+    list.replaceChildren();
+    status.textContent = t('extensions_unavailable');
+  } finally { extensionNodesBusy = false; }
+}
+function restoreDashboardRoute(first = false) {
+  const c = catFromHash() || 'home';
+  if (isMobile()) setPage(CATS.findIndex(x => x[0] === c), { first, route: false, force: true });
+  else setCat(c, false);
+}
+window.addEventListener('hashchange', () => restoreDashboardRoute());
 (function buildCatbar() {
   const bar = $("catbar");
   if (!bar) return;
@@ -7752,6 +8639,7 @@ if (BOOT.static) {
   document.body.classList.add("is-static", "masking");
   $("rtMask")?.remove();
   $("mp-btn-mask")?.remove();
+  for (const id of ['btn-refresh-quota', 'btn-ts-netcheck', 'btn-tmux-new-open', 'btn-tmux-sheet-kill', 'btn-tmux-sheet-live', 'tmux-sheet-bar']) $(id)?.remove();
   if (_redactRe) {
     schedStaticRedaction();
     new MutationObserver(schedStaticRedaction).observe(document.body, {
@@ -7763,29 +8651,29 @@ if (BOOT.static) {
 // --- 启动 ---
 mountActivityTasks();
 regroupPages();          // Mobile: home / activity / agent / services
-if (isMobile()) {
-  // 移动端也解析 #cat= 深链(书签/分享链接直达指定页; 无 hash 保持首页)
-  const mCat = catFromHash();
-  const mIdx = mCat ? CATS.findIndex(x => x[0] === mCat) : 0;
-  setPage(mIdx >= 0 ? mIdx : 0, { first: true });
-  applyAutoSec();
-} else {
-  // 日志/agent 页不再硬锁 hidden: 初始由 HTML hidden 属性遮蔽, 首次 setCat 进入时解除
-  let savedCat = catFromHash();
-  if (!savedCat) { try { savedCat = localStorage.getItem("svc-cat"); } catch (e) {} }
-  if (savedCat === "all") savedCat = "home";
-  if (savedCat === "manage") savedCat = "agent";
-  setCat(CATS.some(c => c[0] === savedCat) ? savedCat : "home", false);  // URL 优先，随后本地恢复
+restoreDashboardRoute(true);
+if (isMobile()) applyAutoSec();
+const homeLink = document.querySelector('.h-home-link');
+if (homeLink) {
+  homeLink.href = location.pathname + location.search + '#cat=home';
+  homeLink.addEventListener('click', e => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    if (curVmDetailId) closeVmDetail(false);
+    if (isMobile()) setPage(0); else setCat('home');
+    scrollTo(0, 0);
+  });
 }
 initLogAgentPicker();   // 延后到这里: escHtml 等 const 已初始化(避免 TDZ 崩整页)
 initLanguageMenu();
+bindRepoShareDialog();
 initLoginButton();
 setupMagpieLinks();
 renderMonthCalendar();
 bindGithubYearPills();
 load(true);
 loadVms();
-renderConnbar();   // 顶栏连接信息(ssh/IP)随首屏渲染, 不等进工具页
+renderConnbar();   // 顶栏只读在线版入口
 // AI 清理: 首页面板按钮 + 弹层关闭(独立于工具页惰性初始化, 首页直达)
 $("hp-aiclean-run")?.addEventListener("click", aiCleanHome);
 $("aiclean-modal-close")?.addEventListener("click", aiCloseModal);
@@ -7977,7 +8865,7 @@ async function thRenderTasks(silent = false) {
   CI.busy = true;
   if (TH.timer) { clearInterval(TH.timer); TH.timer = null; }
   try {
-    const data = BOOT.static ? BOOT.chezmoiIssues : await thGet('/api/chezmoi/issues');
+    const data = BOOT.static ? (await loadStaticGithubSnapshot()).chezmoiIssues : await thGet('/api/chezmoi/issues');
     if (data?.ok) CI.data = data;
     else CI.data = CI.data ? {...CI.data, stale:true} : data;
   } catch(e) { CI.data = CI.data ? {...CI.data, stale:true} : {ok:false}; }
@@ -8002,7 +8890,7 @@ function ciRenderList() {
   const badge=$('n-ttab-tasks');if(badge)badge.textContent=items.filter(i=>i.state==='OPEN').length;
   box.innerHTML=`<div class="ci-toolbar"><div class="filters">${['OPEN','CLOSED','ALL'].map(s=>`<button type="button" class="chip ${CI.state===s?'active':''}" data-ci-state="${s}">${escHtml(t('ci_'+s.toLowerCase()))} ${items.filter(i=>s==='ALL'||i.state===s).length}</button>`).join('')}</div>
     ${publicOnly?'':`<details class="ci-label-filter"><summary>${escHtml(t('ci_labels'))}${CI.label?' · '+escHtml(CI.label):''}</summary><div class="filters"><button type="button" class="chip" data-ci-label="">${escHtml(t('ci_all'))}</button>${[...new Set(items.flatMap(i=>i.labels||[]))].sort().map(l=>`<button type="button" class="chip ${CI.label===l?'active':''}" data-ci-label="${escAttr(l)}">${escHtml(l)}</button>`).join('')}</div></details>`}
-    <p class="page-hint">${!data.ok ? escHtml(t('ci_failed')) : `${data.stale?'⚠ ':''}${data.updated_at?escHtml(new Date(data.updated_at*1000).toLocaleString(LOCALE_TAG)):''}${data.stale?' · '+escHtml(t('ci_stale')):''}`}</p></div>
+    ${data.ok ? `<p class="page-hint">${data.stale?'⚠ ':''}${data.updated_at?escHtml(new Date(data.updated_at*1000).toLocaleString(LOCALE_TAG)):''}${data.stale?' · '+escHtml(t('ci_stale')):''}</p>` : ''}</div>
     ${filtered.length?filtered.map(i=>`<button type="button" class="th-card th-row ci-row ${CI.selected===i.key?'selected':''}" data-ci-open="${i.key}"><div class="ci-meta"><span class="ci-status ${i.state==='CLOSED'?'closed':''}">${icon(i.state==='CLOSED'?'ok':'dot',12)} ${escHtml(t('ci_'+i.state.toLowerCase()))}</span>${publicOnly?'':`<span>#${i.number}</span><time>${escHtml(new Date(i.updatedAt).toLocaleDateString(LOCALE_TAG))}</time>`}</div><div class="th-title">${escHtml(i.title)}</div>${!publicOnly?`<div class="ci-row-foot"><span>${escHtml((i.labels||[]).join(' · '))}</span><span>${icon('doc',11)} ${i.comments?.length||0}</span></div>`:`<div class="th-excerpt">${escHtml(i.excerpt||'')}</div>`}</button>`).join(''):`<div class="gempty">${escHtml(t(data.ok?'ci_empty':'ci_failed'))}</div>`}`;
   box.querySelectorAll('[data-ci-state]').forEach(b=>b.addEventListener('click',()=>{CI.state=b.dataset.ciState;CI.selected=null;ciRenderList();}));
   box.querySelectorAll('[data-ci-label]').forEach(b=>b.addEventListener('click',()=>{CI.label=b.dataset.ciLabel;CI.selected=null;ciRenderList();}));
@@ -8032,7 +8920,7 @@ function ciMarkdown(text) {
     const task=line.match(/^\s*[-*] \[([ xX])\] (.*)/);
     if(task){html.push(`<div class="ci-check"><input type="checkbox" disabled ${task[1].trim()?'checked':''}> <span>${ciInline(task[2])}</span></div>`);continue;}
     const heading=line.match(/^(#{1,6}) (.*)/);
-    if(heading){html.push(`<h3>${ciInline(heading[2])}</h3>`);continue;}
+    if(heading){html.push(`<h3 class="title-with-icon">${icon('doc', 14)} <span>${ciInline(heading[2])}</span></h3>`);continue;}
     html.push(line?`<div class="ci-line">${ciInline(line)}</div>`:'<br>');
   }
   if(code)html.push('</code></pre>');return html.join('');
@@ -8042,12 +8930,12 @@ function ciRenderDetail() {
   const i=ciItems().find(i=>i.key===CI.selected);
   if(!i){detail.innerHTML=`<div class="gempty">${escHtml(t('ci_select'))}</div>`;return;}
   const back=`<button type="button" class="th-btn ci-back" id="ci-back">${icon('back',13)} ${escHtml(t('ci_back'))}</button>`;
-  if(BOOT.static || CI.data?.publicSnapshot){detail.innerHTML=`${back}<h2>${escHtml(i.title)}</h2><p>${escHtml(i.excerpt||'')}</p><div class="gempty">${escHtml(t('ci_public'))}</div>`;}
+  if(BOOT.static || CI.data?.publicSnapshot){detail.innerHTML=`${back}<h2 class="title-with-icon">${icon('ok', 16)} <span>${escHtml(i.title)}</span></h2><p>${escHtml(i.excerpt||'')}</p><div class="gempty">${escHtml(t('ci_public'))}</div>`;}
   else {
     const comments=i.comments||[];
-    detail.innerHTML=`${back}<header class="th-head"><div class="ci-meta"><span class="ci-status ${i.state==='CLOSED'?'closed':''}">${escHtml(t('ci_'+i.state.toLowerCase()))}</span><span>#${i.number} · ${escHtml(i.author?.login||'')}</span><a href="${ciSafeUrl(i.url)}" target="_blank" rel="noopener">GitHub ↗</a></div><h2>${escHtml(i.title)}</h2><div class="ci-tags">${(i.labels||[]).map(l=>`<span class="chip">${escHtml(l)}</span>`).join('')}</div><p class="page-hint">${escHtml(t('ci_assignees'))}: ${escHtml((i.assignees||[]).join(', ')||'—')}${i.milestone?' · '+escHtml(i.milestone.title):''} · ${escHtml(new Date(i.updatedAt).toLocaleString(LOCALE_TAG))}${i.stateReason?' · '+escHtml(i.stateReason):''}</p><nav class="ci-detail-nav"><button type="button" class="th-btn" data-ci-jump="ci-body">${escHtml(t('ci_body'))}</button><button type="button" class="th-btn" data-ci-jump="ci-comments">${escHtml(t('ci_comments'))} (${comments.length})</button></nav></header>
-    <section class="th-sec" id="ci-body"><h3>${escHtml(t('ci_body'))}</h3><div class="th-prose ci-prose">${ciMarkdown(i.body||'—')}</div></section>
-    <section class="th-sec" id="ci-comments"><h3>${escHtml(t('ci_comments'))} (${comments.length})</h3>${comments.length?comments.map(c=>`<article class="ci-comment"><div class="ci-meta"><b>${escHtml(c.author?.login||'ghost')}</b><a href="${ciSafeUrl(c.url)}" target="_blank" rel="noopener">${escHtml(new Date(c.createdAt).toLocaleString(LOCALE_TAG))}</a></div><div class="th-prose ci-prose">${ciMarkdown(c.body)}</div></article>`).join(''):`<div class="gempty">${escHtml(t('ci_no_comments'))}</div>`}<a class="th-btn" href="${ciSafeUrl(i.url)}" target="_blank" rel="noopener">${escHtml(t('ci_github'))} ↗</a></section>`;
+    detail.innerHTML=`${back}<header class="th-head"><div class="ci-meta"><span class="ci-status ${i.state==='CLOSED'?'closed':''}">${escHtml(t('ci_'+i.state.toLowerCase()))}</span><span>#${i.number} · ${escHtml(i.author?.login||'')}</span><a href="${ciSafeUrl(i.url)}" target="_blank" rel="noopener">GitHub ↗</a></div><h2 class="title-with-icon">${icon('ok', 16)} <span>${escHtml(i.title)}</span></h2><div class="ci-tags">${(i.labels||[]).map(l=>`<span class="chip">${escHtml(l)}</span>`).join('')}</div><p class="page-hint">${escHtml(t('ci_assignees'))}: ${escHtml((i.assignees||[]).join(', ')||'—')}${i.milestone?' · '+escHtml(i.milestone.title):''} · ${escHtml(new Date(i.updatedAt).toLocaleString(LOCALE_TAG))}${i.stateReason?' · '+escHtml(i.stateReason):''}</p><nav class="ci-detail-nav"><button type="button" class="th-btn" data-ci-jump="ci-body">${escHtml(t('ci_body'))}</button><button type="button" class="th-btn" data-ci-jump="ci-comments">${escHtml(t('ci_comments'))} (${comments.length})</button></nav></header>
+    <section class="th-sec" id="ci-body"><h3 class="title-with-icon">${icon('doc', 15)} ${escHtml(t('ci_body'))}</h3><div class="th-prose ci-prose">${ciMarkdown(i.body||'—')}</div></section>
+    <section class="th-sec" id="ci-comments"><h3 class="title-with-icon">${icon('chat', 15)} ${escHtml(t('ci_comments'))} (${comments.length})</h3>${comments.length?comments.map(c=>`<article class="ci-comment"><div class="ci-meta"><b>${escHtml(c.author?.login||'ghost')}</b><a href="${ciSafeUrl(c.url)}" target="_blank" rel="noopener">${escHtml(new Date(c.createdAt).toLocaleString(LOCALE_TAG))}</a></div><div class="th-prose ci-prose">${ciMarkdown(c.body)}</div></article>`).join(''):`<div class="gempty">${escHtml(t('ci_no_comments'))}</div>`}<a class="th-btn" href="${ciSafeUrl(i.url)}" target="_blank" rel="noopener">${escHtml(t('ci_github'))} ↗</a></section>`;
   }
   detail.querySelectorAll('[data-ci-jump]').forEach(b=>b.addEventListener('click',()=>ciSetDetailTab(b.dataset.ciJump === 'ci-comments' ? 'comments' : 'body')));
   ciSetDetailTab(CI.detailTab, false);
@@ -8103,7 +8991,7 @@ async function loadSystemLog() {
       return `<article class="syslog-row p${n}"><div class="syslog-meta"><time>${escHtml(when)}</time><span class="syslog-priority p${n}">${escHtml(t(systemLogPriorityName(n)))}</span><span class="syslog-unit">${escHtml(e.unit || "system")}</span></div><pre>${escHtml(e.message || "")}</pre></article>`;
     }).join("")}</div>`;
   } catch (error) {
-    body.innerHTML = `<div class="gempty">${escHtml(t("syslog_unavailable", { msg: error.message || error }))}</div>`;
+    body.innerHTML = error.code === "login_required" ? authReadNotice() : `<div class="gempty">${escHtml(t("syslog_unavailable", { msg: error.message || error }))}</div>`;
   } finally { svcView.systemLogBusy = false; }
 }
 function initSystemLogPage() {
@@ -8130,7 +9018,7 @@ function selectSvcView(want) {
   if (want === "network") filter = "tailscale";
   else if (["manage", "watchdog"].includes(want)) filter = want;
   else if (!["user","web","docker","system","paused","all"].includes(filter)) filter = "user";
-  applyFilter(); loadSvcSubview();
+  applyFilter(); loadSvcSubview(); saveDashboardRoute('svc');
 }
 function initSvcSubnav() {
   const bar = $("svc-subnav");
@@ -8166,7 +9054,7 @@ function syncActivityTabs() {
 function openActivityTasks() {
   prState().tab='tasks';
   if(isMobile()){setPage(1);renderActivityPage();}else setCat('activity');
-  history.replaceState(null,'','#cat=activity&tab=tasks');
+
 }
 function bindActivityTabs() {
   syncActivityTabs();
@@ -8175,9 +9063,107 @@ function bindActivityTabs() {
   nav.addEventListener('click',e=>{
     const b=e.target.closest('[data-acttab]');if(!b)return;
     prState().tab=b.dataset.acttab;
-    history.replaceState(null,'','#cat=activity&tab='+prState().tab);
+    saveDashboardRoute('activity');
     renderActivityPage();
   });
+}
+function openPrNudge() {
+  let dialog = $('pr-nudge-dialog');
+  if (!dialog) {
+    dialog = document.createElement('dialog');
+    dialog.id = 'pr-nudge-dialog';
+    dialog.setAttribute('aria-labelledby', 'pr-nudge-title');
+    dialog.innerHTML = `<form method="dialog"><button class="btn" aria-label="${escAttr(t('pr_nudge_close'))}">×</button></form>
+      <h3 id="pr-nudge-title" class="title-with-icon">${icon('bolt', 15)} ${escHtml(t('pr_nudge'))}</h3><p>${escHtml(t('pr_nudge_prompt'))}</p>
+      <label><input id="pr-nudge-notify" type="checkbox" checked> ${escHtml(t('pr_nudge_notify'))}</label>
+      <p id="pr-nudge-status" role="status"></p><div id="pr-nudge-result" hidden></div>
+      <button class="btn pr-primary" id="pr-nudge-start" type="button">${escHtml(t('pr_nudge_start'))}</button>`;
+    document.body.append(dialog);
+  }
+  if (dialog.open) return;
+  dialog.showModal();
+  const run = $('pr-nudge-start'), status = $('pr-nudge-status'), result = $('pr-nudge-result'), notify = $('pr-nudge-notify');
+  const generation = (dialog.generation || 0) + 1;
+  dialog.generation = generation;
+  let needsLogin = false, tracking = false, statusRetries = 0, submitted = false, dismissOnAccept = false;
+  status.textContent = t('st_loading');
+  const current = () => dialog.generation === generation && (dialog.open || submitted);
+  const announce = text => {
+    status.textContent = text;
+    const inline = $('pr-nudge-progress');
+    if (inline && submitted) { inline.hidden = !text; inline.textContent = text; }
+  };
+  async function check(start = false) {
+    if (!current()) return;
+    run.disabled = true;
+    let busy = false;
+    try {
+      const url = '/api/pullrequests/nudge?lang=' + encodeURIComponent(LANG);
+      if (start && needsLogin) {
+        await requestAuth('login');
+        needsLogin = false;
+        if (dialog.open && dialog.generation === generation) status.textContent = t('pr_nudge_signed_in');
+        return;
+      }
+      if (start) {
+        submitted = dismissOnAccept = true;
+        announce(t('pr_nudge_running'));
+        result.hidden = true;
+      }
+      let response, data;
+      try {
+        response = await fetch(url, {cache:'no-store', credentials:'******', signal:AbortSignal.timeout(12000), ...(start ? {
+          method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({notify:notify.checked})
+        } : {})});
+        if (response.status === 401) throw new Error('login_required');
+        if (response.status === 403) throw new Error('origin_rejected');
+        data = await response.json();
+      } catch (e) {
+        if (['login_required','origin_rejected'].includes(e.message)) throw e;
+        throw new Error('pr_nudge_connection');
+      }
+      if (!current()) return;
+      if (response.status >= 500 && !data?.code) throw new Error('pr_nudge_connection');
+      if (!response.ok || data?.ok === false) throw new Error(data?.code || 'pr_nudge_failed');
+      if (!['idle','running','notifying','done','failed','empty'].includes(data?.state)) throw new Error('pr_nudge_connection');
+      if (tracking && data.state === 'idle') {
+        tracking = false;
+        throw new Error('pr_nudge_connection');
+      }
+      statusRetries = 0;
+      needsLogin = false;
+      const delivery = ['sent','failed','unconfigured'].includes(data.notification) ? t(data.notification === 'sent' ? 'pr_nudge_sent' : `pr_nudge_notify_${data.notification}`) : '';
+      busy = tracking = ['running','notifying'].includes(data.state);
+      if (busy) submitted = true;
+      announce(data.state === 'done' ? [t('pr_nudge_done', {n:data.count}), delivery].filter(Boolean).join(' · ') : data.state === 'idle' ? '' : t(`pr_nudge_${data.state}`));
+      result.hidden = !data.report;
+      if (!result.hidden) result.textContent = data.report;
+      if (dismissOnAccept && (busy || data.state === 'done') && dialog.open) dialog.close();
+      dismissOnAccept = false;
+      if (busy) setTimeout(() => check(), 2000);
+    } catch (e) {
+      if (!current()) return;
+      if (!needsLogin && e.message === 'pr_nudge_connection' && statusRetries++ < 4) {
+        if (start) tracking = true;
+        busy = true;
+        announce(t('pr_nudge_reconnecting'));
+        // A lost POST response does not mean the job failed. Only retry the read.
+        setTimeout(() => check(), 2000);
+        return;
+      }
+      dismissOnAccept = false;
+      needsLogin = ['login_required','origin_rejected'].includes(e.message) || needsLogin;
+      announce(t(needsLogin ? (e.message === 'login_required' ? 'auth_required' : 'auth_unavailable') : ['pr_nudge_stale','pr_nudge_limit','pr_nudge_connection'].includes(e.message) ? e.message : 'pr_nudge_failed'));
+    } finally {
+      if (dialog.generation === generation) {
+        run.disabled = busy;
+        run.textContent = t(needsLogin ? 'btn_login' : 'pr_nudge_start');
+      }
+    }
+  }
+  result.hidden = true;
+  run.onclick = () => { statusRetries = 0; check(true); };
+  check();
 }
 async function loadPullRequests() {
   const state = prState(), panel = $('pr-panel');
@@ -8185,21 +9171,30 @@ async function loadPullRequests() {
   state.busy = true;
   if (!state.data) panel.innerHTML = `<div class="gempty">${escHtml(t('a_loading'))}</div>`;
   try {
-    state.data = BOOT.static ? BOOT.pullrequests : await tlGet('/api/pullrequests');
+    state.data = BOOT.static ? (await loadStaticGithubSnapshot()).pullrequests : await tlGet('/api/pullrequests');
   } catch (e) { state.data = state.data ? {...state.data, stale:true} : {ok:false}; }
   finally { state.busy = false; }
   const d = state.data || {ok:false};
-  panel.innerHTML = `<p class="page-hint">${escHtml(t('pr_hint'))}</p>
+  panel.innerHTML = `<div class="pr-desk-head"><div><h3 class="title-with-icon">${icon('pull_request', 15)} ${escHtml(t('pr_title'))}</h3><p class="page-hint" id="pr-fresh"></p></div>
+    ${BOOT.static ? '' : `<div class="pr-desk-actions"><button class="btn" id="pr-refresh" type="button">${escHtml(t('refresh'))}</button><button class="btn pr-primary" id="pr-nudge" type="button">${escHtml(t('pr_nudge'))}</button></div>`}</div>
+    ${BOOT.static ? '' : '<p id="pr-nudge-progress" class="page-hint" role="status" hidden></p>'}
+    <div id="pr-summary" class="pr-summary"></div>
     <div class="page-tools pr-tools"><input id="pr-search" type="search" placeholder="${escAttr(t('pr_search'))}" aria-label="${escAttr(t('pr_search'))}">
     <select id="pr-repo" aria-label="${escAttr(t('pr_repo'))}"><option value="">${escHtml(t('pr_repo'))}</option>${[...new Set((d.items || []).map(p=>p.repo))].sort().map(r=>`<option value="${escAttr(r)}">${escHtml(r)}</option>`).join('')}</select>
-    ${BOOT.static ? '' : `<button class="btn" id="pr-refresh" type="button">${escHtml(t('refresh'))}</button>`}</div>
-    <div class="filters" id="pr-filters"></div><p class="page-hint" id="pr-fresh"></p><div id="pr-list"></div>`;
+    </div><div class="pr-filters" id="pr-filters"></div><div id="pr-list"></div>`;
   $('pr-search').value = state.query; $('pr-repo').value = state.repo;
   svcSelect($('pr-repo'));
   $('pr-search').addEventListener('input', e=>{state.query=e.target.value;renderPullRequests();});
   $('pr-repo').addEventListener('change', e=>{state.repo=e.target.value;renderPullRequests();});
   $('pr-refresh')?.addEventListener('click', loadPullRequests);
-  $('pr-filters').addEventListener('click',e=>{const b=e.target.closest('[data-prcat]');if(b){state.category=b.dataset.prcat;renderPullRequests();}});
+  $('pr-nudge')?.addEventListener('click', openPrNudge);
+  for (const id of ['pr-summary', 'pr-filters']) $(id).addEventListener('click', e => {
+    const button = e.target.closest('[data-prcat]');
+    if (!button) return;
+    state.category = button.dataset.prcat;
+    renderPullRequests();
+    $(id).querySelector(`[data-prcat="${state.category}"]`)?.focus({preventScroll:true});
+  });
   renderPullRequests();
 }
 function renderPullRequests() {
@@ -8207,63 +9202,257 @@ function renderPullRequests() {
   if (!list) return;
   const items=(d.items || []).filter(p=>(!state.repo || p.repo===state.repo) && `${p.title} ${p.repo} #${p.number}`.toLowerCase().includes(state.query.toLowerCase()));
   const matches=(p,c)=> c==='all' || (c==='open' ? !['merged','closed'].includes(p.category) : p.category===c);
-  $('pr-filters').innerHTML=['open','action','review','ready','draft','merged','closed','all'].map(c=>`<button type="button" class="chip ${state.category===c?'active':''}" data-prcat="${c}">${escHtml(t('pr_'+c))} ${items.filter(p=>matches(p,c)).length}</button>`).join('');
-  $('pr-fresh').textContent= !d.ok ? t('pr_unavailable') : `${d.stale || d.error ? '⚠ '+t('pr_stale')+' · ' : ''}${d.updated_at ? new Date(d.updated_at*1000).toLocaleString() : ''}${d.truncated ? ' · '+t('pr_truncated') : ''}`;
+  const filterButton = (c, style) => `<button type="button" class="${style}" data-prcat="${c}" aria-pressed="${state.category === c}"><span>${escHtml(t('pr_'+c))}</span><b>${items.filter(p=>matches(p,c)).length.toLocaleString(LANG)}</b></button>`;
+  $('pr-summary').innerHTML = d.ok ? ['open','action','review','merged'].map(c=>filterButton(c,'pr-stat')).join('') : '';
+  $('pr-filters').innerHTML = d.ok ? ['all','ready','draft','closed'].map(c=>filterButton(c,'pr-filter')).join('') : '';
+  $('pr-fresh').textContent= !d.ok ? '' : `${d.stale || d.error ? '⚠ '+t('pr_stale')+' · ' : ''}${d.updated_at ? new Date(d.updated_at*1000).toLocaleString() : ''}${d.truncated ? ' · '+t('pr_truncated') : ''}`;
   if(!d.ok){list.innerHTML=`<div class="gempty">${escHtml(t('pr_unavailable'))}</div>`;return;}
   const visible=items.filter(p=>matches(p,state.category));
   const groups=['action','review','ready','draft','merged','closed'];
   list.innerHTML=groups.map(c=>{
     const prs=visible.filter(p=>p.category===c);
     if(!prs.length)return '';
-    return `<section class="pr-group"><h3>${escHtml(t('pr_'+c))} <span>${prs.length}</span></h3>${prs.map(p=>{
+    return `<section class="pr-group" data-pr-tone="${c}"><h4>${icon(({action:'warn', review:'chat', ready:'check', draft:'file', merged:'branch', closed:'close'})[c], 14)} ${escHtml(t('pr_'+c))}<span>${prs.length}</span></h4>${prs.map(p=>{
       const review=p.reviewDecision==='APPROVED'?'pr_approved':p.reviewDecision==='CHANGES_REQUESTED'?'pr_changes':'pr_review';
       const ci=p.ci==='SUCCESS'?'pr_ci_ok':p.ci==='FAILURE'||p.ci==='ERROR'?'pr_ci_fail':p.ci?'pr_ci_wait':'pr_ci_none';
       const url=/^https:\/\/github\.com\//.test(p.url||'')?p.url:'#';
-      return `<article class="act-card pr-card"><div class="pr-meta"><span>${escHtml(p.repo)} #${Number(p.number)}</span><time>${escHtml(new Date(p.updatedAt).toLocaleDateString())}</time></div><a class="pr-title" href="${escAttr(url)}" target="_blank" rel="noopener">${escHtml(p.title)} ↗</a><div class="pr-signals"><span>${escHtml(t(review))}</span><span class="${ci==='pr_ci_fail'?'t-red':''}">${escHtml(t(ci))}</span>${p.mergeable==='CONFLICTING'?`<span class="t-red">${escHtml(t('pr_conflict'))}</span>`:''}<span>+${Number(p.additions)||0} / −${Number(p.deletions)||0}</span><span>${Number(p.comments)||0} ${escHtml(t('pr_comments'))}</span></div></article>`;
+      const updated = new Date(p.updatedAt);
+      return `<article class="pr-card"><div class="pr-meta"><span>${escHtml(p.repo)} <b>#${Number(p.number)}</b></span><time>${Number.isFinite(updated.getTime()) ? escHtml(updated.toLocaleDateString(LANG)) : '—'}</time></div><a class="pr-title" href="${escAttr(url)}" target="_blank" rel="noopener">${escHtml(p.title)} <span aria-hidden="true">↗</span></a><div class="pr-signals">${!['merged','closed'].includes(c) ? `<span>${escHtml(t(review))}</span><span class="${ci==='pr_ci_fail'?'pr-danger':ci==='pr_ci_ok'?'pr-success':''}">${escHtml(t(ci))}</span>${p.mergeable==='CONFLICTING'?`<span class="pr-danger">${escHtml(t('pr_conflict'))}</span>`:''}` : ''}<span class="pr-diff"><b>+${Number(p.additions)||0}</b> <em>−${Number(p.deletions)||0}</em></span>${Number(p.comments)>0 ? `<span>${Number(p.comments)} ${escHtml(t('pr_comments'))}</span>` : ''}</div></article>`;
     }).join('')}</section>`;
   }).join('') || `<div class="gempty">${escHtml(t('pr_empty'))}</div>`;
 }
 
-async function refreshGithubHeatmap() {
-  const host=$("hp-github-chart");if(!host || githubHeatmapBusy || Date.now()-githubHeatmapAt<60000)return;
+async function refreshGithubHeatmap(force = false) {
+  refreshHomePr(force);
+  const host=$("hp-github-chart");if(!host || githubHeatmapBusy || (!force && Date.now()-githubHeatmapAt<(BOOT.static?120000:60000)))return;
   githubHeatmapBusy=true;
   try {
-    const d=BOOT.static?BOOT.githubContributions:await tlGet('/api/github/contributions');
+    const d=BOOT.static?(await loadStaticGithubSnapshot(force)).githubContributions:await tlGet('/api/github/contributions');
     githubHeatmapAt=Date.now();
-    if(!d?.ok){if(!host.children.length)host.innerHTML=`<div class="gempty">${escHtml(t('a_loading'))}</div>`;return;}
+    if(!d?.ok){if(!host.children.length)host.innerHTML=`<div class="gempty">${escHtml(t('a_loading'))}</div>`;if (!githubHeatmapData?.ok) githubHeatmapData = null; renderHomeRepoRanks(); return;}
     githubHeatmapData=d;
+    renderHomeRepoRanks();
     renderGithubHeatmap();
+    renderMonthCalendar();
   } catch(e){console.warn('GitHub calendar unavailable');}finally{githubHeatmapBusy=false;}
 }
 
+function ensureGithubDayTooltip() {
+  if (!githubDayTooltip) {
+    githubDayTooltip = document.createElement("div");
+    githubDayTooltip.className = "gh-day-tooltip";
+    githubDayTooltip.id = "gh-tip";
+    githubDayTooltip.setAttribute("role", "tooltip");
+    githubDayTooltip.hidden = true;
+    document.body.appendChild(githubDayTooltip);
+  }
+  return githubDayTooltip;
+}
+function githubDayProjects(date) {
+  return [...(githubCommitsByDay.get(date)?.values() || [])];
+}
+function hideGithubDayTooltip() {
+  githubTipAnchor = null;
+  githubTipPinned = false;
+  if (githubDayTooltip) githubDayTooltip.hidden = true;
+}
+function positionGithubDayTooltip() {
+  const tip = githubDayTooltip, cell = githubTipAnchor;
+  if (!tip || tip.hidden || !cell) return;
+  const rect = cell.getBoundingClientRect();
+  const chart = cell.closest(".gh-scroll")?.getBoundingClientRect();
+  const scrollport = cell.closest("main");
+  const clip = scrollport && getComputedStyle(scrollport).overflowY !== "visible" ? scrollport.getBoundingClientRect() : null;
+  const viewport = window.visualViewport;
+  const left = viewport?.offsetLeft ?? 0, top = viewport?.offsetTop ?? 0;
+  const right = left + (viewport?.width ?? document.documentElement.clientWidth);
+  const bottom = top + (viewport?.height ?? innerHeight);
+  if (!cell.isConnected || !rect.width || rect.bottom <= Math.max(top, clip?.top ?? top) ||
+      rect.top >= Math.min(bottom, clip?.bottom ?? bottom) ||
+      rect.right <= Math.max(left, chart?.left ?? left) || rect.left >= Math.min(right, chart?.right ?? right)) {
+    hideGithubDayTooltip();
+    return;
+  }
+  tip.style.width = `${Math.min(320, right - left - 24)}px`;
+  const fullHeight = tip.scrollHeight + tip.offsetHeight - tip.clientHeight;
+  const aboveSpace = rect.top - top - 20, belowSpace = bottom - rect.bottom - 20;
+  const above = fullHeight <= aboveSpace || (fullHeight > belowSpace && aboveSpace > belowSpace);
+  tip.style.maxHeight = `${Math.max(0, above ? aboveSpace : belowSpace)}px`;
+  const {width, height} = tip.getBoundingClientRect();
+  tip.style.left = `${Math.max(left + 12, Math.min(right - width - 12, rect.left + (rect.width - width) / 2))}px`;
+  tip.style.top = `${above ? rect.top - height - 8 : rect.bottom + 8}px`;
+}
+function showGithubDayTooltip(cell) {
+  const tip = ensureGithubDayTooltip();
+  const date = cell.dataset.ghDate;
+  const contributions = cell.dataset.ghCount === "" ? null : Number(cell.dataset.ghCount) || 0;
+  const projects = githubDayProjects(date).sort((a, b) => b.commits - a.commits || a.repo.localeCompare(b.repo));
+  const publicCommits = projects.reduce((sum, project) => sum + project.commits, 0);
+  const dateLabel = new Intl.DateTimeFormat(LANG, {
+    weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone: "UTC",
+  }).format(new Date(`${date}T12:00:00Z`));
+  const loginPrefix = `${githubHeatmapData?.login || PUBLIC_GITHUB_OWNER}/`;
+  const projectRows = projects.slice(0, 10).map(project => {
+    const label = project.repo.startsWith(loginPrefix) ? project.repo.slice(loginPrefix.length) : project.repo;
+    return `<li class="gh-tip-project"><div><b title="${escAttr(project.repo)}">${escHtml(label)}</b><span>${escHtml(t("gh_tip_project_commits", { n: project.commits }))}</span></div>` +
+      (project.subject ? `<small>${escHtml(project.subject)}</small>` : "") + `</li>`;
+  }).join("");
+  const noProjects = projects.length ? "" : `<p class="gh-tip-empty">${escHtml(t(contributions === null ? "gh_tip_no_data" : "gh_tip_no_projects"))}</p>`;
+  const updated = Number(githubHeatmapData?.activityUpdatedAt) > 0
+    ? t("gh_tip_activity_updated", { time: new Date(githubHeatmapData.activityUpdatedAt * 1000).toLocaleString(LANG) }) : "";
+  tip.innerHTML = `<div class="gh-tip-head"><time>${escHtml(dateLabel)}</time><div class="gh-tip-total"><span>${escHtml(t("gh_tip_total"))}</span><b>${contributions?.toLocaleString(LANG) ?? "—"}</b></div>` +
+    `<small class="gh-tip-contributions">${escHtml(t("gh_tip_contribution_total", { n: publicCommits.toLocaleString(LANG) }))}</small></div>` +
+    `<section class="gh-tip-detail"><h4>${icon('folder', 13)} ${escHtml(t("gh_tip_projects"))}<span>${projects.length}</span></h4>` +
+    (projectRows ? `<ul>${projectRows}</ul>` + (projects.length > 10 ? `<p class="gh-tip-omitted">${escHtml(t("gh_tip_omitted", { n: (projects.length - 10).toLocaleString(LANG) }))}</p>` : "") : noProjects) +
+    `<p class="gh-tip-note">${escHtml(t("gh_tip_recent_only"))}</p>${updated ? `<small class="gh-tip-updated">${escHtml(updated)}</small>` : ""}</section>`;
+  tip.classList.toggle("is-pinned", githubTipPinned);
+  tip.hidden = false;
+  tip.scrollTop = 0;
+  githubTipAnchor = cell;
+  positionGithubDayTooltip();
+}
+function findGithubDayCell(target) {
+  return target?.closest?.("#hp-github-chart [data-gh-date], #hp-cal-grid [data-gh-date]");
+}
+function bindGithubDayTooltip() {
+  if (bindGithubDayTooltip.bound) return;
+  bindGithubDayTooltip.bound = true;
+  const host = document, findCell = findGithubDayCell;
+  window.addEventListener("scroll", () => {
+    if (!githubTipAnchor || githubTipFrame) return;
+    githubTipFrame = requestAnimationFrame(() => {
+      githubTipFrame = 0;
+      positionGithubDayTooltip();
+    });
+  }, { capture: true, passive: true });
+  window.addEventListener("resize", positionGithubDayTooltip);
+  window.visualViewport?.addEventListener("resize", positionGithubDayTooltip);
+  window.visualViewport?.addEventListener("scroll", positionGithubDayTooltip);
+  const trackPointer = e => {
+    if (e.pointerType === "touch") return;
+    if (e.type === "pointermove") githubTipPointer = [e.clientX, e.clientY];
+    const cell = findCell(e.target);
+    if (!cell || cell === githubTipAnchor) return;
+    githubTipPinned = false;
+    showGithubDayTooltip(cell);
+  };
+  host.addEventListener("pointerover", trackPointer);
+  host.addEventListener("pointermove", trackPointer);
+  host.addEventListener("pointerout", e => {
+    if (e.pointerType === "touch" || githubTipPinned) return;
+    if (findCell(e.target) && !findCell(e.relatedTarget)) hideGithubDayTooltip();
+  });
+  host.addEventListener("click", e => {
+    const cell = findCell(e.target);
+    if (!cell) return;
+    if (githubTipPinned && cell === githubTipAnchor) { hideGithubDayTooltip(); return; }
+    githubTipPinned = true;
+    showGithubDayTooltip(cell);
+  });
+  host.addEventListener("focusin", e => {
+    const cell = findCell(e.target);
+    if (cell && cell !== githubTipAnchor) { githubTipPinned = false; showGithubDayTooltip(cell); }
+  });
+  host.addEventListener("focusout", e => {
+    if (findCell(e.target) && !findCell(e.relatedTarget) && !githubTipPinned) hideGithubDayTooltip();
+  });
+  document.documentElement.addEventListener("pointerleave", e => {
+    if (e.pointerType === "touch") return;
+    githubTipPointer = null;
+    if (!githubTipPinned) hideGithubDayTooltip();
+  });
+  document.addEventListener("pointerdown", e => {
+    if (!findCell(e.target) && !githubDayTooltip?.contains(e.target)) hideGithubDayTooltip();
+  });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") hideGithubDayTooltip(); });
+}
 function renderGithubHeatmap() {
-    const host=$('hp-github-chart'), data=githubHeatmapData;
-    if(!host || !data?.ok)return;
-    const years=Object.keys(data.years || {}).filter(y=>/^\d{4}$/.test(y) && data.years[y]?.weeks?.length).sort().reverse();
-    if(githubHeatmapYear!=='all' && !years.includes(githubHeatmapYear))githubHeatmapYear='all';
-    const d=githubHeatmapYear==='all'?data:data.years[githubHeatmapYear];
-    const yearBar=$('hp-gh-years');
-    if(yearBar)yearBar.innerHTML=[...years.map(y=>`<button type="button" class="hp-gh-year-pill${githubHeatmapYear===y?' active':''}" data-year="${y}" aria-pressed="${githubHeatmapYear===y}">${y}</button>`),`<button type="button" class="hp-gh-year-pill${githubHeatmapYear==='all'?' active':''}" data-year="all" aria-pressed="${githubHeatmapYear==='all'}">${escHtml(t('hp_github_last_year'))}</button>`].join('');
-    const levels=['NONE','FIRST_QUARTILE','SECOND_QUARTILE','THIRD_QUARTILE','FOURTH_QUARTILE'];
-    const allDays=d.weeks.flatMap(w=>w.contributionDays || []);
-    const activeDays=allDays.filter(x=>Number(x.contributionCount)>0);
-    const hotDates=new Map([...activeDays].sort((a,b)=>Number(b.contributionCount)-Number(a.contributionCount)).slice(0,10).map((x,i)=>[x.date,i]));
-    const recentDates=new Map(activeDays.slice(-7).map((x,i)=>[x.date,i]));
-    let previousMonth='',months='';
-    const weeks=d.weeks.map((week,index)=>{
-      const days=week.contributionDays || [],date=days[0]?.date;
-      if(date){const month=date.slice(0,7);if(month!==previousMonth){months+=`<span style="grid-column:${index+1}">${escHtml(new Intl.DateTimeFormat(LANG,{month:'short',timeZone:'UTC'}).format(new Date(date+'T12:00:00Z')))}</span>`;previousMonth=month;}}
-      return `<div class="gh-week" style="--gh-delay:${index * 24}ms">${Array.from({length:7},(_,weekday)=>{const day=days.find(d=>d.weekday===weekday);if(!day)return '<span class="gh-day gh-gap"></span>';const count=Number(day.contributionCount)||0;const hot=hotDates.get(day.date),recent=recentDates.get(day.date);const extra=hot!==undefined?' gh-hot':recent!==undefined?' gh-recent':'';const pulse=hot!==undefined?` style="--pulse-delay:${1800+hot*420}ms"`:recent!==undefined?` style="--pulse-delay:${2100+recent*380}ms"`:'';const label=day.date+' · '+count.toLocaleString();return `<span class="gh-day gh-level-${Math.max(0,levels.indexOf(day.contributionLevel))}${extra}"${pulse} title="${escAttr(label)}" role="img" aria-label="${escAttr(label)}"></span>`;}).join('')}</div>`;
-    }).join('');
-    const count=Number(d.totalContributions).toLocaleString();
-    const summary=githubHeatmapYear==='all'?t('hp_github_count',{n:count}):t('hp_github_year_count',{n:count,year:githubHeatmapYear});
-    host.innerHTML=`<div class="gh-summary">${escHtml(summary)}</div><div class="gh-scroll"><div class="gh-calendar" style="--gh-weeks:${d.weeks.length}"><div class="gh-months">${months}</div><div class="gh-weeks">${weeks}</div></div></div><div class="gh-foot"><span>${escHtml(new Date(data.updated_at*1000).toLocaleString(LANG))}</span><span class="gh-legend">${escHtml(t('hp_less'))}${levels.map((_,i)=>`<i class="gh-day gh-level-${i}"></i>`).join('')}${escHtml(t('hp_more'))}</span></div>`;
-    const calendar=host.querySelector(".gh-calendar");
-    if(calendar){
-      calendar.classList.add("gh-ready");
-      if(githubHeatmapAnimated)calendar.classList.add("gh-static");
+  const host = $("hp-github-chart"), data = githubHeatmapData;
+  if (!host || !data?.ok) return;
+  const pinnedDate = host.contains(githubTipAnchor) && githubTipPinned ? githubTipAnchor.dataset.ghDate : null;
+  if (host.contains(githubTipAnchor)) hideGithubDayTooltip();
+  githubCountByDay = new Map(data.weeks.flatMap(w => (w.contributionDays || []).map(day => [day.date, Number(day.contributionCount) || 0])));
+  githubCommitsByDay = new Map();
+  for (const item of Array.isArray(data.projectCommits) ? data.projectCommits : []) {
+    const date = String(item.date || "");
+    const repo = String(item.repo || "");
+    const commits = Number(item.commits) || 0;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !repo || commits <= 0) continue;
+    let projects = githubCommitsByDay.get(date);
+    if (!projects) githubCommitsByDay.set(date, projects = new Map());
+    const project = projects.get(repo) || { repo, commits: 0, subject: "" };
+    project.commits += commits;
+    projects.set(repo, project);
+  }
+  githubActivityByDay = new Map();
+  const login = data.login || PUBLIC_GITHUB_OWNER;
+  for (const event of Array.isArray(data.activityEvents) ? data.activityEvents : []) {
+    if (!Number.isFinite(Number(event.ts)) || !event.repo) continue;
+    const date = new Date(Number(event.ts) * 1000).toISOString().slice(0, 10);
+    const repo = String(event.repo).includes("/") ? String(event.repo) : `${login}/${event.repo}`;
+    let projects = githubActivityByDay.get(date);
+    if (!projects) githubActivityByDay.set(date, projects = new Map());
+    const previous = projects.get(repo);
+    if (!previous || Number(event.ts) > previous.ts) projects.set(repo, { ts: Number(event.ts), subject: event.subject || "" });
+  }
+  for (const [date, projects] of githubCommitsByDay) {
+    const activity = githubActivityByDay.get(date);
+    if (activity) for (const project of projects.values()) project.subject = activity.get(project.repo)?.subject || "";
+  }
+  const years = Object.keys(data.years || {}).filter(y => /^\d{4}$/.test(y) && data.years[y]?.weeks?.length).sort().reverse();
+  if (githubHeatmapYear !== "all" && !years.includes(githubHeatmapYear)) githubHeatmapYear = "all";
+  const selected = githubHeatmapYear === "all" ? data : data.years[githubHeatmapYear];
+  const yearBar = $("hp-gh-years");
+  if (yearBar) yearBar.innerHTML = [...years.map(y => `<button type="button" class="hp-gh-year-pill${githubHeatmapYear === y ? " active" : ""}" data-year="${y}" aria-pressed="${githubHeatmapYear === y}">${y}</button>`),
+    `<button type="button" class="hp-gh-year-pill${githubHeatmapYear === "all" ? " active" : ""}" data-year="all" aria-pressed="${githubHeatmapYear === "all"}">${escHtml(t("hp_github_last_year"))}</button>`].join("");
+  const levels = ["NONE", "FIRST_QUARTILE", "SECOND_QUARTILE", "THIRD_QUARTILE", "FOURTH_QUARTILE"];
+  const allDays = selected.weeks.flatMap(w => w.contributionDays || []);
+  const activeDays = allDays.filter(day => Number(day.contributionCount) > 0);
+  const hotDates = new Map([...activeDays].sort((a, b) => Number(b.contributionCount) - Number(a.contributionCount)).slice(0, 10).map((day, i) => [day.date, i]));
+  const recentDates = new Map(activeDays.slice(-7).map((day, i) => [day.date, i]));
+  let previousMonth = "", months = "";
+  const weeks = selected.weeks.map((week, index) => {
+    const days = week.contributionDays || [], firstDate = days[0]?.date;
+    if (firstDate) {
+      const month = firstDate.slice(0, 7);
+      if (month !== previousMonth) {
+        months += `<span style="grid-column:${index + 1}">${escHtml(new Intl.DateTimeFormat(LANG, { month: "short", timeZone: "UTC" }).format(new Date(`${firstDate}T12:00:00Z`)))}</span>`;
+        previousMonth = month;
+      }
     }
-    githubHeatmapAnimated=true;
+    return `<div class="gh-week" style="--gh-delay:${index * 24}ms">${Array.from({ length: 7 }, (_, weekday) => {
+      const day = days.find(item => item.weekday === weekday);
+      if (!day) return '<span class="gh-day gh-gap"></span>';
+      const count = Number(day.contributionCount) || 0;
+      const hot = hotDates.get(day.date), recent = recentDates.get(day.date);
+      const extra = hot !== undefined ? " gh-hot" : recent !== undefined ? " gh-recent" : "";
+      const pulse = hot !== undefined ? ` style="--pulse-delay:${1800 + hot * 420}ms"` : recent !== undefined ? ` style="--pulse-delay:${2100 + recent * 380}ms"` : "";
+      const label = `${day.date} · ${count.toLocaleString(LANG)}`;
+      return `<span class="gh-day gh-level-${Math.max(0, levels.indexOf(day.contributionLevel))}${extra}"${pulse} data-gh-date="${escAttr(day.date)}" data-gh-count="${count}" aria-describedby="gh-tip" role="img" aria-label="${escAttr(label)}"></span>`;
+    }).join("")}</div>`;
+  }).join("");
+  const count = Number(selected.totalContributions).toLocaleString(LANG);
+  const summary = githubHeatmapYear === "all" ? t("hp_github_count", { n: count }) : t("hp_github_year_count", { n: count, year: githubHeatmapYear });
+  host.innerHTML = `<div class="gh-summary">${escHtml(summary)}</div><div class="gh-scroll"><div class="gh-calendar" style="--gh-weeks:${selected.weeks.length}"><div class="gh-months">${months}</div><div class="gh-weeks">${weeks}</div></div></div>` +
+    `<div class="gh-foot"><span>${escHtml(new Date(data.updated_at * 1000).toLocaleString(LANG))}</span><span class="gh-legend">${escHtml(t("hp_less"))}${levels.map((_, i) => `<i class="gh-day gh-level-${i}"></i>`).join("")}${escHtml(t("hp_more"))}</span></div>`;
+  const calendar = host.querySelector(".gh-calendar");
+  if (calendar) {
+    calendar.classList.add("gh-ready");
+    if (githubHeatmapAnimated) calendar.classList.add("gh-static");
+  }
+  bindGithubDayTooltip();
+  restoreGithubDayTooltip(host, pinnedDate);
+  githubHeatmapAnimated = true;
+}
+
+function restoreGithubDayTooltip(host, pinnedDate) {
+  if (githubTipAnchor && !host.contains(githubTipAnchor)) return;
+  const pinnedCell = pinnedDate && host.querySelector(`[data-gh-date="${CSS.escape(pinnedDate)}"]`);
+  const hoveredCell = githubTipPointer && findGithubDayCell(document.elementFromPoint(...githubTipPointer));
+  if (pinnedCell) {
+    githubTipPinned = true;
+    showGithubDayTooltip(pinnedCell);
+  } else if (hoveredCell && host.contains(hoveredCell)) showGithubDayTooltip(hoveredCell);
 }
 
 function renderMonthCalendar() {
@@ -8290,11 +9479,22 @@ function renderMonthCalendar() {
   const todayDate = now.getDate();
   for (let d = 1; d <= totalDays; d++) {
     const isToday = d === todayDate;
-    const isActive = d <= todayDate && (d % 2 === 0 || d % 3 === 0 || isToday);
-    const cls = isToday ? "today" : isActive ? "active" : "";
-    cells.push(`<span class="hp-cal-cell ${cls}"><span class="hp-cal-num">${d}</span><span class="hp-cal-dot"></span></span>`);
+    const date = `${year}-${String(month + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    const count = d <= todayDate ? githubCountByDay.get(date) : undefined;
+    const cls = isToday ? "today" : count > 0 ? "active" : "";
+    cells.push(`<button type="button" class="hp-cal-cell ${cls}" data-gh-date="${date}" data-gh-count="${count ?? ""}" aria-label="${date}" aria-describedby="gh-tip"${isToday ? ' aria-current="date"' : ""}><span class="hp-cal-num">${d}</span><span class="hp-cal-dot" aria-hidden="true"></span></button>`);
   }
-  grid.innerHTML = cells.join("");
+  const markup = cells.join("");
+  if (grid._calendarMarkup === markup) {
+    if (grid.contains(githubTipAnchor)) showGithubDayTooltip(githubTipAnchor);
+    return;
+  }
+  grid._calendarMarkup = markup;
+  const pinnedDate = grid.contains(githubTipAnchor) && githubTipPinned ? githubTipAnchor.dataset.ghDate : null;
+  if (grid.contains(githubTipAnchor)) hideGithubDayTooltip();
+  grid.innerHTML = markup;
+  bindGithubDayTooltip();
+  restoreGithubDayTooltip(grid, pinnedDate);
 }
 
 function bindGithubYearPills() {

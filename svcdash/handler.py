@@ -1,63 +1,37 @@
 #!/usr/bin/env python3
 """svcdash HTTP 处理器: HTTP/1.1 keep-alive + gzip + 静态 ETag/304 + 壳 ETag。
 路由与旧版逐端点对齐(golden diff 校验)。"""
-import gzip, hashlib, hmac, ipaddress, json, os, re, secrets, socket, subprocess, time
-from html import escape
+import gzip, hashlib, ipaddress, json, os, re, subprocess, time
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, urlparse
 
 from svcdash import procscan, sysinfo, tasks, manage, agents, goals, repos, tools, render, svcctl, runtimes, taskhub
-from svcdash.i18n import t, detect_lang, DEFAULT_LANG
-from svcdash.config import SERVER_VER
+from svcdash.i18n import t, detect_lang
+from svcdash.config import SERVER_VER, SERVICE_HOME
+from svcdash import auth
 
+SERVICE_USER = os.environ.get("SVC_USER") or SERVICE_HOME.name
 _STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
 _STATIC_CACHE = {}   # relpath -> (raw_bytes, gz_bytes, etag)
 
-# ---------------- POST 令牌: 管理动作鉴权 ----------------
-# token 文件 root:0600(/etc/svc-dashboard/token), 普通用户跑(dev --port)回落家目录。
-# 页面不内嵌 token: GET 首页的匿名访客拿不到, 只有持有文件内容的调用者能 POST。
-# mtime 缓存 → 改文件即轮换, 免重启。
-_TOKEN_PATHS = ("/etc/svc-dashboard/token",
-                os.path.expanduser("~/.omp/svc-dashboard/token"))
-_token_cache = {"mtime": None, "val": ""}
+_PROTECTED_GET = ("/api/pullrequests/nudge", "/api/tmux/capture", "/api/goaldetail", "/api/system-log",
+                  "/api/agentctl", "/api/agentdetail", "/api/aicleanup", "/api/th/log", "/api/th/run",                   "/api/console/devices", "/api/console/services", "/api/console/subview", "/api/console/desktop", "/api/console/metrics", "/api/console/ollama", "/api/console/updates")
+_AUTH_POST = ("/api/auth/login", "/api/auth/logout")
 
 
-
-def _token_file():
-    """可用 token 路径: 已存在者优先; 否则第一个可写位置(自动生成)。"""
-    for p in _TOKEN_PATHS:
-        if os.path.isfile(p):
-            return p
-    base = os.path.dirname(_TOKEN_PATHS[0])
-    if os.access(os.path.dirname(base), os.W_OK):
-        return _TOKEN_PATHS[0]
-    return _TOKEN_PATHS[1]
+def _ipv4_network(octets, prefix):
+    return ipaddress.ip_network(".".join(map(str, octets)) + f"/{prefix}")
 
 
-def _svc_token():
-    """读(或首次生成)POST 令牌; 读不到返回空串(空串 => POST 全拒, fail-closed)。"""
-    p = _token_file()
-    try:
-        st = os.stat(p)
-        if _token_cache["mtime"] == st.st_mtime_ns:
-            return _token_cache["val"]
-        with open(p, encoding="ascii") as f:
-            val = f.read().strip()
-    except OSError:
-        try:
-            os.makedirs(os.path.dirname(p), mode=0o755, exist_ok=True)
-            val = secrets.token_urlsafe(24)
-            fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "w", encoding="ascii") as f:
-                f.write(val + "\n")
-        except OSError as e:
-            print(f"[warn] 无法创建 POST 令牌 {p}: {e}", flush=True)
-            _token_cache.update(mtime=None, val="")
-            return ""
-        st = os.stat(p)
-    _token_cache.update(mtime=st.st_mtime_ns, val=val)
-    return val
-
+def _cookie_value(header):
+    values = []
+    for item in header.split(";"):
+        key, sep, value = item.strip().partition("=")
+        if sep and key == "__Host-svc_session":
+            values.append(value)
+    if len(values) == 1 and re.fullmatch(r"[A-Za-z0-9_-]{43}", values[0]):
+        return values[0]
+    return ""
 
 def _load_static(relpath):
     """读静态文件并预压缩; mtime 变化自动重载(开发免重启); 返回 (raw, gz, etag) 或 None(不存在/越界)。"""
@@ -86,7 +60,7 @@ def _load_static(relpath):
 def _stamp_asset_versions(body):
     """把壳里 app.js/app.css 的 ?v= 替换为文件内容 sha1 前 8 位(与 ETag 同源)。
     静态资源 immutable 缓存因此只在内容真变时换 URL —— 手动维护 v= 的失步缺口根治。"""
-    for name in ("app.js", "app.css", "magpie-view.js"):
+    for name in ("app.js", "app.css", "magpie-view.js", "console.js"):
         ent = _load_static(name)
         if ent:
             h = ent[2].strip('"')[:8]
@@ -129,6 +103,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("ETag", etag)
             if cache:
                 self.send_header("Cache-Control", cache)
+            for key, value in extra or ():
+                self.send_header(key, value)
             self.end_headers()
             return
         raw = body if isinstance(body, (bytes, bytearray)) else body.encode("utf-8")
@@ -156,18 +132,19 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
-    def _send_json(self, code, obj):
+    def _send_json(self, code, obj, extra=None):
         try:
             payload = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         except Exception:
             payload = b'{"ok":false,"msg":"encode error"}'
             code = 500
         self._finish(code, "application/json; charset=utf-8", payload,
-                     cache="no-store")
+                     cache="no-store", extra=extra)
 
     def _send_html(self, body_str, etag=None):
         self._finish(200, "text/html; charset=utf-8", body_str,
-                     cache="no-cache" if etag else "no-store", etag=etag)
+                     cache="no-cache" if etag else "no-store", etag=etag,
+                     extra=[("Content-Security-Policy", "frame-ancestors 'none'")])
 
     def _send_static(self, relpath):
         cache_policy = "no-cache" if relpath.startswith("magpie-native/") else "public, max-age=31536000, immutable"
@@ -214,12 +191,37 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(500, {"ok": False, "msg": f"server error: {e}"})
 
     def _handle_get(self, path):
+        origin = self._login_origin() if (path in _PROTECTED_GET or
+                 path.startswith("/api/agentlog") or path in
+                 ("/console", "/api/auth/session", "/api/svcctl", "/api/tmux", "/api/runtimes", "/api/extensions")) else None
+        expires = auth.valid(self._session_cookie(), origin) if origin else None
+        if path == "/api/auth/session":
+            self._send_json(200, self._session_state(bool(origin), expires))
+            return
+        if path == "/console":
+            lang = detect_lang(self.headers.get("Accept-Language", ""), urlparse(self.path).query)
+            if not expires:
+                self._finish(303, "text/plain", b"", cache="no-store",
+                             extra=[("Location", f"/?lang={lang}&login=1")])
+                return
+            self._send_html(_stamp_asset_versions(render.render_console(lang, expires)))
+            return
+        if (path in _PROTECTED_GET or path.startswith("/api/agentlog")) and not expires:
+            self._login_required()
+            return
+        if path in ("/api/console/subview", "/api/console/services", "/api/console/metrics", "/api/console/ollama", "/api/console/updates"):
+            from . import console_devices
+            identity = (parse_qs(urlparse(self.path).query).get("device") or [None])[0]
+            rejected = console_devices.require_local(identity, read_only=True)
+            if rejected:
+                self._send_json(*rejected)
+                return
         if path in ("/", "/index.html"):
             lang = detect_lang(self.headers.get("Accept-Language", ""),
                                urlparse(self.path).query)
             ts_mode = self._is_tailscale_client()
             body = render.render_html(self._host(), [], time.time(), lang,
-                                       sysdata={}, ts_mode=ts_mode, token=_svc_token())
+                                       sysdata={}, ts_mode=ts_mode)
             body = _stamp_asset_versions(body)   # ?v= 注入静态内容哈希, 根治手动维护失步
             etag = '"' + hashlib.sha1(
                 (lang + "\x00" + str(ts_mode) + "\x00" + body).encode()).hexdigest()[:16] + '"'
@@ -252,6 +254,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(400, {"ok": False, "msg": t(lang, "mm_gid_required")})
             else:
                 self._send_json(200, goals.goal_detail(gid, session, lang))
+        elif path == "/api/github/repositories":
+            from svcdash.github import github_repositories
+            self._send_json(200, github_repositories(force=parse_qs(urlparse(self.path).query).get('refresh') == ['1']))
         elif path == "/api/goals":
             qs = parse_qs(urlparse(self.path).query)
             try:
@@ -308,7 +313,11 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, {"updated": time.time(), "omp": agents.scan_omp(),
                                   "codex": agents.scan_codex()})
         elif path == "/api/tmux":
-            self._send_json(200, agents.scan_tmux_full())
+            data = agents.scan_tmux_full()
+            if not expires:
+                data = {"updated": data.get("updated"), "summary": data.get("summary", {}),
+                        "sessions": [], "panes": []}
+            self._send_json(200, data)
         elif path == "/api/tmux/capture":
             qs = parse_qs(urlparse(self.path).query)
             target = (qs.get("target") or [""])[0]
@@ -327,7 +336,12 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._send_json(200, manage.manage_status(uid, lang))
         elif path == "/api/svcctl":
-            self._send_json(200, svcctl.status())
+            if expires:
+                self._send_json(200, svcctl.status())
+            else:
+                ports = [{"port": record["port"]} for record in svcctl.load_state()
+                         if isinstance(record, dict) and type(record.get("port")) is int]
+                self._send_json(200, {"ok": True, "paused": ports})
         elif path == "/api/trajectory":
             qs = parse_qs(urlparse(self.path).query)
             repo = (qs.get("repo") or [""])[0]
@@ -368,9 +382,97 @@ class Handler(BaseHTTPRequestHandler):
             # 额度后台刷新(过期 5 分钟且无任务在跑时触发), 本响应返回缓存快照
             if not runtimes.quota_snapshot()["running"]:
                 runtimes.refresh_quota()
-            self._send_json(200, runtimes.scan_runtimes())
+            data = runtimes.scan_runtimes()
+            self._send_json(200, data if expires else {k: v for k, v in data.items() if k != "ctl"})
         elif path == "/api/agentctl":
             self._send_json(200, runtimes.agentctl_status())
+        elif path == '/api/extensions':
+            from .extensions import public_inventory
+            self._send_json(*public_inventory(include_addresses=bool(expires)), extra=[('Vary', 'Cookie')])
+        elif path == '/api/extensions/library':
+            from .extension_library import read
+            self._send_json(*read(), extra=[('Vary', 'Cookie')])
+        elif path == "/api/console/devices":
+            from . import console_devices
+            status, payload = console_devices.inventory()
+            self._send_json(status, payload)
+        elif path == "/api/console/desktop":
+            from . import console_desktop, console_devices
+            identity = (parse_qs(urlparse(self.path).query).get('device') or [None])[0]
+            rejected = console_devices.require_local(identity)
+            if rejected:
+                self._send_json(*rejected)
+                return
+            image = console_desktop.preview()
+            if image is None:
+                self._send_json(503, {'ok': False, 'code': 'desktop_unavailable'})
+                return
+            self._finish(200, 'image/jpeg', image, cache='no-store', extra=[
+                ('X-Console-noVNC', console_desktop.novnc_url()), ('X-Content-Type-Options', 'nosniff')])
+        elif path == "/api/console/subview":
+            from . import console_remote, systemlog
+            view = (parse_qs(urlparse(self.path).query).get('view') or [''])[0]
+            if identity == console_devices.MAC_NODE and view in ('logs', 'manage', 'network', 'cron'):
+                self._send_json(*console_remote.mac_view(view))
+            elif view == 'logs':
+                if identity == console_remote.NODE:
+                    self._send_json(*console_remote.logs())
+                else:
+                    payload = systemlog.read(lines=60)
+                    self._send_json(200, payload) if payload.get('ok') else self._send_json(503, {'ok': False, 'code': 'logs_unavailable'})
+            elif view in ('manage', 'network', 'cron'):
+                from . import console_inspect
+                if identity == console_remote.NODE:
+                    status, payload = console_remote.inspect(view)
+                else:
+                    payload = console_inspect.collect(view)
+                    status = 200 if payload.get('ok') else 503
+                self._send_json(status, payload)
+            else:
+                self._send_json(400, {'ok': False, 'code': 'invalid_view'})
+        elif path == "/api/console/services":
+            from . import console_remote, console_devices
+            identity = (parse_qs(urlparse(self.path).query).get('device') or [None])[0]
+            rejected = console_devices.require_local(identity, read_only=True)
+            if rejected:
+                self._send_json(*rejected)
+                return
+            if identity == console_devices.MAC_NODE:
+                self._send_json(*console_remote.mac_view('services'))
+                return
+            self._send_json(*(console_remote.services() if identity == console_remote.NODE else (200, {'ok': True, 'services': procscan.gather(detect_lang(self.headers.get('Accept-Language',''), urlparse(self.path).query))})))
+        elif path == "/api/console/metrics":
+            from . import console_metrics, console_remote
+            if identity == console_devices.MAC_NODE:
+                self._send_json(*console_remote.metrics(mac=True))
+            elif identity == console_remote.NODE:
+                self._send_json(*console_remote.metrics())
+            else:
+                try:
+                    payload = console_metrics.snapshot()
+                except (OSError, ValueError, KeyError, IndexError):
+                    self._send_json(503, {"ok": False, "code": "metrics_unavailable"})
+                else:
+                    self._send_json(200, payload)
+        elif path == "/api/console/ollama":
+            from . import console_ollama, console_remote
+            identity = (parse_qs(urlparse(self.path).query).get("device") or [None])[0]
+            if identity == console_devices.MAC_NODE:
+                self._send_json(*console_remote.mac_view('ollama'))
+                return
+            status, payload = console_remote.read("ollama") if identity == console_remote.NODE else console_ollama.inventory()
+            self._send_json(status, payload)
+        elif path == "/api/console/updates":
+            from . import console_updates
+            component = (parse_qs(urlparse(self.path).query).get("component") or [""])[0]
+            from . import console_remote
+            identity = (parse_qs(urlparse(self.path).query).get("device") or [None])[0]
+            if identity == console_devices.MAC_NODE:
+                self._send_json(*console_remote.mac_view(component) if component in ('cindy', 'hermes') else (400, {'ok': False, 'code': 'invalid_view'}))
+                return
+            status, payload = (console_remote.read(component) if identity == console_remote.NODE and component in ("cindy", "hermes")
+                               else console_updates.status(component))
+            self._send_json(status, payload)
         elif path == "/api/models":
             self._send_json(200, runtimes.scan_models())
         elif path == "/api/toolports":
@@ -398,9 +500,19 @@ class Handler(BaseHTTPRequestHandler):
                 lines = 200
             raw_priority = (qs.get("priority") or [""])[0]
             self._send_json(200, systemlog.read(lines, raw_priority if raw_priority != "" else None))
+        elif path == "/api/pullrequests/nudge":
+            from .pr_nudge import status
+            self._send_json(200, status())
         elif path == "/api/pullrequests":
             from .pullrequests import read_snapshot
             self._send_json(200, read_snapshot())
+        elif path == '/api/magpie/home-quotas':
+            from .home_quotas import read
+            code, payload = read()
+            self._send_json(code, payload)
+        elif path == '/api/magpie/home-routes':
+            from .magpie_native import home_routes
+            self._send_json(*home_routes())
         elif path.startswith("/api/magpie/native/"):
             from . import magpie_native
             status, ctype, payload = magpie_native.read(path[len("/api/magpie/native/"):], urlparse(self.path).query)
@@ -427,83 +539,171 @@ class Handler(BaseHTTPRequestHandler):
             qs = parse_qs(urlparse(self.path).query)
             vmid = (qs.get("vmid") or ["103"])[0]
             self._send_json(200, pve.get_pve_vm_detail(vmid))
+        elif path == "/api/vms/history":
+            from . import pve
+            qs = parse_qs(urlparse(self.path).query, keep_blank_values=True)
+            vmid = qs.get("vmid", [""])[0]
+            period = qs.get("period", [""])[0]
+            valid_vmid, valid_period = pve._vm_history_params(vmid, period)
+            status = 400 if valid_vmid is None or valid_period is None else 200
+            self._send_json(status, pve.get_pve_vm_history(vmid, period))
         else:
             self.send_error(404)
 
 
-    def _origin_ok(self):
-        """浏览器跨站 POST 防护(CSRF): Origin/Referer 任一存在时, 其 host 必须与
-        本次请求 Host 一致(即页面由本服务正常下发)。无两者(curl/监控脚本)放行,
-        浏览器跨站表单必带 Origin → 拒绝。挡住恶意页面驱动 root 动作端点。"""
-        host = (self.headers.get("Host") or "").lower()
-        for h in ("Origin", "Referer"):
-            v = self.headers.get(h)
-            if not v:
-                continue
-            origin_host = urlparse(v).netloc.lower()
-            if origin_host and origin_host != host:
-                self.log_message("blocked cross-site POST: %s=%s host=%s", h, v, host)
-                return False
-        return True
+    def _loopback_peer(self):
+        return ipaddress.ip_address(self.client_address[0]).is_loopback
 
-    def _token_ok(self):
-        """POST 令牌鉴权:
-        1. X-Svc-Token 匹配成功直接放行;
-        2. 若处于内网/Tailscale/本机环境且 Origin 检查通过, 信任直接放行, 免去手机端输入 token 困扰。
-        """
-        expect = _svc_token()
-        got = self.headers.get("X-Svc-Token") or ""
-        if expect and got and hmac.compare_digest(got.encode("utf-8", "replace"),
-                                                   expect.encode("utf-8", "replace")):
-            return True
-        if self._origin_ok():
+    def _login_origin(self):
+        if not self._loopback_peer():
+            return None
+        origin = auth.origin()
+        forwarded = self.headers.get_all("X-Forwarded-For") or []
+        if forwarded:
             try:
-                ip = ipaddress.ip_address(self._client_ip())
-                if ip.is_private or ip.is_loopback or self._is_tailscale_client():
-                    return True
-            except (ValueError, TypeError):
-                pass
-        return False
+                if len(forwarded) != 1:
+                    return None
+                address = ipaddress.ip_address(forwarded[0].split(",")[0].strip())
+                allowed = (ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("::1/128"),
+                           _ipv4_network((10, 0, 0, 0), 8), _ipv4_network((172, 16, 0, 0), 12),
+                           _ipv4_network((192, 168, 0, 0), 16), ipaddress.ip_network("100.64.0.0/10"),
+                           ipaddress.ip_network("fd7a:115c:a1e0::/48"))
+                if not any(address in network for network in allowed):
+                    return None
+            except ValueError:
+                return None
+        if origin and self.headers.get_all("Host") == [urlparse(origin).netloc]:
+            return origin
+        return None
 
+    def _session_cookie(self):
+        cookies = self.headers.get_all("Cookie") or []
+        return _cookie_value(cookies[0]) if len(cookies) == 1 else ""
+
+    @staticmethod
+    def _session_state(available, expires=None):
+        state = {"authenticated": expires is not None, "available": available}
+        if expires is not None:
+            state["expiresAt"] = expires
+        return state
+
+    @staticmethod
+    def _set_session_cookie(value="", max_age=0):
+        return [("Set-Cookie", f"__Host-svc_session={value}; Path=/; Max-Age={max_age}; Secure; HttpOnly; SameSite=Strict")]
+
+    def _login_required(self):
+        lang = detect_lang(self.headers.get("Accept-Language", ""), urlparse(self.path).query)
+        extra = [("Connection", "close")] if self.close_connection else None
+        self._send_json(401, {"ok": False, "code": "login_required", "msg": t(lang, "auth_required")}, extra=extra)
+
+    def _reject_post(self, status, code):
+        # Do not interpret an unread body as the next HTTP request.
+        self.close_connection = True
+        self._send_json(status, {"ok": False, "code": code}, extra=[("Connection", "close")])
 
     def do_POST(self):
         path = urlparse(self.path).path
-        if path not in ("/api/manage", "/api/cleanup", "/api/aicleanup", "/api/uservice", "/api/svcctl", "/api/runtimes", "/api/models", "/api/goalresume", "/api/tmux/wake", "/api/tmux/new", "/api/tmux/kill", "/api/tmux/send", "/api/tailscale/ping", "/api/tailscale/netcheck", "/api/tasks/run",
-                "/api/th/dispatch", "/api/th/state", "/api/th/cancel", "/api/th/resume", "/api/th/new"):
+        is_auth = path in _AUTH_POST
+        from .magpie_native import GROUP_ACTIONS
+        group_action = path.removeprefix('/api/magpie/groups/') if path.startswith('/api/magpie/groups/') else ''
+        if not is_auth and group_action not in GROUP_ACTIONS and path not in ("/api/manage", "/api/cleanup", "/api/aicleanup", "/api/uservice", "/api/svcctl", "/api/runtimes", "/api/models", "/api/goalresume", "/api/tmux/wake", "/api/tmux/new", "/api/tmux/kill", "/api/tmux/send", "/api/tailscale/ping", "/api/tailscale/netcheck", "/api/tasks/run",
+                "/api/th/dispatch", "/api/th/state", "/api/th/cancel", "/api/th/resume", "/api/th/new",
+                "/api/console/ollama/unload", "/api/console/updates/check", "/api/console/updates/start", "/api/console/maintenance", "/api/pullrequests/nudge", "/api/magpie/providers/switch"):
+            self.close_connection = True
             self.send_error(404)
             return
-        # 先消费请求体再鉴权: 403(跨站/无token)提前返回时若 body 残留在
-        # keep-alive 连接里, 下一个请求会拼成 '{"dry_run":true}GET /' → 501
-        # (2026-08-16 实测用户浏览器因此看到 Error response 501 页)。
+        origin = self._login_origin()
+        if not origin and path == "/api/auth/login" and self._loopback_peer() and not auth.origin():
+            self._reject_post(503, "auth_unavailable")
+            return
+        if not origin or self.headers.get_all("Origin") != [origin]:
+            self._reject_post(403, "origin_rejected")
+            return
+        cookie = ******
+        if not is_auth and not auth.valid(cookie, origin):
+            self.close_connection = True
+            self._login_required()
+            return
+        types = self.headers.get_all("Content-Type") or []
+        if len(types) != 1 or types[0].split(";", 1)[0].strip().lower() != "application/json":
+            self._reject_post(415, "unsupported_media_type")
+            return
+        lengths = self.headers.get_all("Content-Length") or []
+        if (self.headers.get_all("Transfer-Encoding") or len(lengths) != 1 or
+                not re.fullmatch(r"[0-9]{1,10}", lengths[0])):
+            self._reject_post(400, "bad_request")
+            return
+        length = int(lengths[0])
+        if length > (4096 if is_auth else 1 << 20):
+            self._reject_post(413, "body_too_large")
+            return
         try:
-            ln = int(self.headers.get("Content-Length") or 0)
-            if ln < 0 or ln > (1 << 20):
-                self.close_connection = True
-                self._send_json(400, {"ok": False, "msg": "bad content-length"})
-                return
-            if ln:
-                raw = self.rfile.read(ln)
-            else:
-                raw = b""
-        except Exception as e:
-            self._send_json(400, {"ok": False, "msg": f"bad request: {e}"})
-            return
-        if not self._origin_ok():
-            self._send_json(403, {"ok": False, "msg": "cross-site POST rejected"})
-            return
-        if not self._token_ok():
-            self._send_json(403, {"ok": False, "needToken": True,
-                                  "msg": t(detect_lang(self.headers.get("Accept-Language", ""), urlparse(self.path).query), "mm_token_invalid")})
-            return
-        try:
+            raw = self.rfile.read(length)
+            if len(raw) != length:
+                raise ValueError
             body = json.loads(raw.decode("utf-8") or "{}")
             if not isinstance(body, dict):
-                raise ValueError("body must be a JSON object")
-        except Exception as e:
-            lang = detect_lang(self.headers.get("Accept-Language", ""), urlparse(self.path).query)
-            self._send_json(400, {"ok": False, "msg": t(lang, "m_badreq", e=str(e))})
+                raise ValueError
+        except (ValueError, OSError, RecursionError):
+            self._reject_post(400, "bad_request")
+            return
+        if path == "/api/auth/logout":
+            auth.logout(cookie, origin)
+            self._send_json(200, self._session_state(auth.origin() == origin), extra=self._set_session_cookie())
+            return
+        if path == "/api/auth/login":
+            status, code, session = auth.login(origin, cookie)
+            if session:
+                token, expires = session
+                self._send_json(200, self._session_state(True, expires),
+                                extra=self._set_session_cookie(token, auth.TTL))
+            else:
+                self._send_json(status, {"ok": False, "code": code})
+            return
+        # The session may have expired or been revoked while reading the body.
+        if not auth.valid(cookie, origin):
+            self._login_required()
             return
         lang = detect_lang(self.headers.get("Accept-Language", ""), urlparse(self.path).query)
+        if path == '/api/magpie/providers/switch':
+            from .magpie_native import provider_switch
+            self._send_json(*provider_switch(body))
+            return
+        if group_action in GROUP_ACTIONS:
+            from .magpie_native import group_write
+            self._send_json(*group_write(group_action, body))
+            return
+        if path == "/api/pullrequests/nudge":
+            from .pr_nudge import start
+            self._send_json(*start(lang, notify=body.get('notify') is True))
+            return
+        if path == "/api/console/maintenance":
+            from . import console_devices, console_maintenance
+            rejected = console_devices.require_local(body.get("device"))
+            self._send_json(*(rejected or console_maintenance.run(body, lang)))
+            return
+        if path in ("/api/console/ollama/unload", "/api/console/updates/check", "/api/console/updates/start"):
+            from . import console_devices
+            body = dict(body)
+            rejected = console_devices.require_local(body.pop("device", None))
+            if rejected:
+                self._send_json(*rejected)
+                return
+        if path == "/api/console/ollama/unload":
+            from . import console_ollama
+            status, payload = console_ollama.unload(body)
+            self._send_json(status, payload)
+            return
+        if path in ("/api/console/updates/check", "/api/console/updates/start"):
+            from . import console_updates
+            component = body.get("component")
+            if not isinstance(component, str):
+                self._send_json(400, {"ok": False, "code": "invalid_component"})
+                return
+            status, payload = (console_updates.check(component) if path.endswith("/check")
+                               else console_updates.start(component, body))
+            self._send_json(status, payload)
+            return
         if path == "/api/th/new":
             title = str(body.get("title") or "").strip()
             if not title:
@@ -567,7 +767,6 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(500, {"ok": False, "msg": f"server error: {e}"})
         elif path == "/api/aicleanup":
             from . import aicleanup
-            self.log_message("aicleanup %s", body)
             try:
                 ok, msg = aicleanup.aicleanup_start(lang)
                 self._send_json(200, {"ok": ok, "msg": msg})
@@ -654,7 +853,7 @@ class Handler(BaseHTTPRequestHandler):
                 if kind == "timer":
                     svc_unit = name if name.endswith(".service") else f"{name}.service"
                     if scope == "user":
-                        cmd = ["systemctl", "--machine=tetsuya@.host", "--user", "start", svc_unit]
+                        cmd = ["systemctl", f"--machine={SERVICE_USER}@.host", "--user", "start", svc_unit]
                     else:
                         cmd = ["sudo", "-n", "systemctl", "start", svc_unit]
                     p = subprocess.run(cmd, capture_output=True, text=True, timeout=8)
@@ -700,6 +899,12 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(200 if ok else 400, {"ok": ok, "msg": msg})
             except Exception as e:
                 self._send_json(500, {"ok": False, "msg": f"server error: {e}"})
+
+    def log_request(self, code="-", size="-"):
+        path = getattr(self, "path", "").split("?", 1)[0]
+        if path.startswith("/api/auth/"):
+            path = "/api/auth/*"
+        self.log_message("%s %s %s", self.command, path, code)
 
     def log_message(self, fmt, *args):
         sys_write = __import__("sys").stderr.write

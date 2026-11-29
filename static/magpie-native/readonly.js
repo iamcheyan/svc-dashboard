@@ -9,6 +9,10 @@
   const browserHidden=()=>document.visibilityState==='hidden';
   Object.defineProperty(document,'hidden',{configurable:true,get:()=>browserHidden() || !active});
   const allowedViews=new Set(['routing','groups','usage','providers']);
+  const groupEditor=query.get('view')==='groups' && query.get('groupEditor')==='1';
+  const groupPath=/^groups\/(save|switch|delete|copy|arrange|pick|skip|defaults|found|template|show|share|import)$/;
+  const inGroupView=target=>groupEditor && !window.SVC_MAGPIE_SNAPSHOT && !!target.closest('#view-groups');
+  const exemptGroupControl=target=>inGroupView(target) || (groupEditor && !window.SVC_MAGPIE_SNAPSHOT && !!target.closest('.modal'));
   const blockedWords=['Use a reset','Undo','Clear all usage…','Clear usage…','Clear','Set price…','Review and import…','Edit','New group','Save','Add','Remove','Delete','Import','Bring it back','Settings',"It's verified — try it again",'Refresh model lists','New provider','Add provider','Sign in','Sign out','Switch off','Switch on'];
   function response(data,status=200){return new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});}
   window.fetch=async(input,options={})=>{
@@ -17,6 +21,9 @@
     if(url.origin!==location.origin)return response({error:'Read-only view: external request blocked'},403);
     if(!url.pathname.startsWith('/api/'))return nativeFetch(input,options);
     const endpoint=url.pathname.slice(5);
+    if(method==='POST' && groupEditor && !window.SVC_MAGPIE_SNAPSHOT && groupPath.test(endpoint)) {
+      return nativeFetch('/api/magpie/'+endpoint,{method:'POST',credentials:'******',headers:{'Content-Type':'application/json'},body:options.body,signal:options.signal});
+    }
     if(method!=='GET' && !(method==='POST' && ['gateway/session-titles'].includes(endpoint)))return response({error:'Read-only Magpie view'},403);
     if(!active)await new Promise(resolve=>waiters.push(resolve));
     if(window.SVC_MAGPIE_SNAPSHOT)return offline(endpoint,url.searchParams);
@@ -98,12 +105,14 @@
       document.body.prepend(note);
     }
     document.querySelectorAll('button').forEach(button=>{
+      if(exemptGroupControl(button))return;
       if(words.has(button.textContent.replace(/[›↗]/g,'').trim()))button.hidden=true;
     });
     document.querySelectorAll('.quota-autoreset button.lib-switch,.quota-credits button.lib-switch').forEach(control=>{
       const state=document.createElement('span');state.className='svc-setting-state';state.textContent=t(control.classList.contains('on')?'On':'Off');control.replaceWith(state);
     });
     document.querySelectorAll('.rt-group,.rt-pool,.row.provider').forEach(row=>{
+      if(inGroupView(row))return;
       row.onclick=null;row.oncontextmenu=null;row.draggable=false;
       row.querySelectorAll('button,input,select').forEach(control=>{
         const span=document.createElement('span');span.className=control.className;
@@ -112,14 +121,14 @@
         span.title=control.title;control.replaceWith(span);
       });
     });
-    document.querySelectorAll('.rt-gedit,.rt-gon,.provider-switch,.provider-add').forEach(e=>e.hidden=true);
+    document.querySelectorAll('.rt-gedit,.rt-gon,.provider-switch,.provider-add').forEach(e=>{if(!inGroupView(e))e.hidden=true;});
     staticRedaction();
   }
-  document.addEventListener('contextmenu',event=>{event.preventDefault();event.stopImmediatePropagation();},true);
-  document.addEventListener('pointerdown',event=>{if(event.target.closest('.ag-handle,.rt-ghandle,.rt-group .ics'))event.stopImmediatePropagation();},true);
+  document.addEventListener('contextmenu',event=>{if(!inGroupView(event.target)){event.preventDefault();event.stopImmediatePropagation();}},true);
+  document.addEventListener('pointerdown',event=>{if(!inGroupView(event.target) && event.target.closest('.ag-handle,.rt-ghandle,.rt-group .ics'))event.stopImmediatePropagation();},true);
   document.addEventListener('click',event=>{
     const target=event.target.closest('.rt-group,.rt-pool,.row.provider,.rt-gedit,[data-view="settings"],[data-view="plugins"],[data-view="agents"]');
-    if(target){event.preventDefault();event.stopImmediatePropagation();}
+    if(target && !inGroupView(target)){event.preventDefault();event.stopImmediatePropagation();}
   },true);
   const observer=new MutationObserver(()=>{observer.disconnect();readonlyUI();observer.observe(document.body,{childList:true,subtree:true});});
   document.addEventListener('DOMContentLoaded',()=>{

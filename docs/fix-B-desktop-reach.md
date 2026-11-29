@@ -1,7 +1,7 @@
 # svc-dashboard P0+P1 整改 · Goal B（桌面可达性 + 桌面布局）
 
 ## 背景
-`docs/ui-audit-full.md` 是唯一事实依据（编号沿用）。仓库 `/home/tetsuya/development/svc-dashboard`（main，单文件 dashboard.py ~7580 行）。服务 root systemd svc-dashboard (:80)，改完 `sudo systemctl restart svc-dashboard` + curl 验证。
+`docs/ui-audit-full.md` 是唯一事实依据（编号沿用）。仓库 `$HOME/development/svc-dashboard`（main，单文件 dashboard.py ~7580 行）。服务 root systemd svc-dashboard (:80)，改完 `sudo systemctl restart svc-dashboard` + curl 验证。
 
 ## 你的范围
 - **P0-3 日志页桌面可达**（L1）：桌面 CATS（:6402-6405）只有 home/goal/svc/tools；把日志页做成桌面可达——CATS 加 `["log", "tab_log"]`，CAT_SELS 加 `log: ["#logpage"]`，`#logpage` 桌面 `hidden` 控制（现在 :6297 附近 `$("logpage").hidden = true` 硬锁）。`initLogPage`（:5125 附近）首行 `if (!isMobile()) return;` 改为双端可用（内部 mobile 专属逻辑保留判断）。桌面布局：agent 选择器 + 事件时间线用横向空间（桌面双栏：左 agent 列表/右时间线，或全宽时间线均可，参考 web-dashboard-enhancement skill 的"桌面=横向多列"原则）。

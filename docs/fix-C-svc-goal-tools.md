@@ -2,7 +2,7 @@
 > 历史审计记录：本文涉及的文件浏览分组不再属于当前实现；文件浏览页面与 API 已于 2026-09-25 删除。
 
 ## 背景
-`docs/ui-audit-full.md` 是唯一事实依据（编号沿用）。仓库 `/home/tetsuya/development/svc-dashboard`（main，单文件 dashboard.py ~7580 行）。服务 root systemd svc-dashboard (:80)，改完重启 + curl 验证。
+`docs/ui-audit-full.md` 是唯一事实依据（编号沿用）。仓库 `$HOME/development/svc-dashboard`（main，单文件 dashboard.py ~7580 行）。服务 root systemd svc-dashboard (:80)，改完重启 + curl 验证。
 
 ## 你的范围
 - **P1-5 服务表命令列**（S2/S3）：桌面命令列改等宽字体 + 单行省略 + 点"详情"popover 展全（svc-detail 弹层已存在 :5227 附近，复用）；长命令把端口号视觉拆成 `88/00` 的问题随之消失。操作列固定不挤压内容列。

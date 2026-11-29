@@ -1,5 +1,6 @@
-import glob, json, os, re, subprocess, time
+import glob, json, os, pwd, re, subprocess, time
 from svcdash.i18n import t, DEFAULT_LANG
+from svcdash.config import SERVICE_HOME, DEVELOPMENT_DIR
 from svcdash.agents import (_tmux_run, _omp_tmux_panes, _tmux_capture,
                             _tmux_by_cwd, scan_tmux, _omp_tail,
                             OMP_SESSION_ROOT, _event_text)
@@ -7,10 +8,10 @@ from svcdash.agents import (_tmux_run, _omp_tmux_panes, _tmux_capture,
 # 只读采集: goal_watchdog.sh 的 GOALS 数组 + goal-completed 台账 +
 # watchdog 日志 + tmux pane 实时画面 + session jsonl 活跃度。
 # 全部在请求时同步采集(8s 缓存),无后台线程;解析失败一律降级不抛错。
-WATCHDOG_SCRIPT = "/home/tetsuya/development/Mir3-Research/scripts/goal_watchdog.sh"
-WATCHDOG_LOG = "/home/tetsuya/.omp/logs/goal-watchdog.log"
-GOAL_COMPLETED_LOG = "/home/tetsuya/.omp/logs/goal-completed.log"
-OMP_BIN = "/home/tetsuya/.bun/bin/omp"
+WATCHDOG_SCRIPT = str(DEVELOPMENT_DIR / "Mir3-Research/scripts/goal_watchdog.sh")
+WATCHDOG_LOG = str(SERVICE_HOME / ".omp/logs/goal-watchdog.log")
+GOAL_COMPLETED_LOG = str(SERVICE_HOME / ".omp/logs/goal-completed.log")
+OMP_BIN = str(SERVICE_HOME / ".bun/bin/omp")
 CTX_WARN_K = 800.0    # 上下文 > 800K 黄色警示
 CTX_STOP_K = 1200.0   # 上下文 > 1.2M 红色"建议停止"
 GOAL_STALLED_SEC = 600  # 最近活动 > 10 分钟标灰(watchdog 会处理)
@@ -453,13 +454,16 @@ TOOL_LINKS = [("dbeditor", 8810), ("dbviewer", 8800),
 
 # ---- Goal 恢复执行 ----
 _SAFE_PREFIXES = ("/home/", "omp ", "agy ", "codex ", "~/.bun/", "/root/")
-# 服务以 root 运行，目标用户是 tetsuya（UID 1000），tmux socket 在 /tmp/tmux-1000/default
-_RESUME_USER = "tetsuya"
-_RESUME_UID  = 1000
+# 服务以 root 运行时，降权到运行用户并复用其 tmux socket。
+_RESUME_USER = os.environ.get("SVC_USER") or SERVICE_HOME.name
+try:
+    _RESUME_UID = int(os.environ.get("SVC_UID") or pwd.getpwnam(_RESUME_USER).pw_uid)
+except (KeyError, ValueError):
+    _RESUME_UID = os.getuid()
 
 def goal_resume(resume_cmd: str, hint_session: str = "", lang=DEFAULT_LANG) -> tuple:
     """在用户 tmux session 里执行 resume_cmd。
-    服务以 root 运行，通过 sudo -u tetsuya 在用户的 tmux socket 里创建 session。
+    服务以 root 运行时，通过 sudo 降权到运行用户并在其 tmux socket 里创建 session。
     安全校验: 只允许已知路径前缀的 agent 命令。
     返回 (ok: bool, msg: str)。
     """

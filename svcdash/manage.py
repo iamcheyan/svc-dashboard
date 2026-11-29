@@ -1,6 +1,14 @@
 import os, re, signal, socket, subprocess, time
-from svcdash.config import DEFAULT_PORT
+from svcdash.config import DEFAULT_PORT, SERVICE_HOME, DEVELOPMENT_DIR
 from svcdash.i18n import t, DEFAULT_LANG
+
+SERVICE_USER = os.environ.get("SVC_USER") or SERVICE_HOME.name
+MIR3_CLIENT_ROOT = os.environ.get("SVC_MIR3_CLIENT_ROOT", "")
+if not MIR3_CLIENT_ROOT:
+    try:
+        MIR3_CLIENT_ROOT = (SERVICE_HOME / ".config/svc-dashboard/mir3-client-root").read_text().strip()
+    except OSError:
+        pass
 from svcdash.procscan import _kill_tree, listen_sockets, inode_to_pid
 # ---------------- 服务管理 (systemd 单元 + 手动进程服务) ----------------
 # kind="systemd": 本机关键 systemd 单元,启动/停止/重启/暂停(SIGSTOP)/恢复(SIGCONT),
@@ -19,17 +27,17 @@ MANAGE_UNITS = [
      "label": "mgr_zircon_ws", "desc": "mgr_zircon_ws_desc"},
     {"id": "wilviewer", "kind": "proc", "port": 8765,
      "label": "m_wilviewer", "desc": "m_wilviewer_desc",
-     "user": "tetsuya",
-     "cwd": "/home/tetsuya/development/Mir3-Research",
-     "cmd": ["/home/tetsuya/mir3-venv/bin/python", "Tools/web/wilviewer.py",
-             "--root", "/tmp/nas_mnt/NAS/TMP/EI传奇3.0客户端", "--port", "8765"]},
+     "user": SERVICE_USER,
+     "cwd": str(DEVELOPMENT_DIR / "Mir3-Research"),
+     "cmd": [str(SERVICE_HOME / "mir3-venv/bin/python"), "Tools/web/wilviewer.py",
+             "--root", MIR3_CLIENT_ROOT, "--port", "8765"]},
     {"id": "mapviewer", "kind": "proc", "port": 8899,
      "label": "m_mapviewer", "desc": "m_mapviewer_desc",
-     "user": "tetsuya",
-     "cwd": "/home/tetsuya/development/Mir3-Research",
-     "cmd": ["/home/tetsuya/mir3-venv/bin/python", "Tools/maps/mapviewer.py",
-             "/tmp/nas_mnt/NAS/TMP/EI传奇3.0客户端/Map",
-             "--data", "/tmp/nas_mnt/NAS/TMP/EI传奇3.0客户端/Data", "--port", "8899"]},
+     "user": SERVICE_USER,
+     "cwd": str(DEVELOPMENT_DIR / "Mir3-Research"),
+     "cmd": [str(SERVICE_HOME / "mir3-venv/bin/python"), "Tools/maps/mapviewer.py",
+             os.path.join(MIR3_CLIENT_ROOT, "Map"),
+             "--data", os.path.join(MIR3_CLIENT_ROOT, "Data"), "--port", "8899"]},
 ]
 
 
@@ -161,7 +169,7 @@ def _proc_start(cfg, lang):
     cmd = (["sudo", "-n", "-u", runas] + cfg["cmd"]) if runas else cfg["cmd"]
     log_dir = os.path.expanduser("~/.omp/logs")
     if runas:
-        log_dir = f"/home/{runas}/.omp/logs"
+        log_dir = os.path.join(os.path.expanduser(f"~{runas}"), ".omp/logs")
     os.makedirs(log_dir, exist_ok=True)
     log_path = os.path.join(log_dir, f"svc-{cfg['id']}.log")
     try:

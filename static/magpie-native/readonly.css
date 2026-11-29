@@ -3,9 +3,9 @@ html,body { height:100%; margin:0; }
 body { --side-w:0px !important; --side-width:0px !important; }
 header.top,aside.side,footer.foot,#sideToggle,#navBack,#prefs,#sync,#open,#quit,#openMain { display:none !important; }
 #view-settings,#view-agents,#view-plugins { display:none !important; }
-.rt-gedit,.rt-group>.text,.rt-gon { display:none !important; }
-.rt-group,.rt-pool { cursor:default !important; }
-.rt-group .tag,.rt-pool .ctl { pointer-events:none; }
+:is(.rt-gedit,.rt-group>.text,.rt-gon):not([data-svc-group-edit] *) { display:none !important; }
+.rt-group:not([data-svc-group-edit] *),.rt-pool { cursor:default !important; }
+.rt-group:not([data-svc-group-edit] *) .tag,.rt-pool .ctl { pointer-events:none; }
 .row.provider { cursor:default; }
 .row.provider .ag-handle,.row.provider .use { cursor:default; pointer-events:none; }
 .discovery,.provider-discovery { display:none !important; }

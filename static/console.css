@@ -1,0 +1,106 @@
+/* Private console: shared type scale and responsive workspace. */
+.console-page {
+  --cx-copy: 14px;
+  --cx-meta: 12px;
+  --cx-heading: 18px;
+  --cx-gap: 16px;
+  --cx-pad: 16px;
+  --cx-mono: ui-monospace, SFMono-Regular, monospace;
+  font-size: var(--cx-copy);
+}
+.console-page .console-main { max-width: 1320px; padding: 20px clamp(12px,3vw,32px) 40px; }
+.console-page .console-panel { padding: clamp(14px,2vw,24px); }
+.console-page .console-back, .console-page .console-host, .console-page .console-session { font-size: var(--cx-meta); }
+.console-page .console-host { font-family: var(--cx-mono); }
+.console-page #console-title { font-size: clamp(20px,3vw,25px); line-height: 1.3; }
+.console-page .page-hint { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.cx-masthead, .cx-mast-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
+.cx-masthead { justify-content: space-between; padding-bottom: 14px; margin-bottom: 16px; border-bottom: 1px solid var(--border-soft); }
+.console-page .cx-masthead #console-title { margin: 0; }
+.console-page .console-session { display: grid; gap: 2px; margin: 0; padding: 0; border: 0; }
+.console-page #console-device-head .cx-section-head { justify-content: flex-start; margin: 0 0 var(--cx-gap); gap: 8px 12px; }
+.console-page .cx-device-title { flex: 0 1 auto; display: flex; min-width: 0; }
+.console-page .cx-device-title .cx-os-icon { flex-shrink: 0; }
+.console-page #console-device-head .cx-fleet-online { white-space: nowrap; font-size: var(--cx-meta); }
+.cx-overview-grid:not(:has(> :not([hidden]))), .console-page #console-content:empty[aria-busy=false] { display: none; }
+.cx-workspace, .cx-workspace-body { min-width: 0; }
+.cx-workspace { display: grid; gap: var(--cx-gap); align-items: start; }
+.cx-workspace:has(.console-nav:not([hidden])) { grid-template-columns: 174px minmax(0,1fr); }
+.console-page .console-nav { display: grid; gap: 4px; align-content: start; border-inline-end: 1px solid var(--border-soft); padding-inline-end: 12px; }
+.console-page .console-nav .page-subnav-btn {
+  display: flex; align-items: center; justify-content: flex-start; gap: 8px; min-height: 42px;
+  min-width: 0; margin: 0; padding: 6px 10px; border: 1px solid transparent; border-radius: 8px;
+  background: transparent; color: var(--text-dim); font-family: inherit; font-weight: 600;
+  font-size: var(--cx-copy); line-height: 1.3; text-align: start; white-space: normal;
+  overflow-wrap: anywhere; box-shadow: none;
+}
+.console-page .console-nav svg { flex: none; }
+.console-page .console-nav button:hover { background: var(--bg-hover); }
+.console-page .console-nav .page-subnav-btn.active { border: 1px solid transparent; color: var(--text-title); background: color-mix(in srgb,var(--accent) 10%,var(--bg-panel)); box-shadow: none; }
+.console-page .console-nav button.active svg { color: var(--accent); }
+.console-page .console-nav button[data-panel=ollama] { margin-top: 8px; }
+.console-page .cx-section-head { margin: 0 0 12px; gap: 8px 14px; }
+.console-page .cx-section-head > div { min-width: 0; }
+.console-page .cx-section-head h3, .console-page .cx-overview h3, .console-page .cx-empty h3 { margin: 0; font-size: var(--cx-heading); line-height: 1.3; overflow-wrap: anywhere; }
+.console-page .cx-overview h3 { font-size: 16px; }
+.console-page .cx-section-head .page-hint { margin: 4px 0 0; }
+.console-page .btn, .console-page .ui-dialog-actions button { min-height: 38px; font-size: 13px; }
+.cx-overview-grid { display: grid; gap: var(--cx-gap); }
+.cx-overview-grid:has(.cx-desktop:not([hidden])) { grid-template-columns: minmax(0,1fr) minmax(0,1fr); align-items: start; }
+.console-page .cx-overview { margin: 0 0 var(--cx-gap); padding: var(--cx-pad); min-width: 0; }
+.console-page #console-overview { order: -1; }
+.console-page .cx-desktop img { aspect-ratio: 16 / 9; max-height: 245px; }
+.console-page .cx-desktop .cx-section-head { margin-bottom: 10px; }
+.console-page .title-with-icon > svg { flex: none; }
+.console-page .cx-fleet-identity strong { color: var(--text-title); }
+.console-page .cx-log-entry small { color: var(--text-dim); }
+.console-page .cx-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); margin: 12px 0 0; }
+.console-page .cx-metric { font-size: var(--cx-meta); }
+.console-page .cx-metric strong { font-size: 15px; overflow-wrap: anywhere; }
+.console-page .cx-maint-card { display: flex; flex-direction: column; gap: 0; font: inherit; padding: 0; background: var(--bg-hover); }
+.console-page .cx-maint-card .cx-metric { background: transparent; width: 100%; }
+.console-page .cx-maint-card > small { padding: 0 10px 8px; font-size: var(--cx-meta); }
+.console-page .cx-maint-card:hover { border-color: var(--accent); }
+.console-page #console-content { min-height: 180px; }
+.console-page .cx-fleet-tools { gap: 10px; }
+.console-page .cx-fleet-columns, .console-page .cx-fleet-row { padding: 12px 14px; }
+.console-page .cx-fleet-row { font-size: var(--cx-copy); }
+.console-page .cx-fleet-row small, .console-page .cx-fleet-columns, .console-page .cx-fleet-address { font-size: var(--cx-meta); }
+.console-page :is(.cx-service-row,.cx-log-entry) { min-width: 0; padding: 11px 14px; background: var(--bg-panel); }
+.console-page :is(.cx-service-row,.cx-log-entry) + :is(.cx-service-row,.cx-log-entry) { border-top: 1px solid var(--border-soft); }
+.console-page :is(.cx-service-row,.cx-log-entry) { border-bottom: 0; }
+.console-page :is(.cx-service-row,.cx-log-entry,.cx-model) strong { font-size: var(--cx-copy); color: var(--text-title); }
+.console-page :is(.cx-service-row span,.cx-service-row code,.cx-log-entry pre,.cx-log-entry small,.cx-log-entry time) {
+  font-size: var(--cx-meta); line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap;
+}
+.console-page .cx-log-entry pre { color: var(--text); font-family: var(--cx-mono); }
+.console-page .cx-inspect-row p { margin: 5px 0 0; font-size: 13px; line-height: 1.5; color: var(--text-dim); overflow-wrap: anywhere; }
+.console-page .cx-service-row .cx-badge, .console-page .cx-badge { padding: 3px 8px; border-radius: 999px; background: var(--bg-hover); font-size: var(--cx-meta); }
+.console-page .cx-badge.active { color: var(--c-green); }
+.console-page .cx-model { background: var(--bg-panel); padding: var(--cx-pad); }
+.console-page .cx-model h4, .console-page .cx-job h4 { font-size: 15px; }
+.console-page .cx-fields dt, .console-page .cx-note, .console-page .cx-job { font-size: var(--cx-meta); }
+.console-page .cx-fields dd { font-size: 13px; }
+.console-page .cx-version-grid { border: 1px solid var(--border); border-radius: var(--card-radius); padding: var(--cx-pad); background: var(--bg-panel); }
+.console-page .cx-job { border: 1px solid var(--border); border-radius: var(--card-radius); background: var(--bg-panel); padding: var(--cx-pad); }
+.console-page .cx-empty { padding: var(--cx-pad); border: 1px solid var(--border); border-radius: var(--card-radius); }
+.console-page #console-confirm-text { font-size: var(--cx-copy); }
+@media (max-width: 850px) {
+  .cx-workspace:has(.console-nav:not([hidden])), .cx-overview-grid:has(.cx-desktop:not([hidden])) { grid-template-columns: minmax(0,1fr); }
+  .console-page .console-nav { grid-template-columns: repeat(3,minmax(0,1fr)); border: 1px solid var(--border); border-radius: 10px; padding: 4px; gap: 3px; }
+  .console-page .console-nav button[data-panel=ollama] { margin-top: 0; }
+  .console-page .console-nav .page-subnav-btn { justify-content: center; text-align: center; gap: 4px; min-height: 44px; padding: 4px; margin: 0; font-size: 12px; }
+}
+@media (max-width: 480px) {
+  .console-page { --cx-heading: 17px; --cx-gap: 12px; --cx-pad: 12px; }
+  .console-page .console-main { padding-inline: 10px; }
+  .console-page .console-panel { padding: 12px; }
+  .console-page .console-nav .page-subnav-btn { flex-direction: column; }
+  .console-page .cx-fleet-row { grid-template-columns: minmax(0,1fr) minmax(66px,.55fr) 10px; padding: 11px 10px; }
+  .console-page .cx-fleet-search { max-width: none; min-height: 44px; font-size: 16px; }
+  .console-page .btn, .console-page .ui-dialog-actions button { min-height: 44px; }
+  .console-page .cx-service-row { grid-template-columns: minmax(0,1fr) auto; gap: 6px 10px; }
+  .console-page .cx-service-row .cx-badge { grid-area: 1 / 2; justify-self: end; }
+  .console-page .cx-service-row code { grid-area: 2 / 1 / 3 / -1; }
+  .console-page .cx-version-grid { gap: 12px; }
+}

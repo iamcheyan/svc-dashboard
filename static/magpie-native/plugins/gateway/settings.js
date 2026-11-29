@@ -251,7 +251,7 @@ function renderCORS(s) {
 // that is the proxy's, not the user's computer's (gateway.peerAddr).
 let allowDraft = { value: "", err: "", addr: "", tried: null };
 function allowSays(m) {
-  if (/is not an IP address/.test(m)) return t("Write an address as 203.0.113.7, or a range as 10.0.0.0/8 or 2001:db8::/32");
+  if (/is not an IP address/.test(m)) return t("Write an address or CIDR range");
   const out = /shut out (\S+), the address/.exec(m);
   if (out) return t("That list leaves out {addr}, the address magpie sees this page open from: add it first, or this page can’t reach magpie", { addr: out[1] });
   if (/MAGPIE_ALLOW_IPS/.test(m)) return t("MAGPIE_ALLOW_IPS sets this list; change it there");
@@ -289,7 +289,7 @@ function renderAllow(s) {
   }
   r.append(who);
   if (!env) {
-    const field = input(d.value, "203.0.113.7, 10.0.0.0/8");
+    const field = input(d.value, t("Write an address or CIDR range"));
     field.className = "words rule-match allow-ip";
     field.setAttribute("aria-label", t("IP address or range"));
     field.autocomplete = "off";
@@ -501,15 +501,12 @@ try { lanWant = localStorage.getItem("magpie.lanAddress") || ""; } catch {}
 // own addresses; the page opened over the network was reached at the
 // host's, so the gateway is offered there, on its port. Other containers
 // on the host reach it at the host's Docker bridge address, the
-// container's default route (jiezhengj on Discord: other containers on a
-// NAS needed http://172.17.0.1:3425), which follows, said to be theirs.
+// container's default route, which is offered to other containers on that host.
 //
 // In a LazyCat app (lazy: its domain, and whether the box's LAN addresses
 // are listed), the domain serves only devices with LazyCat's client, and
 // on a bridge network the box's LAN address isn't known, nor is the port
-// there: the line says how to get it there (mtoolstec on X wanted
-// http://192.168.0.100:3425/v1 and was offered the domain and the
-// container bridge's 172.28.3.65).
+// there: the line explains which forwarding rule is needed.
 function lanShown(urls, container, bridge, lazy = {}) {
   if (lazy.url && !lazy.box) {
     const port = lazyPort();
@@ -543,10 +540,8 @@ function lazyPort() {
 // addrWho: the words every list of the gateway's addresses names one by,
 // for g (providers' gateway, or Settings' read as one): this computer's,
 // the one other containers on this host use, one on the internet, and
-// MAGPIE_PUBLIC_URL by its kind, a private address being the local
-// network's like the rest. jiezhengj on Discord: Connect called the NAS's
-// 192.168.31.218 "Public address" (公网地址) and the Docker bridge's
-// 172.17.0.1 "Local network", while the list above it said otherwise.
+// MAGPIE_PUBLIC_URL by its kind, a private address belonging to the local
+// network.
 function addrWho(g, u, others = []) {
   if (u === g.url) return t("This computer");
   if (others.includes(u)) return t("Other containers on this host");

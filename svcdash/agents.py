@@ -1,9 +1,12 @@
 import glob, json, os, re, secrets, subprocess, threading, time
 from datetime import datetime
 from svcdash.i18n import t, DEFAULT_LANG
+from svcdash.config import SERVICE_HOME
+
+SERVICE_USER = os.environ.get("SVC_USER") or SERVICE_HOME.name
 # ---------------- OMP Goal 状态 ----------------
 # 只读扫描 OMP 的 session JSONL 与 tmux pane，不执行任何控制命令。
-OMP_SESSION_ROOT = "/home/tetsuya/.omp/agent/sessions"
+OMP_SESSION_ROOT = str(SERVICE_HOME / ".omp/agent/sessions")
 _omp_cache = {"t": 0.0, "data": None}
 
 def _omp_tail(path, limit=512 * 1024):
@@ -24,7 +27,7 @@ def _omp_tmux_panes():
         cmd = ["tmux", "list-panes", "-a", "-F", fmt]
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=2).stdout
         if not out.strip() and os.geteuid() == 0:
-            out = subprocess.run(["sudo", "-u", "tetsuya"] + cmd,
+            out = subprocess.run(["sudo", "-u", SERVICE_USER] + cmd,
                                  capture_output=True, text=True, timeout=2).stdout
         for line in out.splitlines():
             p = line.split("|", 4)
@@ -112,8 +115,8 @@ def scan_omp():
 
 # ---------------- Codex Agent 状态 ----------------
 # 进程 + shell_snapshot 会话标识,只读。
-CODEX_SNAPSHOT_DIR = "/home/tetsuya/.codex/shell_snapshots"
-CODEX_SESSION_ROOT = "/home/tetsuya/.codex/sessions"
+CODEX_SNAPSHOT_DIR = str(SERVICE_HOME / ".codex/shell_snapshots")
+CODEX_SESSION_ROOT = str(SERVICE_HOME / ".codex/sessions")
 _codex_cache = {"t": 0.0, "data": None}
 
 
@@ -187,7 +190,7 @@ def scan_codex():
     # session_index 是轻量索引，rollout JSONL 提供精确的最近事件。
     index = {}
     try:
-        with open("/home/tetsuya/.codex/session_index.jsonl", encoding="utf-8") as f:
+        with open(SERVICE_HOME / ".codex/session_index.jsonl", encoding="utf-8") as f:
             for raw in f:
                 try:
                     row = json.loads(raw)
@@ -242,9 +245,9 @@ _tmux_full_lock = threading.Lock()
 
 
 def _tmux_exec(args, timeout=5):
-    """以 tetsuya 用户跑 tmux 命令(若当前为 root 则通过 sudo -n -u tetsuya)。
+    """以服务用户跑 tmux 命令(若当前为 root 则通过 sudo -n 降权)。
     返回 (ok: bool, output/err: str)。"""
-    cmd = (["sudo", "-n", "-u", "tetsuya", "tmux"] if os.geteuid() == 0 else ["tmux"]) + args
+    cmd = (["sudo", "-n", "-u", SERVICE_USER, "tmux"] if os.geteuid() == 0 else ["tmux"]) + args
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         out = (p.stdout or "").strip()
@@ -255,8 +258,8 @@ def _tmux_exec(args, timeout=5):
 
 
 def _tmux_run(args, timeout=3):
-    """以 tetsuya 身份跑 tmux 子命令，返回 stdout 文本。"""
-    cmd = (["sudo", "-n", "-u", "tetsuya", "tmux"] if os.geteuid() == 0 else ["tmux"]) + args
+    """以服务用户身份跑 tmux 子命令，返回 stdout 文本。"""
+    cmd = (["sudo", "-n", "-u", SERVICE_USER, "tmux"] if os.geteuid() == 0 else ["tmux"]) + args
     try:
         return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout or ""
     except (OSError, subprocess.SubprocessError):
@@ -344,7 +347,7 @@ def _scan_tmux_full_do():
                     "workdir": g.get("workdir") or "",
                     "status": st or "active",
                     "objective": obj or "",
-                    "resume_cmd": f"/home/tetsuya/.bun/bin/omp --resume {gid} --auto-approve"
+                    "resume_cmd": f"{SERVICE_HOME / '.bun/bin/omp'} --resume {gid} --auto-approve"
                 }
     except Exception:
         pass
@@ -592,7 +595,7 @@ def _tmux_capture(tmux_ref):
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=3).stdout
         if not out.strip() and os.geteuid() == 0:
-            out = subprocess.run(["sudo", "-u", "tetsuya"] + cmd,
+            out = subprocess.run(["sudo", "-u", SERVICE_USER] + cmd,
                                  capture_output=True, text=True, timeout=3).stdout
     except (OSError, subprocess.SubprocessError):
         return None
@@ -626,9 +629,9 @@ def capture_tmux_pane(target, lines=300, ansi=True):
 
     raw = _tmux_run(cmd, timeout=3)
     if not raw and os.geteuid() == 0:
-        # 降级尝试 sudo -u tetsuya
+        # 降级尝试以服务用户运行 tmux
         try:
-            full_cmd = ["sudo", "-n", "-u", "tetsuya", "tmux"] + cmd
+            full_cmd = ["sudo", "-n", "-u", SERVICE_USER, "tmux"] + cmd
             raw = subprocess.run(full_cmd, capture_output=True, text=True, timeout=3).stdout
         except (OSError, subprocess.SubprocessError):
             raw = ""
@@ -686,14 +689,14 @@ def tmux_wake_session(session_name: str, pane: str = "", lang=DEFAULT_LANG) -> t
             wd = watchdog_goals()
             g_info = wd.get(session_name)
             if g_info and g_info.get("gid"):
-                resume_cmd = f"/home/tetsuya/.bun/bin/omp --resume {g_info['gid']} --auto-approve"
+                resume_cmd = f"{SERVICE_HOME / '.bun/bin/omp'} --resume {g_info['gid']} --auto-approve"
                 _tmux_run(["send-keys", "-t", target, resume_cmd, "Enter"])
                 return True, t(lang, "mm_wake_resume")
         except Exception:
             pass
 
     # 4. 调用 Hermes 进行智能诊断与操作注入
-    hermes_bin = "/home/tetsuya/.local/bin/hermes"
+    hermes_bin = str(SERVICE_HOME / ".local/bin/hermes")
     if os.path.exists(hermes_bin):
         prompt = (
             f"目标 tmux 会话 '{target}' 当前疑似卡住、中断或正在等待人类确认/选择。\n"
@@ -706,8 +709,8 @@ def tmux_wake_session(session_name: str, pane: str = "", lang=DEFAULT_LANG) -> t
             f"最后只输出一行中文简报，说明你执行了什么操作。"
         )
         try:
-            # 以 tetsuya 用户运行 hermes
-            cmd = ["sudo", "-n", "-u", "tetsuya", hermes_bin, "-z", prompt]
+            # 以服务用户运行 Hermes
+            cmd = ["sudo", "-n", "-u", SERVICE_USER, hermes_bin, "-z", prompt]
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=8)
             out_lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
             summary_msg = out_lines[-1] if out_lines else (proc.stderr.strip()[:100] or t(lang, "mm_wake_hermes", msg="—"))
@@ -738,7 +741,7 @@ def tmux_new_session(agent: str = "bash", cwd: str = "", name: str = "", prompt:
     if ok:
         name = f"{name}-{secrets.token_hex(2)}"
 
-    home_dir = "/home/tetsuya"
+    home_dir = str(SERVICE_HOME)
     cwd = (cwd or "").strip()
     if not cwd or cwd == "~":
         cwd = home_dir

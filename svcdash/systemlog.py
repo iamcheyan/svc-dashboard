@@ -49,3 +49,7 @@ def read(lines=200, priority=None):
             continue
     entries.sort(key=lambda x: x["ts"], reverse=True)
     return {"ok": True, "updated": time.time(), "entries": entries[:lines]}
+
+
+if __name__ == '__main__':
+    print(json.dumps(read(lines=60)))

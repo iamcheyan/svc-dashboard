@@ -1,14 +1,15 @@
 import json, os, re, shutil, socket, subprocess, time
 import urllib.request
 from datetime import datetime, timedelta
-from svcdash.config import SERVER_VER
+from svcdash.config import SERVER_VER, SERVICE_HOME
 from svcdash.procscan import read, gather
 from svcdash.sysinfo import sys_info
 from svcdash.goals import WATCHDOG_LOG
 from svcdash.i18n import t, DEFAULT_LANG
 
 # 清理扫描的目标家目录(与 runtimes.HOME 同一约定)。
-HOME_DIR = "/home/tetsuya"
+HOME_DIR = str(SERVICE_HOME)
+SERVICE_USER = os.environ.get("SVC_USER") or SERVICE_HOME.name
 # ================= 工具页: 健康检查 / 垃圾清理 / 网络速测 / 用户服务 =================
 # 全部纯标准库; 写操作只限下方枚举路径(红线: 用户媒体/System.db/git 历史/.env 永不触碰)。
 
@@ -523,7 +524,7 @@ def net_test(lang=DEFAULT_LANG):
 
 
 def _usvc_cmd(args, timeout):
-    return _run(["sudo", "-n", "-u", "tetsuya", "env",
+    return _run(["sudo", "-n", "-u", SERVICE_USER, "env",
                  "XDG_RUNTIME_DIR=/run/user/1000"] + args, timeout=timeout)
 
 

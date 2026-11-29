@@ -15,9 +15,11 @@ import os
 import subprocess
 import threading
 from svcdash.i18n import t, DEFAULT_LANG
+from svcdash.config import SERVICE_HOME
 import time
 
-_OMP = "/home/tetsuya/.bun/bin/omp"
+SERVICE_USER = os.environ.get("SVC_USER") or SERVICE_HOME.name
+_OMP = str(SERVICE_HOME / ".bun/bin/omp")
 _LOG = "/tmp/svcdash-aiclean.log"
 _LOCK = threading.Lock()
 _STATE = {"status": "idle", "started": 0.0, "pid": None}
@@ -40,7 +42,7 @@ PROMPT = """你是本机(NAS 服务器, Debian 13)的清理管家, 由 svc-dashb
 2. 区分: goal 任务的子进程(mapviewer/webclient 等被 goal 正在用的调试服务保留) vs 孤儿(如 mapviewer 预热 worker: 主进程已死或 CPU 满载但服务已重启)
    浏览器归属判定: chrome 进程沿 ppid 向上找到根 omp; 该 omp 所属会话的 jsonl mtime 距今超 1h(会话闲置/已完成) → 其浏览器属残存, 可收; 1h 内活跃 → 正在工作, 保留
 3. ~/.cache 下的 magiclab-chrome-* / *-chrome-profile 一次性浏览器 profile
-4. /tmp 与 /data/NAS/TMP/mir3-mapviewer-cache 的陈旧缓存(注意版本 hash 子目录, 只删非活跃代且 mtime 超 12h)
+4. /tmp 与 NAS 中 mapviewer 缓存目录的陈旧文件(注意版本 hash 子目录, 只删非活跃代且 mtime 超 12h)
 5. 大文件: du 扫 /tmp ~/.cache, 超 100M 的临时产物列入候选
 
 【动手规则】
@@ -77,9 +79,9 @@ def _work():
             p = subprocess.Popen(
                 [_OMP, "-p", "--no-session", "--auto-approve", PROMPT],
                 stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                cwd="/home/tetsuya", start_new_session=True,
-                env={**os.environ, "HOME": "/home/tetsuya",
-                     "PATH": "/home/tetsuya/.bun/bin:" + os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")})
+                cwd=str(SERVICE_HOME), start_new_session=True,
+                env={**os.environ, "HOME": str(SERVICE_HOME),
+                     "PATH": str(SERVICE_HOME / ".bun/bin") + ":" + os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")})
             with _LOCK:
                 _STATE["pid"] = p.pid
             rc = p.wait(timeout=MAX_RUN_S)

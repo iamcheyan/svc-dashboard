@@ -2,7 +2,7 @@
 
 ## 背景
 `docs/ui-audit-full.md` 是本整改的唯一事实依据（P0/P1 编号沿用文档）。
-仓库：`/home/tetsuya/development/svc-dashboard`（分支 main，单文件 dashboard.py ~7580 行）。
+仓库：`$HOME/development/svc-dashboard`（分支 main，单文件 dashboard.py ~7580 行）。
 服务：root systemd `svc-dashboard`（:80）。改动后必须 `sudo systemctl restart svc-dashboard` 并 curl 验证。
 
 ## 你的范围（只做这些，别碰别人的编号）

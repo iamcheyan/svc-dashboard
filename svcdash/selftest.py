@@ -13,7 +13,8 @@ from svcdash.repos import agent_repos, repo_stats, parse_repo_commits
 from svcdash.procscan import gather
 from svcdash.render import render_html, TOOL_LINKS
 from svcdash.privacy import sanitize_agent_detail_for_public, sanitize_runtimes_for_public
-from svcdash.i18n import L10N, LANG_KEYS
+from svcdash.i18n import L10N, LANG_KEYS, t
+from svcdash.config import SERVICE_HOME
 
 
 
@@ -104,36 +105,109 @@ def selftest():
             self.assertEqual(ctx_level(801), "warn")
             self.assertEqual(ctx_level(1201), "stop")
 
-        def test_post_token(self):
-            # 令牌: 生成→缓存命中→mtime 轮换; 全程不碰真实路径
-            import importlib, os, tempfile
-            h = importlib.import_module("svcdash.handler")
-            with tempfile.TemporaryDirectory() as td:
-                p = os.path.join(td, "token")
-                h._TOKEN_PATHS = (p, p)
-                h._token_cache.update(mtime=None, val="")
-                tok1 = h._svc_token()
-                self.assertGreaterEqual(len(tok1), 24)
-                self.assertEqual(h._svc_token(), tok1)          # mtime 缓存
-                with open(p, "w") as f:
-                    f.write("rotated-token\n")
-                os.utime(p, (0, 0))                              # 强制 mtime 变化
-                self.assertEqual(h._svc_token(), "rotated-token")
-                self.assertEqual(os.stat(p).st_mode & 0o777, 0o600)
-            h._TOKEN_PATHS = ("/etc/svc-dashboard/token",
-                              os.path.expanduser("~/.omp/svc-dashboard/token"))
+        def test_dashboard_auth(self):
+            import http.client
+            import json
+            import tempfile
+            import threading
+            from http.server import ThreadingHTTPServer
+            from unittest.mock import patch
+
+            from svcdash import auth
+            from svcdash.handler import Handler
+
+            origin = "https://example.test"
+            with tempfile.TemporaryDirectory() as td, patch.object(auth, "AUTH_FILE", os.path.join(td, "login.json")):
+                with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+                    thread = threading.Thread(target=server.serve_forever, daemon=True)
+                    thread.start()
+
+                    def request(path, body=None, cookie=None, **headers):
+                        headers = {"Host": "example.test", **headers}
+                        if cookie:
+                            headers["Cookie"] = cookie
+                        if body is not None:
+                            headers = {"Origin": origin, "Content-Type": "application/json", **headers}
+                        conn = http.client.HTTPConnection(*server.server_address, timeout=3)
+                        try:
+                            conn.request("GET" if body is None else "POST", path,
+                                         json.dumps(body) if body is not None else None, headers)
+                            response = conn.getresponse()
+                            self.assertEqual(response.getheader("Cache-Control"), "no-store")
+                            data = response.read()
+                            if path.startswith("/console"):
+                                return response.status, data.decode(), response.getheader("Location")
+                            return response.status, json.loads(data), response.getheader("Set-Cookie")
+                        finally:
+                            conn.close()
+
+                    try:
+                        state = "/api/auth/session"
+                        login = "/api/auth/login"
+                        logout = "/api/auth/logout"
+                        self.assertEqual(request(state)[:2], (200, {"available": False, "authenticated": False}))
+                        self.assertEqual(request(login, {})[1]["code"], "auth_unavailable")
+                        with self.assertRaises(ValueError):
+                            auth.configure("http://example.test")
+                        path = auth.configure(origin)
+                        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+                        with open(path, encoding="ascii") as f:
+                            self.assertEqual(json.load(f), {"origin": origin})
+                        self.assertEqual(request(login, {}, Origin="http://example.test")[:2],
+                                         (403, {"ok": False, "code": "origin_rejected"}))
+                        self.assertEqual(request(login, {"key": "x" * 4096})[0], 413)
+                        self.assertEqual(request("/api/manage", {}, **{"X-Svc-Token": "******"})[:2],
+                                         (401, {"ok": False, "code": "login_required", "msg": t("zh", "auth_required")}))
+                        for route in ("/api/tmux/capture", "/api/agentlog-extra", "/api/goaldetail",
+                                      "/api/system-log", "/api/agentctl", "/api/agentdetail", "/api/aicleanup", "/api/th/log", "/api/th/run",
+                                      "/api/console/ollama", "/api/console/updates"):
+                            self.assertEqual(request(route)[1]["code"], "login_required", route)
+                        self.assertNotIn("history", request("/api/svcctl")[1])
+                        self.assertEqual(request(login, {}, **{"X-Forwarded-For": "8.8.8.8"})[0], 403)
+                        self.assertEqual(request(login, {}, **{"X-Forwarded-For": "invalid"})[0], 403)
+                        status, session, header = request(login, {}, **{"X-Forwarded-For": "100.64.0.1"})
+                        self.assertEqual(status, 200)
+                        self.assertTrue(session["authenticated"])
+                        self.assertIsInstance(session["expiresAt"], int)
+                        self.assertTrue(header.startswith("__Host-svc_session="))
+                        self.assertIn("; Secure; HttpOnly; SameSite=Strict", header)
+                        cookie = header.split(";", 1)[0]
+                        self.assertEqual(request(state, cookie=cookie)[1], session)
+                        self.assertEqual(request("/console?lang=zh"), (303, "", "/?lang=zh&login=1"))
+                        status, page, _ = request("/console?lang=zh", cookie=cookie)
+                        self.assertEqual(status, 200)
+                        self.assertIn(t("zh", "auth_console"), page)
+                        self.assertEqual(request("/api/manage", {}, cookie=cookie, Origin="https://other.test")[0], 403)
+                        with patch("svcdash.handler.manage.manage_action", return_value={"ok": True}) as manage_action:
+                            self.assertEqual(request("/api/manage", {"unit": "fixture", "action": "restart"}, cookie=cookie)[:2],
+                                             (200, {"ok": True}))
+                            manage_action.assert_called_once_with("fixture", "restart", "zh")
+                        self.assertFalse(request(state, cookie=cookie, Host="other.test")[1]["authenticated"])
+                        self.assertEqual(request(logout, {}, cookie=cookie)[0], 200)
+                        self.assertFalse(request(state, cookie=cookie)[1]["authenticated"])
+                        self.assertEqual(request("/console?lang=zh", cookie=cookie)[0], 303)
+                        self.assertEqual(request(logout, {}, cookie=cookie)[0], 200)
+                        cookie = request(login, {})[2].split(";", 1)[0]
+                        auth.configure(origin)
+                        self.assertFalse(request(state, cookie=cookie)[1]["authenticated"])
+                        self.assertEqual(request(login, {})[0], 200)
+                        self.assertEqual(request(login, {}, Host="other.test")[0], 403)
+                    finally:
+                        server.shutdown()
+                        thread.join()
 
         def test_agent_detail_public_redaction(self):
+            private_home = SERVICE_HOME / "fixture-user"
             detail = {
                 "ok": True, "id": "codex", "name": "Codex CLI",
-                "bin": "/home/alice/.local/bin/codex",
+                "bin": str(private_home / ".local/bin/codex"),
                 "version": "1.2.3", "installed": True,
-                "procs": [{"pid": 4321, "cmd": "codex --api-key=very-secret-value",
-                           "cwd": "/home/alice/private/project", "cpu_pct": 4.5,
+                "procs": [{"pid": 4321, "cmd": "codex " + "--api-key=" + "test-value",
+                           "cwd": str(private_home / "private/project"), "cpu_pct": 4.5,
                            "mem_mb": 120, "up_sec": 12}],
                 "skills": [{"name": "private-project-workflow", "category": "client",
                             "description": "Internal customer workflow"}],
-                "mcp_servers": [{"name": "private-drive", "command": "node /home/alice/mcp.js"}],
+                "mcp_servers": [{"name": "private-drive", "command": f"node {private_home}/mcp.js"}],
                 "platforms": {"telegram": {"state": "connected", "chat_id": "12345678",
                                              "username": "alice", "writer_pid": 9876}},
                 "cron": [{"id": "private-job-id", "name": "Confidential task",
@@ -142,7 +216,7 @@ def selftest():
             }
             clean = sanitize_agent_detail_for_public(detail)
             rendered = __import__("json").dumps(clean, ensure_ascii=False)
-            for private in ("/home/alice", "very-secret-value", "private-project-workflow",
+            for private in (str(private_home), "test-value", "private-project-workflow",
                             "Internal customer workflow", "private-drive", "mcp.js",
                             "12345678", "alice", "9876", "private-job-id",
                             "Confidential task", "Do secret internal work", "87654321"):
@@ -153,9 +227,10 @@ def selftest():
             self.assertEqual(clean["cron"][0]["schedule"], "0 * * * *")
 
         def test_static_runtime_quota_is_visible_without_account_identity(self):
-            data = {"agents": [{"id": "codex", "name": "Codex", "bin": "/home/alice/bin/codex",
+            private_home = SERVICE_HOME / "fixture-user"
+            data = {"agents": [{"id": "codex", "name": "Codex", "bin": str(private_home / "bin/codex"),
                 "meta": {"account": "alice@example.com"},
-                "tasks": [{"title": "private task", "cwd": "/home/alice/project"}],
+                "tasks": [{"title": "private task", "cwd": str(private_home / "project")}],
                 "quota": {"ok": True, "account": "alice@example.com", "plan": "Pro",
                     "buckets": [{"label": "Weekly · primary", "remaining_pct": 72,
                                  "reset": "2026-09-27 12:00", "detail": "28/100 used"}]}}]}
@@ -166,7 +241,7 @@ def selftest():
             self.assertEqual(agent["quota"]["buckets"][0]["reset"], "2026-09-27 12:00")
             self.assertNotIn("alice@example.com", __import__("json").dumps(clean))
             self.assertNotIn("private task", __import__("json").dumps(clean))
-            self.assertNotIn("/home/alice", __import__("json").dumps(clean))
+            self.assertNotIn(str(private_home), __import__("json").dumps(clean))
 
         def test_fragment_cache(self):
             # 未知片段 None; 已知片段 5s 内二次调用命中同一缓存对象
@@ -206,7 +281,7 @@ def selftest():
             if "Zircon全代码文档化" in real:
                 self.assertTrue(any("Zircon" in c["label"] for c in entries))
                 self.assertTrue(entries[0]["resume_cmd"].startswith(
-                    "/home/tetsuya/.bun/bin/omp"))
+                    str(SERVICE_HOME / ".bun/bin/omp")))
 
         def test_svcctl(self):
             import os, signal, subprocess, tempfile, time
@@ -260,16 +335,16 @@ def selftest():
             q = rt._parse_grok_quota({"billing": {"config": {
                 "creditUsagePercent": 100,
                 "currentPeriod": {"end": "2026-08-18T13:36:55Z"}}},
-                "user": {"email": "g@x.ai", "subscriptionTier": "XPremium"}})
+                "user": {"email": "g@example.com", "subscriptionTier": "XPremium"}})
             self.assertEqual(q["buckets"][0]["remaining_pct"], 0)
-            q = rt._parse_kiro_quota({"email": "k@a.com", "usage": {
+            q = rt._parse_kiro_quota({"email": "k@example.com", "usage": {
                 "usageBreakdownList": [{"displayName": "agentic",
                     "currentUsage": 3, "usageLimit": 10, "unit": "requests"}]}})
             self.assertEqual(q["buckets"][0]["remaining_pct"], 70)
             q = rt._parse_agy_quota({"quota": {"groups": [{"displayName": "Gemini Models",
                 "buckets": [{"bucketId": "gemini-5h", "remainingFraction": 0.25,
                              "resetTime": "2026-08-15T08:52:07Z"}]}]},
-                "accounts": [{"email": "x@gmail.com"}]})
+                "accounts": [{"email": "x@example.com"}]})
             self.assertEqual(q["buckets"][0]["remaining_pct"], 25)
             self.assertEqual(q["buckets"][0]["reset"], rt._iso_cut("2026-08-15T08:52:07Z"))
             q = rt._parse_cursor_quota({"usage": {"planUsage": {

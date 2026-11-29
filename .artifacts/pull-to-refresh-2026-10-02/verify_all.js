@@ -1,8 +1,10 @@
-import puppeteer from "/home/tetsuya/.bun/install/global/node_modules/puppeteer-core";
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
+const puppeteer = require(process.env.PUPPETEER_CORE_PATH || "puppeteer-core");
 import fs from "node:fs";
 import path from "node:path";
 
-const CHROME_PATH = "/home/tetsuya/.omp/puppeteer/chrome/linux-150.0.7871.24/chrome-linux64/chrome";
+const CHROME_PATH = process.env.CHROME_PATH || "google-chrome";
 const ARTIFACTS_DIR = path.resolve(".artifacts/pull-to-refresh-2026-10-02");
 
 async function sleep(ms) {

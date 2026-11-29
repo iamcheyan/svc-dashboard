@@ -78,6 +78,7 @@ def sys_info():
     info["goalload"] = {"load15": load15, "cores": info["cpu_count"],
                         "zone": zone, "n": n,
                         "cpu_top": tops["cpu"], "mem_top": tops["mem"]}
+    info["sampled_at"] = time.time()
     return info
 
 

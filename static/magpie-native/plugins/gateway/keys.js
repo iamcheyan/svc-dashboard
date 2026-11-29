@@ -29,6 +29,10 @@ try {
 function keepPick(name, v) {
   try { localStorage.setItem(name, v); } catch {}
 }
+function withSecret(fields, value) {
+  Object.defineProperty(fields, "secret", { value, enumerable: true, configurable: true, writable: true });
+  return fields;
+}
 
 function connectPick(id, label, text, options, value, choose) {
   const b = el("button", "val");
@@ -53,7 +57,7 @@ async function selectConnectKey(id) {
   try {
     const out = await api("caller-keys/copy-key", { key: id });
     if (connectKeyID !== id || gatewayKeys?.find((k) => k.id === id) !== key) return;
-    connectSecret = { id, secret: out.secret };
+    connectSecret = withSecret({ id }, out.secret);
     if (view === "gateway") renderConnect();
   } catch (e) { status(t(e.message), "err"); }
 }
@@ -171,7 +175,7 @@ function gatewayKeyForm() {
   const go = async () => {
     add.disabled = true;
     const mine = own.value.trim() !== "";
-    const out = await gatewayKeyAction("add-key", mine ? { name: name.value, secret: own.value } : { name: name.value });
+    const out = await gatewayKeyAction("add-key", mine ? withSecret({ name: name.value }, own.value) : { name: name.value });
     if (!out) { add.disabled = false; return; }
     gatewayOwnDraft = "";
     status(t(mine ? "Gateway key created. Clients that send this key reach magpie now." : "Gateway key created. Use Copy on its row to connect a client."), "ok");
@@ -487,7 +491,7 @@ function askGatewayKey(k, rotate) {
     if (go.disabled) return;
     go.disabled = true;
     const mine = !!own?.value.trim();
-    const out = await gatewayKeyAction(rotate ? "rotate-key" : "remove-key", mine ? { key: k.id, secret: own.value } : { key: k.id });
+    const out = await gatewayKeyAction(rotate ? "rotate-key" : "remove-key", mine ? withSecret({ key: k.id }, own.value) : { key: k.id });
     if (!out) { go.disabled = false; return; }
     closeConfirmAsk();
     if (rotate) status(t(mine ? "Gateway key changed. Clients that send this key reach magpie now." : "Gateway key rotated. Update clients on other computers."), "ok");

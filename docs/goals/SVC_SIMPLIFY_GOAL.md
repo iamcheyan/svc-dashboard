@@ -2,7 +2,7 @@
 
 ## 目标
 
-在现有仓库 `/home/tetsuya/development/svc-dashboard` 的分支 `feature/simplify-dashboard` 上，完成一次可验证的 svc-dashboard 功能精简，并彻底删除“文件浏览”功能。
+在现有仓库 `$HOME/development/svc-dashboard` 的分支 `feature/simplify-dashboard` 上，完成一次可验证的 svc-dashboard 功能精简，并彻底删除“文件浏览”功能。
 
 ## 当前背景
 

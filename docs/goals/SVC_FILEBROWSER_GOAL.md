@@ -6,7 +6,7 @@
 svc-dashboard（~/development/svc-dashboard/dashboard.py，:80，单文件内嵌前端）。
 现在 ツール 页里的文件浏览是内嵌小节，用户要求改造成**独立功能页**：
 - 一个**按钮入口**（工具页里放「文件」大按钮/卡片，点击进入独立文件浏览视图）
-- 从 **/home/tetsuya（home 目录）** 开始浏览
+- 从 **~（home 目录）** 开始浏览
 - **文本文件打开预览**（.txt/.md/.log/.json/.py/.js/.html/.css/.sh/.yml/.toml/.conf 等）
 - **好看、精致、功能齐全**——按 iOS 文件 App 的质感做
 
@@ -28,7 +28,7 @@ svc-dashboard（~/development/svc-dashboard/dashboard.py，:80，单文件内嵌
 - **交互**：
   - 点目录进入；点文本文件→打开预览；点图片→图片预览（已有能力复用）
   - 行左滑（移动）/hover 按钮（桌面）：复制路径、下载（GET 已有）
-  - 顶部下拉回到上级（面包屑点击）；回到 home 按钮（🏠 一键回 /home/tetsuya）
+  - 顶部下拉回到上级（面包屑点击）；回到 home 按钮（🏠 一键回 ~）
 
 ### 文本预览（核心新功能）
 - 打开方式：覆盖式阅读视图（顶栏 ← 返回列表 | 文件名 | 大小 | ··· 菜单）
@@ -55,7 +55,7 @@ svc-dashboard（~/development/svc-dashboard/dashboard.py，:80，单文件内嵌
 - 复用/扩展现有 `/api/fs/list`：支持 `?path=` 任意 home 下路径、返回 mtime/size/
   is_dir/项数；`/api/fs/file` 支持 text=true 返回 UTF-8 文本（带 encoding 检测标记）
 - **安全边界（不变的红线）**：
-  - 根白名单：**/home/tetsuya**（含子目录）+/tmp；拒绝其他（含 /etc /root /proc）
+  - 根白名单：**~**（含子目录）+/tmp；拒绝其他（含 /etc /root /proc）
   - 路径穿越防护（resolve 后必须仍在白名单内）；符号链接跟随但同样校验终点
   - 敏感文件拒绝列表：.env*、*key*、*secret*、*.pem、id_rsa*、credentials*、
     .git/config、known_hosts → 404（list 显示但打开 404？——不：列表也直接不显示，
@@ -68,8 +68,8 @@ svc-dashboard（~/development/svc-dashboard/dashboard.py，:80，单文件内嵌
 1. 手机 390x844：入口卡→浏览→进 3 层目录→面包屑跳回→打开 md 和 py 文件预览
    （高亮/行号/搜索/换行切换/字号）→GB18030 文件重开→返回，全程截图
 2. 桌面 1280：双栏布局（列表+预览侧栏）截图；hover 按钮可用
-3. 安全面：`?path=/etc` 403/404；`?path=/home/tetsuya/../x` 穿越 404；
-   `?path=~/.env` 敏感 404；/home/tetsuya/development 正常
+3. 安全面：`?path=/etc` 403/404；`?path=~/../x` 穿越 404；
+   `?path=~/.env` 敏感 404；~/development 正常
 4. 5MB 大文本截断提示；二进制检测；空目录提示
 5. console 零报错；py_compile 过；服务重启回归（每页高度/缩放禁令/手势/明暗主题不回归）
 6. 转场动画 prefers-reduced-motion 降级

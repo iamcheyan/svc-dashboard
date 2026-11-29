@@ -154,10 +154,10 @@ def ping_peer(peer):
         return {"ok": False, "msg": "Invalid peer address"}
 
     rc, out, err = _tailscale_cmd(["ping", "--timeout", "3s", "-c", "1", peer], timeout=5)
-    # 示例输出：pong from hx90 (100.119.175.56) via 192.168.3.188:41641 in 382ms
+    # 示例输出包括对端主机名、路由类型与延迟，不保留机器地址。
     # 或 pong from ... via DERP(tokyo) in 45ms
     if rc != 0 and not out:
-        return {"ok": False, "msg": err or f"Ping failed with rc={rc}"}
+        return {"ok": False, "msg": err or f"Ping failed with rc={rc}", "measured_at": time.time()}
 
     m_time = re.search(r"in ([\d.]+)\s*(ms|s)\b", out)
     m_via = re.search(r"via ([^\s]+) in", out)
@@ -175,6 +175,7 @@ def ping_peer(peer):
         "ok": bool(rtt is not None),
         "peer": peer,
         "rtt_ms": rtt,
+        "measured_at": time.time(),
         "via": via,
         "direct": is_direct,
         "raw": out

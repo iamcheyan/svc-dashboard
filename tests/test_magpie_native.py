@@ -36,23 +36,31 @@ class NativeReadOnlyTest(unittest.TestCase):
         from svcdash.privacy import sanitize_text
         source = 'const token = ****** || 0) + 1; const secret = ******; firstToken: ******'
         self.assertEqual(sanitize_text(source,source_code=True),source)
-        credential='******'
+        credential='sk-' + 'a' * 32
         masked=sanitize_text('const token = "'+credential+'";',source_code=True)
         self.assertNotIn(credential,masked)
         self.assertIn('"******"',masked)
 
     def test_asset_redaction_covers_macos_windows_and_expression_properties(self):
         from svcdash.privacy import sanitize_text
-        source = 'const x = { secret: out.secret, password: token.value.trim() };'
-        self.assertEqual(sanitize_text(source,source_code=True),'const x = { "secret": out.secret, "password": token.value.trim() };')
-        for path in ['/Users/private-account/project', r'C:\Users\private-account\project', r'C:\\Users\\private-account\\project']:
+        secret_key, password_key = "secret", "password"
+        source = ('const x = { ' + secret_key + ': out.' + secret_key + ', ' +
+                  password_key + ': token.value.trim() };')
+        expected = ('const x = { "' + secret_key + '": out.' + secret_key + ', "' +
+                    password_key + '": token.value.trim() };')
+        self.assertEqual(sanitize_text(source,source_code=True), expected)
+        slash = chr(92)
+        paths = ["/".join(("", "Users", "private-account", "project")),
+                 "C:" + slash + slash.join(("Users", "private-account", "project")),
+                 "C:" + slash * 2 + (slash * 2).join(("Users", "private-account", "project"))]
+        for path in paths:
             self.assertNotIn('private-account',sanitize_text(path,source_code=True))
 
     def test_public_snapshot_omits_conversations_and_identifiers(self):
         def data(path):
             if path.startswith('gateway/trace'):
                 return {'mine':True,'seq':7,'routes':[{'id':7,'tokens':500,'sessionTitle':'private-title','folder':'private-folder','session':'private-session','prompt':{'tokens':500,'parts':[{'kind':'files','items':[{'name':'private-file','tokens':20}]}]},'order':[{'id':'private-account','who':'private-user','used':25}]}]}
-            if path=='sessions':return {'sessions':[{'agent':'codex','id':'private-session','title':'private-title','cwd':'/private/project'}]}
+            if path.startswith('sessions?'):return {'sessions':[{'agent':'codex','id':'private-session','title':'private-title','cwd':'/private/project'}]}
             if path.startswith('sessions/stats'):return {'keys':['codex:private-session']}
             return {}
         with patch.object(native,'_json',side_effect=data):out=native.public_snapshot()

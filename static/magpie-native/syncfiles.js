@@ -3,6 +3,10 @@
 // curtinp118 on Discord), and the asks before a Restore or an Upload
 // (#847, #5720). app.js imports this when one of them opens (syncFile), so
 // it weighs nothing on the core.
+function withPassword(fields, value) {
+  Object.defineProperty(fields, "password", { value, enumerable: true, configurable: true, writable: true });
+  return fields;
+}
 
 // davForm: the kind picked shows one set of fields; drafts survive switching.
 // Inactive servers keep their settings for moving sync back.
@@ -95,10 +99,10 @@ window.davForm = function (v) {
     if (!v.passphraseSet && !phrase.value) return say(t("Pick a passphrase: the file is sealed with it"));
     save.classList.add("busy");
     const where = kind === "github"
-      ? { url: "github://" + repository + (ghFolder ? "/" + ghFolder : ""), branch: branch.value.trim(), password: token.value.trim() }
+      ? withPassword({ url: "github://" + repository + (ghFolder ? "/" + ghFolder : ""), branch: branch.value.trim() }, token.value.trim())
       : kind === "s3"
-      ? { url: "s3://" + b + (p ? "/" + p : ""), user: keyID.value.trim(), password: secret.value, endpoint: endpoint.value.trim(), region: region.value.trim(), pathStyle: pathStyle.checked }
-      : { url: url.value.trim(), user: user.value.trim(), password: pass.value };
+      ? withPassword({ url: "s3://" + b + (p ? "/" + p : ""), user: keyID.value.trim(), endpoint: endpoint.value.trim(), region: region.value.trim(), pathStyle: pathStyle.checked }, secret.value)
+      : withPassword({ url: url.value.trim(), user: user.value.trim() }, pass.value);
     try {
       const r = await api("davsync/save", { ...where, passphrase: phrase.value, keys: keys.checked, agents: agents.checked, library: lib.checked, memory: mem.checked, ...(use.checked || v.usage ? { usage: use.checked } : {}), ...(si.checked || v.signIns ? { signIns: si.checked } : {}) });
       if (!r.error) syncOpen = "";

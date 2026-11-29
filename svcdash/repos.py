@@ -3,21 +3,23 @@ from pathlib import Path
 from svcdash.goals import watchdog_goals, parse_completed_goals
 from svcdash.agents import scan_omp, scan_codex
 from svcdash.i18n import t, DEFAULT_LANG
+from svcdash.config import SERVICE_HOME, DEVELOPMENT_DIR
 # ---------------- 仓库层: development git 仓库 + agent/goal 改动仓库 ----------------
 # 仓库集合包括 ~/development 下的 Git 项目，也补充 Hermes worktree 与
 # agent/goal 使用过的仓库根。只跳过依赖与缓存目录。
 # 本地仓库清单与统计仅供轨迹页按需读取；活动提交只读 GitHub Actions 的公开活动快照。
 
-_DEVELOPMENT_ROOT = "/home/tetsuya/development"
-_HERMES_WORKTREES_ROOT = "/home/tetsuya/.hermes/worktrees"
+_DEVELOPMENT_ROOT = str(DEVELOPMENT_DIR)
+_HERMES_WORKTREES_ROOT = str(SERVICE_HOME / ".hermes/worktrees")
 _REPO_SKIP_DIRS = {".git", ".hg", ".svn", ".venv", "venv", "node_modules",
                    "__pycache__", ".pytest_cache", ".mypy_cache", ".tox",
                    "target", "build", "dist", "vendor"}
 
 _repo_set_cache = {"t": 0.0, "repos": None}
 _repo_stats_cache = {"t": 0.0, "data": None}
-_REPO_STATS_PATH = Path("/home/tetsuya/.cache/svc-dashboard/repos.json")
-_REPO_LIST_PATH = Path("/home/tetsuya/.cache/svc-dashboard/repos-list.json")
+_CACHE_HOME = Path(os.environ.get("XDG_CACHE_HOME", SERVICE_HOME / ".cache"))
+_REPO_STATS_PATH = _CACHE_HOME / "svc-dashboard/repos.json"
+_REPO_LIST_PATH = _CACHE_HOME / "svc-dashboard/repos-list.json"
 _REPO_LIST_TTL = 600        # 仓库清单 10 分钟重扫一次
 _repo_refresh_lock = threading.Lock()
 
@@ -84,7 +86,7 @@ def _refresh_repo_stats(repos):
 
 
 def _git(repo, args, timeout=6):
-    """只读跑 git;服务以 root 跑、仓库属主是 tetsuya,用 safe.directory=*
+    """只读跑 git;服务以 root 跑、仓库属主可能是其他用户,用 safe.directory=*
     跳过 dubious-ownership;--no-optional-locks 防止 status 刷新别人的索引。"""
     cmd = ["git", "-c", "safe.directory=*", "-c", "core.quotepath=off",
            "--no-optional-locks", "-C", repo] + args
@@ -553,12 +555,14 @@ def repo_commit_diff(repo_name, commit_sha, max_bytes=100 * 1024, lang=DEFAULT_L
     }
 
 
-def repo_stats(refresh=False):
-    """Return the persisted repo index immediately; refresh stale data in one worker."""
-    repos = agent_repos()
+def repo_stats(refresh=False, *, cached_only=False):
+    """Return the repo index; a cache-only caller never discovers repos or runs Git."""
     if _repo_stats_cache["data"] is None:
         _load_repo_stats_snapshot()
     cached = _repo_stats_cache["data"]
+    if cached_only:
+        return cached if cached is not None else {"ok": False, "repos": []}
+    repos = agent_repos()
     cached_paths = {r.get("path") for r in cached["repos"]} if cached else set()
     missing = set(repos) - cached_paths
     stale = time.time() - _repo_stats_cache["t"] >= 60

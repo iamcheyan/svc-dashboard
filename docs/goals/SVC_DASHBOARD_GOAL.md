@@ -88,7 +88,7 @@ dbeditor:8810 / dbviewer:8800 / wilviewer:8765 / mapviewer:8899。
    （/tmp/svc_dash_desktop.png、/tmp/svc_dash_mobile.png，
    用无头浏览器截图：DISPLAY=:100 有 Xvfb+openbox）
 8. ✅ 服务重启后 80 端口正常响应（curl 首页 200 且含"Goal"字样区块）
-9. ✅ git commit + push 到 iamcheyan/svc-dashboard（中文信息）；
+9. ✅ git commit + push 到 <owner>/svc-dashboard（中文信息）；
    dashboard.py 改动前先备份为 dashboard.py.bak-<date>
 
 ## 五、边界

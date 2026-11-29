@@ -14,7 +14,7 @@
 - 端点（纯标准库）：
   - `GET /api/fs/list?path=...` 目录列表（名称/大小/mtime/类型）
   - `GET /api/fs/file?path=...&mode=view|download` 文件预览/下载
-- 根白名单：`~/development`、`~/NAS`、`/tmp`、`~/.omp/logs`（只读浏览+下载）
+- 根白名单：development、NAS、temporary files and agent logs folders under the service user's home（只读浏览+下载）
 - **安全**：os.path.realpath 后必须以白名单根开头（防穿越）；`.env`/`*key*`/`*secret*`/
   `id_rsa*`/`*.pem` 文件名模式直接 404；符号链接跟随一层并复检 realpath
 - 预览类型：图片（png/jpg/webp/gif→直接显示）、文本（md/py/js/ts/json/log/txt/yaml/
@@ -51,7 +51,7 @@
 - UI：扫描按钮 → 项目列表（勾选框+大小+说明）→「执行清理」→ 结果
 
 ### F4 快速复制组（小）
-- 健康卡下方：ssh 命令（tetsuya@<host>）/ tailscale IP / 局域网 IP，点击复制
+- 健康卡下方：ssh 命令（<service-user>@<host>）/ tailscale IP / 局域网 IP，点击复制
 
 ## 三、还能加的（用户问"还能再增加什么"——全部实现，小而美）
 - **G1 快捷启动**：「ツール」页常驻工具直达 chips（dbeditor:8810/mapviewer:8899/
@@ -65,7 +65,7 @@
 - **G4 计划任务一览**：crontab -l 解析展示（只读）
 
 ## 四、验收
-1. 文件浏览：浏览 development/NAS 成功；图片预览+文本查看+下载各一截图；
+1. 文件浏览：浏览 development 与 NAS 文件夹成功；图片预览+文本查看+下载各一截图；
    `?path=../../etc/passwd` 404；`.env` 404（日志证明）
 2. 健康检查：跑一次返回全项；磁盘趋势基线落盘；端口心跳有 up/down 区分（截图）
 3. 清理：dry-run 扫描列表含 ≥5 项各带大小；勾选执行后 df 对比释放量展示；
