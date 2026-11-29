@@ -1,0 +1,33 @@
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+import unittest
+
+from scripts.build_public_shell import build
+from unittest.mock import patch
+
+
+class PublicShellTest(unittest.TestCase):
+    def test_shell_boot_has_only_static_template_and_snapshot_locations(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
+                'GITHUB_REPOSITORY': 'example-owner/svc-dashboard',
+                'SVC_PUBLIC_DOMAIN': 'svc.example.invalid'}):
+            build(tmp)
+            allowed = {'static', 'readonly', 'auto', 'lang', 't', 'icons', 'iconFiles', 'redactRe',
+                       'githubSnapshotUrl', 'machineSnapshotUrl', 'magpieSnapshotUrl'}
+            forbidden = {'apiData', 'sysData', 'pullrequests', 'githubContributions', 'runtimesData', 'magpieUsage'}
+            for html in Path(tmp).glob('index*.html'):
+                text = html.read_text(encoding='utf-8')
+                match = re.search(r'window\.__BOOT__=(.*?);</script>', text)
+                self.assertIsNotNone(match)
+                boot = json.loads(match.group(1))
+                self.assertTrue(set(boot) <= allowed)
+                self.assertTrue(boot['static'] and boot['readonly'] and boot['auto'] == 0)
+                self.assertFalse(set(boot) & forbidden)
+                self.assertEqual(boot['lang'], 'zh' if html.name == 'index.html' else html.stem[-2:])
+            snapshot = (Path(tmp) / 'static/magpie-native/snapshot.js').read_text()
+            self.assertEqual(snapshot.strip(), 'window.SVC_MAGPIE_SNAPSHOT = null;')
+            self.assertTrue((Path(tmp) / '.nojekyll').is_file())
+            self.assertEqual((Path(tmp) / 'CNAME').read_text(), 'svc.example.invalid\n')

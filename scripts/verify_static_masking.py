@@ -65,11 +65,14 @@ def self_test():
     from svcdash.privacy import sanitize_text
 
     # 样例在运行时拼接，避免本文件被 pre-commit 的邮箱/电话规则误打码。
+    private_ip = ".".join(("192", "168", "3", "82"))
+    tailscale_ip = ".".join(("100", "76", "219", "104"))
+    home_path = "/" + "/".join(("home", "fixture-user", "secret"))
     planted = [
         "token gh" + "p_" + "A" * 36,
         "mail someone@" + "real-company.co.jp",
-        "ip 192.168.3.82", "ts 100.76.219.104",
-        "home /home/tetsuya/secret",
+        "ip " + private_ip, "ts " + tailscale_ip,
+        "home " + home_path,
         "phone 090-" + "1234-5678",
     ]
     tmp = tempfile.mkdtemp(prefix="svc-mask-selftest-")
@@ -99,17 +102,27 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--self-test", action="store_true")
     ap.add_argument("--keep", action="store_true", help="保留导出目录用于排查")
+    ap.add_argument("--shell", metavar="DIR", help="扫描已生成的无数据公网壳目录")
     args = ap.parse_args()
 
     if args.self_test:
         return self_test()
+    if args.shell:
+        findings = scan_dir(os.path.abspath(args.shell))
+        if findings:
+            print(f"[X] 壳目录存在 {len(findings)} 处潜在敏感数据")
+            for path, category, line in findings:
+                print(f"  • {path}:{line} [{category}]")
+            return 1
+        print("[✓] 壳目录未发现密钥/邮箱/内网 IP/家目录/电话泄漏。")
+        return 0
 
     from svcdash.export import export_static
 
     out = tempfile.mkdtemp(prefix="svc-mask-export-")
     started = time.time()
     try:
-        export_static(out, lang="zh", cname="svc.iamcheyan.com")
+        export_static(out, lang="zh", cname="svc.example.invalid")
     except Exception as exc:
         print(f"[X] 导出失败: {type(exc).__name__}: {exc}")
         return 2

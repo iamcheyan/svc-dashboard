@@ -45,7 +45,7 @@ PHONE_RE = re.compile(r'(?<![\d.])(?:\+\d{1,3}[ -]?)?0\d{2,3}[ -]\d{3,4}[ -]\d{4
 PRIVATE_IP_RE = re.compile(r'\b(192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b')
 TAILSCALE_IP_RE = re.compile(r'\b(100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3})\b')
 
-# 个人家目录路径特征 (如 /home/tetsuya -> ~)
+# 个人家目录路径特征会被归一化为 ~
 HOME_DIR_RE = re.compile(r"(?i)/(?:home|users)/[^/\s`'\"\\]+")
 WINDOWS_HOME_RE = re.compile(r"(?i)[A-Z]:(?:\\)+Users(?:\\)+[^\\\s`'\"<>]+")
 HOME_REL_RE = re.compile(r'~(?:/[^\s/]+)+')
@@ -151,7 +151,7 @@ def sanitize_text(text: str, mask_ips: bool = True, mask_paths: bool = True, sou
 
     if source_code:
         # Quote object property names without changing executable expressions.
-        # Publication scanners otherwise mistake `secret: out.secret` for a key.
+        # Publication scanners can mistake masked source-code examples for credentials.
         text = re.sub(r'([,{]\s*)(secret|password|passwd|clientSecret|apiKey|accessToken|authToken)(?=\s*:\s*[A-Za-z_$])',
                       lambda m: m.group(1) + '"' + m.group(2) + '"', text)
     out = mask_secret(text, source_code=source_code)

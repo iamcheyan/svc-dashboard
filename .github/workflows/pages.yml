@@ -1,0 +1,92 @@
+name: Publish public Pages shell
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'static/**'
+      - 'svcdash/render.py'
+      - 'svcdash/i18n.py'
+      - 'svcdash/icons.py'
+      - 'svcdash/export.py'
+      - 'svcdash/privacy.py'
+      - 'scripts/build_public_shell.py'
+      - '.github/workflows/pages.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: public-pages-shell
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout template source
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: source
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build data-free shell
+        working-directory: source
+        env:
+          SVC_PUBLIC_DOMAIN: svc.${{ github.repository_owner }}.com
+        run: python3 scripts/build_public_shell.py ../dist
+
+      - name: Validate public shell assets
+        working-directory: source
+        run: |
+          while IFS= read -r -d '' file; do
+            node --input-type=module --check < "$file"
+          done < <(find ../dist/static -type f -name '*.js' -print0)
+          python3 scripts/verify_static_masking.py --shell ../dist
+          python3 - ../dist <<'PY'
+          import json, os, pathlib, re, sys
+          root = pathlib.Path(sys.argv[1])
+          forbidden = {'apiData','sysData','pullrequests','githubContributions','runtimesData','magpieUsage'}
+          allowed = {'static','readonly','auto','lang','t','icons','iconFiles','redactRe','githubSnapshotUrl','machineSnapshotUrl','magpieSnapshotUrl'}
+          for page in root.glob('index*.html'):
+              match = re.search(r'window\.__BOOT__=(.*?);</script>', page.read_text())
+              if not match: raise SystemExit(f'missing BOOT in {page.name}')
+              boot = json.loads(match.group(1))
+              if set(boot) - allowed or set(boot) & forbidden: raise SystemExit(f'invalid BOOT keys in {page.name}')
+          for path in ('CNAME','.nojekyll','static/magpie-native/snapshot.js'):
+              if not (root/path).is_file(): raise SystemExit(f'missing {path}')
+          if (root/'CNAME').read_text().strip() != os.environ['SVC_PUBLIC_DOMAIN']: raise SystemExit('unexpected CNAME')
+          if (root/'static/magpie-native/snapshot.js').read_text().strip() != 'window.SVC_MAGPIE_SNAPSHOT = null;': raise SystemExit('native snapshot stub was changed')
+          PY
+
+      - name: Checkout current Pages branch
+        uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+          path: published
+          persist-credentials: true
+
+      - name: Replace the published tree with the validated shell
+        run: |
+          rsync -a --delete dist/ published/
+          git -C published config user.name github-actions[bot]
+          git -C published config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git -C published add -A
+          if git -C published diff --cached --quiet; then
+            echo 'Pages shell unchanged'
+            exit 0
+          fi
+          git -C published commit -m 'Publish data-free Pages shell'
+          git -C published push origin HEAD:refs/heads/gh-pages

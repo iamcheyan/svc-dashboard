@@ -149,23 +149,27 @@ GitHub 活动、公开 PR 与贡献日历由 `github-snapshots.yml` 在 GitHub �
 
 ## 八、静态公网看板自动发布
 
-公网地址：`https://svc.iamcheyan.com`。静态版不是实时 API，而是本机定期生成的脱敏快照。
-自动发布使用本机 systemd **用户级** timer，不依赖 GitHub Actions 访问本机的 tmux、Goal、进程和日志。
+公网地址：`https://svc.${GITHUB_REPOSITORY_OWNER}.com`。静态版由页面模板、GitHub 公开快照和本机脱敏快照组成；浏览器只读取公开 JSON，不访问本机 dashboard API。
+
+- `gh-pages` 仅保存三语 HTML 壳与 `static/**`，由 `.github/workflows/pages.yml` 在相关模板代码变更时构建并提交，不设定时发布。
+- `github-data/github-snapshots.json` 由托管 GitHub Actions 每 15 分钟采集公开提交、PR、合并与贡献日历。
+- `github-data/machine.json` 与 `magpie.json` 由本机用户级 timer 每天 08:00、14:00、20:00 更新；发布脚本只提交这两个文件，不改写 `github-snapshots.json`，不触碰 `gh-pages`。
+- 本机导出不采集 GitHub，不扫描本地 git log；仓库统计只读已有缓存。系统、服务和曲线仍来自本机；Magpie 原生大视图在用户进入用量页时才下载。
+- 静态站壳不含机器数据。三个 JSON 独立失败，页面保留另一来源和上次成功数据；本机文件按 zh/en/ja 分语言脱敏。Magpie 原生快照不写入 HTML 或 `snapshot.js`。
 
 ### 发布逻辑
 
 ```text
-本机数据源 → export_static() → Goal/Agent/Tmux/命令/路径二次脱敏
-           → 生成 cache-busting CSS/JS 版本
-           → 计算整站 hash
-           → 与上次已发布 hash 相同则跳过
-           → 有变化才 force-push origin/gh-pages
+main 的模板源码 → GitHub Actions → gh-pages（只含 HTML/CSS/JS/资源）
+公开 GitHub 信号 → GitHub Actions → github-data/github-snapshots.json
+本机状态 → export_machine_snapshot() → 脱敏 JSON → github-data/machine.json + magpie.json
 ```
 
-- 默认按本机时间每天 06:00–23:45，每 15 分钟运行一次，另有最多 2 分钟随机延迟；停机期间错过的任务不补跑。
-- `flock` 防止上一次收集或推送未完成时重入。
-- 状态 hash 位于 `~/.cache/svc-dashboard-static/last-published.sha256`。
-- 默认自定义域名为 `svc.iamcheyan.com`，可用 `SVC_DASHBOARD_CNAME` 覆盖。
+- Pages workflow 只在页面模板资源变更或手动 dispatch 时运行；提交时用普通 Git 更新 `gh-pages`，不 force-push。
+- `github-snapshots.yml` 每小时第 7、22、37、52 分运行，推送前最多尝试三次 `git pull --rebase`，只暂存 `github-snapshots.json`。
+- 本机 timer 每天 08:00、14:00、20:00 运行，随机延迟最多 5 分钟；`Persistent=false`，停机时错过的发布不补跑。单次 service 限制为 256M、25% CPU、180 秒。
+- `flock` 防止本机采集或推送任务重入。机器 JSON 的内容 hash 位于 `~/.cache/svc-dashboard-static/last-machine.sha256`；最近成功的脱敏 JSON 与曲线缓存也位于 `~/.cache/svc-dashboard-static/`。
+- 发布脚本仅提交 `machine.json` 和成功生成的 `magpie.json`，提交信息固定为 `Update machine snapshot`。失败时不更新 hash；没有新 Magpie 快照时保留数据分支原文件。
 - 公开仓库的提交评论、文件变更路径和仓库轨迹按用户要求保留；Goal/Agent 对话、Tmux 标题/路径/终端输出仍脱敏。
 - 静态任务页（公开）：只发布 issue 标题 + 摘要，且按字段脱敏（`sanitize_text`：密钥/家目录/内网 IP）；
   不采集正文、分支、机器、条目编号与执行日志。页面不渲染任何操作按钮，右侧详情用马赛克占位条，
@@ -179,10 +183,10 @@ GitHub 活动、公开 PR 与贡献日历由 `github-snapshots.yml` 在 GitHub �
 - 因此活动页出现“部分正常、部分 `[内容已脱敏]`”是预期行为，不是导出失败：前者是公开 Git 活动，后者是 Agent/Goal 内部日志。
 - 自动发布器产生的 `svc-dashboard` / `Update sanitized static snapshot ...` 维护提交只保留最新一条作为运行状态，其余历史在首页和活动页折叠；活动页可展开全部自动发布历史。匹配仅针对提交说明以 `Update sanitized static snapshot` 开头的自动构建提交，其他 `svc-dashboard` Git 提交照常显示。
 - 只读静态快照顶部的“在线版”入口用于切回实时 dashboard：从内网地址打开时回到当前内网主机，从 Tailscale 地址打开时回到当前 Tailscale 主机，从公网 GitHub Pages 打开时默认回到本机 Tailscale 地址（`BOOT.tl.hosts.tailscale`）。该入口只在静态只读版显示。
-- 静态快照的负荷/CPU 图注入发布器缓存的真实 1 秒采样：每次生成时采集 48 点写入 `~/.cache/svc-dashboard-static/chart.json`，`BOOT.chartData` 携带这批数据。页面按时间顺序每秒将可视 24 点窗口向左推进，播放到缓存末尾后从头重播；不请求在线 API，也不生成合成读数。
+- 静态负荷/CPU 图复用 `~/.cache/svc-dashboard-static/chart.json` 的真实点，并在每次机器快照追加至多一个新点，最多保留 48 点；采样无有效 CPU 值时最多等待一秒重试。页面回放已有点，不请求在线 API，也不生成合成读数。
 - 界面语言支持中文、英文、日文：在线版默认遵从浏览器 `Accept-Language`，也可用 `?lang=zh|en|ja` 指定；顶部语言菜单可以选择“自动”或固定语言，选择保存在浏览器 `localStorage` 的 `svc-lang`。静态版同时发布 `index.html`、`index-en.html`、`index-ja.html`，首次打开按浏览器语言自动跳到对应版本；菜单选择在三个静态文件之间切换，并保留当前页面锚点。切回“自动”会重新使用系统/浏览器语言。
-- GitHub Pages 的传统分支发布有每小时 10 次构建软上限；15 分钟一次的常规定时每小时触发 4 次，为临时发布留出余量。
-- Pages 从推送到公网可见还可能有缓存/构建延迟；静态版适合趋势和状态查看，不适合实时控制。
+- 活动页只折叠历史 `Update sanitized static snapshot` 自动发布提交。新的 `Update machine snapshot` 提交位于 `github-data`，公开活动采集继续忽略 `github-data` 和 `gh-pages`。
+- Pages 从提交到公网可见仍可能有构建或缓存延迟；静态版适合查看最近状态，不适合实时控制。
 
 ### 首次安装与启用
 
@@ -213,15 +217,12 @@ journalctl --user -u svc-dashboard-static-publish.service -n 100 --no-pager
 # 查看下次执行时间
 systemctl --user list-timers svc-dashboard-static-publish.timer
 
-# 强制重新推送，即使 hash 没变化
-SVC_DASHBOARD_FORCE=1 scripts/publish_static_snapshot.sh
-
 # 停用自动发布
 systemctl --user disable --now svc-dashboard-static-publish.timer
 ```
 
 脚本要求当前用户已有 `origin` 的 Git 推送凭据；自动任务不会调用 sudo，也不会修改主服务
-`svc-dashboard.service`。如果推送失败，hash 不会写入，下一次 timer 会自动重试。
+`svc-dashboard.service`。如果推送失败，hash 不会写入，下一次 timer 会自动重试。发布机快照前不要运行旧版本脚本；不得用它重写 `gh-pages`。
 
 ## TaskHub 集成（活动页 → 任务 / 日志）
 
@@ -305,7 +306,7 @@ Agent（4 个运行时子页）、网络页头。新增页面照此四段式接�
 
 - 主导航为「概览 / 活动 / Agent / 服务」；任务位于活动的「活动记录 / 我的 PR / 任务」第三项。
   `#cat=tmux` 兼容跳转活动任务。原 `#tmux-panel` 整体移入 `#activity-tasks`，保留其 CSS 作用域。
-- 任务展示 `iamcheyan/chezmoi` 的未关闭/已关闭 Issues 与评论；不再展示 TaskHub 派发操作。
+- 任务展示 `<owner>/chezmoi` 的未关闭/已关闭 Issues 与评论；不再展示 TaskHub 派发操作。
 - Agent 的「实时路由」与「Magpie 用量」复用当前运行版本的 Magpie 展示资源，保留拓扑、决策、
   上下文、请求、会话与额度信息。`static/magpie-view.js` 将真实 DOM 挂入开放 ShadowRoot，
   隔离原版样式与全局变量，并映射 SVC 设计 token；没有 iframe，也不创建独立浏览上下文。

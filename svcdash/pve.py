@@ -1,6 +1,6 @@
 """svcdash/pve.py — Proxmox VE 虚拟机状态同步模块
 
-从本地 PVE 集群 API (https://192.168.3.10:8006) 采集 Windows11、DEBIAN 等虚拟机运行状态、
+从配置的本地 PVE 集群 API 采集虚拟机运行状态、
 资源利用率 (CPU/内存/磁盘) 与 IP 地址。
 支持：
 1. 内存缓存 (TTL 15s) 与自动 Ticket 续签 / 401 恢复
@@ -10,6 +10,7 @@
 """
 
 import json
+import math
 import os
 import re
 import ssl
@@ -17,9 +18,22 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+from collections import OrderedDict
 from svcdash.i18n import t
+from svcdash.config import SERVICE_HOME
 
-PVE_URL = os.environ.get("PVE_URL", "https://192.168.3.10:8006").rstrip("/")
+
+def _pve_url():
+    configured = os.environ.get("PVE_URL", "").strip()
+    if not configured:
+        try:
+            configured = (SERVICE_HOME / ".config/svc-dashboard/pve-url").read_text().strip()
+        except OSError:
+            configured = ""
+    return configured.rstrip("/")
+
+
+PVE_URL = _pve_url()
 PVE_USER = os.environ.get("PVE_USER", "root@pam")
 PVE_PASS = os.environ.get("PVE_PASS", "cheche126")
 PVE_NODE = os.environ.get("PVE_NODE", "pve")
@@ -191,7 +205,7 @@ def get_pve_vms(force=False):
         data = {
             "ok": True,
             "updated": now,
-            "pve_host": urllib.parse.urlparse(PVE_URL).hostname or "192.168.3.10",
+            "pve_host": urllib.parse.urlparse(PVE_URL).hostname or "unconfigured",
             "vms": vms,
         }
         with _cache_lock:
@@ -208,7 +222,7 @@ def get_pve_vms(force=False):
             "ok": False,
             "error": str(e),
             "updated": now,
-            "pve_host": "192.168.3.10",
+            "pve_host": urllib.parse.urlparse(PVE_URL).hostname or "unconfigured",
             "vms": [],
         }
 
@@ -216,43 +230,110 @@ def get_pve_vms(force=False):
 def sanitize_pve_vms_for_public(vms_data: dict, lang: str = "zh") -> dict:
     """脱敏公开静态快照中的 PVE 虚拟机数据。
     保留 VM 名称、状态、CPU、内存百分比、磁盘和运行时长；
-    内网 IP 与 IPv6 脱敏，防止公开个人家庭网段与公网 IPv6 痕迹。
+    不公开 PVE 地址、节点名或虚拟机 IP。
     """
     clean = {
         "ok": bool(vms_data.get("ok")),
         "updated": vms_data.get("updated") or time.time(),
-        "pve_host": "[PVE-HOST]",
         "vms": [],
     }
     for v in vms_data.get("vms", []):
-        ips = []
-        for ip in v.get("ips", []):
-            if ":" in ip:
-                # IPv6 仅保留前缀
-                parts = ip.split(":")
-                ips.append(f"{parts[0]}:****::*")
-            else:
-                # 隐藏私有 IP 主机位
-                parts = ip.split(".")
-                if len(parts) == 4:
-                    ips.append(f"{parts[0]}.{parts[1]}.{parts[2]}.*")
-                else:
-                    ips.append("127.0.0.1")
-
         cv = dict(v)
-        cv["ips"] = ips
-        cv["pve_url"] = "https://127.0.0.1:8006/"
+        for key in ("pve_url", "pve_host", "ips", "node"):
+            cv.pop(key, None)
         clean["vms"].append(cv)
     return clean
 
 
 _detail_cache = {}  # vmid -> (timestamp, data)
+_history_cache = OrderedDict()  # (vmid, period) -> (monotonic timestamp, payload)
+_HISTORY_TTL = 15
+_HISTORY_CACHE_SIZE = 128
+_HISTORY_POINTS = {"hour": 60, "day": 288, "week": 288}
+_RRD_METRICS = ("cpu", "mem", "maxmem", "memhost", "netin", "netout", "diskread", "diskwrite")
+
+
+def _pve_vmid(vmid):
+    value = str(vmid)
+    return str(int(value)) if re.fullmatch(r"[0-9]{1,9}", value) else None
+
+
+def _rrd_number(value):
+    try:
+        return value if type(value) in (int, float) and math.isfinite(value) else None
+    except OverflowError:
+        return None
+
+
+def _rrd_points(rows, limit):
+    points = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        stamp = _rrd_number(row.get("time"))
+        if stamp is None or stamp <= 0:
+            continue
+        point = {"time": stamp}
+        for key in _RRD_METRICS:
+            value = _rrd_number(row.get(key))
+            if value is not None:
+                if key == "cpu":
+                    value = _rrd_number(round(value * 100, 2))
+                elif key in ("netin", "netout", "diskread", "diskwrite"):
+                    value = round(value, 1)
+            point[key] = value
+        points.append(point)
+    points.sort(key=lambda point: point["time"])
+    if len(points) <= limit:
+        return points
+    return [points[i * (len(points) - 1) // (limit - 1)] for i in range(limit)]
+
+
+def _vm_history_params(vmid, period):
+    vmid = _pve_vmid(vmid)
+    period = period if isinstance(period, str) and period in _HISTORY_POINTS else None
+    return vmid, period
+
+
+def get_pve_vm_history(vmid, period, force=False):
+    """Return normalized QEMU RRD data for hour, day, or week."""
+    vmid, period = _vm_history_params(vmid, period)
+    payload = {"ok": False, "period": period, "rrd": [], "updated": time.time()}
+    if vmid is None or period is None:
+        return payload
+
+    key = vmid, period
+    with _cache_lock:
+        cached = _history_cache.get(key)
+        if cached and not force and time.monotonic() - cached[0] < _HISTORY_TTL:
+            _history_cache.move_to_end(key)
+            return cached[1]
+
+    try:
+        rows = _pve_request(f"/api2/json/nodes/{PVE_NODE}/qemu/{vmid}/rrddata?timeframe={period}")
+        if not isinstance(rows, list):
+            raise ValueError("Invalid PVE RRD response")
+        payload.update(ok=True, rrd=_rrd_points(rows, _HISTORY_POINTS[period]), updated=time.time())
+    except Exception:
+        pass  # Do not expose upstream response text or connection details.
+
+    with _cache_lock:
+        if not payload["ok"]:
+            previous = _history_cache.get(key) or cached
+            if previous and previous[1]["ok"]:
+                payload = dict(previous[1], stale=True)
+        _history_cache[key] = (time.monotonic(), payload)
+        _history_cache.move_to_end(key)
+        if len(_history_cache) > _HISTORY_CACHE_SIZE:
+            _history_cache.popitem(last=False)
+    return payload
 
 
 def get_pve_vm_detail(vmid, force=False):
     """获取单台虚拟机的完整详细配置、RRD 性能趋势图表数据、硬件清单、快照与任务历史。"""
-    global _detail_cache
-    vmid = str(vmid)
+    vmid = _pve_vmid(vmid)
+    if vmid is None:
+        return {"ok": False, "error": "Invalid VM ID", "vmid": None, "updated": time.time()}
     now = time.time()
     with _cache_lock:
         if not force and vmid in _detail_cache:
@@ -264,7 +345,7 @@ def get_pve_vm_detail(vmid, force=False):
         node = PVE_NODE
         status = _pve_request(f"/api2/json/nodes/{node}/qemu/{vmid}/status/current") or {}
         config = _pve_request(f"/api2/json/nodes/{node}/qemu/{vmid}/config") or {}
-        rrd = _pve_request(f"/api2/json/nodes/{node}/qemu/{vmid}/rrddata?timeframe=hour") or []
+        history = get_pve_vm_history(vmid, "hour", force=force)
         snaps = _pve_request(f"/api2/json/nodes/{node}/qemu/{vmid}/snapshot") or []
         tasks = _pve_request(f"/api2/json/nodes/{node}/tasks?vmid={vmid}") or []
 
@@ -277,22 +358,6 @@ def get_pve_vm_detail(vmid, force=False):
                 disks.append({"key": k, "value": v})
             elif k.startswith("net"):
                 nics.append({"key": k, "value": v})
-
-        # 整理 RRD 曲线点 (最多 60 点，保留时间戳与关键指标)
-        rrd_points = []
-        for p in rrd:
-            if p.get("time"):
-                rrd_points.append({
-                    "time": p["time"],
-                    "cpu": round((p.get("cpu") or 0.0) * 100, 2),
-                    "mem": p.get("mem") or 0,
-                    "maxmem": p.get("maxmem") or 0,
-                    "memhost": p.get("memhost") or 0,
-                    "netin": round(p.get("netin") or 0.0, 1),
-                    "netout": round(p.get("netout") or 0.0, 1),
-                    "diskread": round(p.get("diskread") or 0.0, 1),
-                    "diskwrite": round(p.get("diskwrite") or 0.0, 1),
-                })
 
         # 整理快照
         clean_snaps = []
@@ -376,11 +441,13 @@ def get_pve_vm_detail(vmid, force=False):
                 "ostype": config.get("ostype") or "other",
                 "agent": config.get("agent") or "",
             },
-            "rrd": rrd_points,
+            "rrd": history["rrd"],
             "snapshots": clean_snaps,
             "tasks": clean_tasks,
             "updated": now,
         }
+        if history.get("stale"):
+            data["stale"] = True
 
         with _cache_lock:
             _detail_cache[vmid] = (now, data)
@@ -402,24 +469,11 @@ def get_pve_vm_detail(vmid, force=False):
 
 def sanitize_pve_vm_detail_for_public(detail: dict, lang: str = "zh") -> dict:
     """脱敏公开静态快照中的虚拟机详情。
-    隐藏内网私有真实主机 IP 与网卡 MAC 地址，保留指标趋势曲线、硬件规格、快照与任务概要。
+    隐藏 PVE 地址、节点名、IP 和网卡 MAC，保留趋势、硬件规格、快照与任务概要。
     """
     clean = dict(detail)
-    clean["pve_url"] = "https://127.0.0.1:8006/"
-
-    # 脱敏 IP
-    ips = []
-    for ip in detail.get("ips", []):
-        if ":" in ip:
-            parts = ip.split(":")
-            ips.append(f"{parts[0]}:****::*")
-        else:
-            parts = ip.split(".")
-            if len(parts) == 4:
-                ips.append(f"{parts[0]}.{parts[1]}.{parts[2]}.*")
-            else:
-                ips.append("127.0.0.1")
-    clean["ips"] = ips
+    for key in ("pve_url", "pve_host", "ips", "node", "error"):
+        clean.pop(key, None)
 
     # 脱敏硬件里的 MAC 地址
     hw = dict(detail.get("hardware") or {})

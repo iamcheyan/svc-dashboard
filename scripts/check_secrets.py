@@ -18,7 +18,7 @@ IGNORE_FILES = {"svcdash/privacy.py", "scripts/check_secrets.py"}
 
 
 # 代码/配置类文件：自动打码只处理凭据、邮箱、电话。
-# 不能把 /home/xxx、内网 IP 在本文件里就地打码——那会改写可执行字符串
+# 不能把用户家目录或内网地址在源码里就地打码——那会改写可执行字符串
 # 常量（如 _DEVELOPMENT_ROOT、PVE_URL 默认值）并静默改坏服务。
 # 这类文件只报告位置，由人决定删除或改成环境变量。
 CODE_EXTS = {

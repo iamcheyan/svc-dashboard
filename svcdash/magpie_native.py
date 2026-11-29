@@ -1,10 +1,13 @@
 """Read-only transport for the vendored Magpie web view.
 
-No mutation endpoint is reachable. session-titles is upstream's POST-shaped
-batch read; we expose it as a bounded GET query and reject all other writes.
+The read bridge cannot mutate. Routing group writes use a separate authenticated
+endpoint. session-titles is upstream's POST-shaped batch read.
 """
+from functools import lru_cache
 import json
+from pathlib import Path
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -55,6 +58,58 @@ def read(path, query=''):
         return 502,'application/json',json.dumps({'error':'Magpie temporarily unavailable'}).encode()
 
 
+GROUP_ACTIONS = frozenset({'save', 'switch', 'delete', 'copy', 'arrange', 'pick',
+                           'skip', 'defaults', 'found', 'template', 'show', 'share', 'import'})
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def group_write(action, payload):
+    """Forward only native group operations; caller enforces dashboard auth."""
+    if action not in GROUP_ACTIONS or not isinstance(payload, dict):
+        return 404, {'error': 'Unknown routing group operation'}
+    return _write('groups/' + action, payload)
+
+
+def provider_switch(body):
+    identity, enabled = body.get('id'), body.get('enabled')
+    if not isinstance(identity, str) or not identity.strip() or len(identity) > 256 or type(enabled) is not bool:
+        return 400, {'ok': False, 'code': 'invalid_provider_switch'}
+    status, result = _write('provider/on' if enabled else 'provider/off', {'id': identity})
+    if status >= 400:
+        return status, {'ok': False, 'code': 'provider_switch_failed'}
+    magpie.invalidate_providers_cache()
+    providers = result.get('providers') if isinstance(result, dict) else None
+    if isinstance(providers, list) and any(isinstance(p, dict) and p.get('id') == identity and bool(p.get('off')) != enabled for p in providers):
+        return 200, {'ok': True, 'enabled': enabled}
+    return 502, {'ok': False, 'code': 'provider_switch_unverified'}
+
+
+def _write(path, payload):
+    try:
+        body = json.dumps(payload, allow_nan=False).encode()
+        url = magpie.MAGPIE_URL + '/api/' + path
+        req = urllib.request.Request(url, data=body, headers={
+            'Cookie': f'magpie_web_{magpie.MAGPIE_PORT}={magpie._discover_magpie_key()}',
+            'Content-Type': 'application/json', 'Accept': 'application/json'}, method='POST')
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+        try:
+            response = opener.open(req, timeout=15)
+        except urllib.error.HTTPError as error:
+            response = error
+        with response:
+            code = response.code
+            if not (200 <= code < 300 or 400 <= code < 500):
+                return 502, {'error': 'Magpie group operation unavailable; refresh before retrying'}
+            result = json.loads(response.read(8 * 1024 * 1024))
+            return code, result
+    except (OSError, ValueError, TypeError, RecursionError):
+        return 502, {'error': 'Could not verify Magpie operation; refresh before retrying'}
+
+
 def _json(path):
     name,_,query=path.partition('?')
     status,_,raw=read(name,query)
@@ -63,8 +118,192 @@ def _json(path):
     except (ValueError,TypeError):return None
 
 
+def _json_many(paths, workers=8):
+    """Fetch independent read-only snapshot endpoints concurrently."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    paths = list(dict.fromkeys(paths))
+    result = {}
+    with ThreadPoolExecutor(max_workers=min(workers, max(1, len(paths)))) as pool:
+        futures = {pool.submit(_json, path): (path, time.monotonic()) for path in paths}
+        for future in as_completed(futures):
+            path, started = futures[future]
+            try:
+                result[path] = future.result()
+                if __import__('os').environ.get('SVC_SNAPSHOT_TIMING')=='1':
+                    print(f'[magpie-endpoint] {path}: {time.monotonic()-started:.1f}s',file=__import__('sys').stderr,flush=True)
+            except Exception:
+                result[path] = None
+    return result
+
+
+_NATIVE_ICONS = Path(__file__).resolve().parents[1] / 'static' / 'magpie-native' / 'icons'
+
+
+def _home_icon(name):
+    if not isinstance(name, str):
+        return None
+    if re.fullmatch(r'file:[a-f0-9]+\.(?:png|svg|webp)', name):
+        return '/api/magpie/native/icons/' + name[5:]
+    if name == 'generic' or not re.fullmatch(r'[a-zA-Z0-9_-]{1,80}', name):
+        return None
+    for ext in ('png', 'svg'):
+        filename = f'{name}.{ext}'
+        if (_NATIVE_ICONS / filename).is_file():
+            return '/static/magpie-native/icons/' + filename
+    return None
+
+
+@lru_cache(maxsize=2)
+def _home_agent_icons(_minute):
+    state = _json('state')
+    if not isinstance(state, dict):
+        return {}
+    agents = state.get('clients')
+    if not isinstance(agents, list):
+        agents = state.get('agents')
+    return {a['id']: _home_icon(a.get('icon')) for a in (agents or [])
+            if isinstance(a, dict) and isinstance(a.get('id'), str)}
+
+
+def _home_route_member(route, attempt):
+    if not attempt or not isinstance(attempt.get('id'), str):
+        return {}
+    members = [m for m in (route.get('order') or []) if isinstance(m, dict) and m.get('id') == attempt['id']]
+    # Same precedence as Magpie's tried(): seat, then ID and model, then ID.
+    same_model = [m for m in members if (m.get('model') or '') == (attempt.get('model') or '')]
+    same_seat = [m for m in same_model if (m.get('fixed') or '') == (attempt.get('fixed') or '')]
+    return next(iter(same_seat or same_model or members), {})
+
+
+def home_routes():
+    """Compact live view; do not return raw traces, account names or prompts."""
+    trace = _json('gateway/trace?after=0')
+    if not isinstance(trace, dict) or not isinstance(trace.get('routes'), list):
+        return 502, {'ok': False}
+
+    def label(value):
+        return value.strip()[:120] if isinstance(value, str) else ''
+
+    rows = []
+    routes = [r for r in trace['routes'] if isinstance(r, dict) and isinstance(r.get('done'), bool)]
+    routes.sort(key=lambda r: (r['done'], -(r.get('id') if type(r.get('id')) is int else 0)))
+    active_count = sum(not r['done'] for r in routes)
+    icons = _home_agent_icons(int(time.monotonic() // 60)) if routes else {}
+    for route in routes[:3]:
+        group = route.get('group')
+        group = group if isinstance(group, dict) else {}
+        tries = [item for item in (route.get('tries') or []) if isinstance(item, dict)]
+        if route['done']:
+            attempt = next((a for a in tries if a.get('done') is True and
+                            type(a.get('status')) is int and a['status'] < 400 and not a.get('fail')), {})
+        else:
+            attempt = next((a for a in reversed(tries) if a.get('done') is False), {})
+        member = _home_route_member(route, attempt)
+        model = (label(route.get('served')) if route['done'] else
+                 label(attempt.get('served')) or label(attempt.get('model')))
+        agent = label(route.get('agent'))
+        group_ref = label(group.get('ref')) or label(route.get('model'))
+        rows.append({'agent': agent, 'agentIcon': icons.get(agent),
+                     'providerIcon': _home_icon(member.get('icon') or member.get('preset')) if model else None,
+                     'group': group_ref, 'model': model,
+                     'state': ('recent' if model else 'no_model') if route['done'] else ('active' if model else 'routing')})
+    return 200, {'ok': True, 'rows': rows, 'activeCount': active_count}
+
+
+def public_home_quotas():
+    """Selected allowances for the read-only snapshot, without account identity."""
+    from .home_quotas import project_static
+    try:
+        return project_static(_json('usage/quotas'))
+    except (OSError, ValueError, TypeError, RecursionError):
+        return []
+
+
+def project_group_preview(payload):
+    """Project routing configuration to public display fields only."""
+    from math import isfinite
+    from .privacy import sanitize_text
+
+    def label(value, *, member=False):
+        if not isinstance(value, str):
+            return ''
+        value = value.strip()
+        pattern = r'[\w.+:-]+(?:/[\w.+:-]+)+' if member else r'[\w .+()/-]+'
+        if len(value) > 240 or not re.fullmatch(pattern, value) or value.startswith('/') or '://' in value:
+            return ''
+        cleaned = sanitize_text(value, mask_ips=True, mask_paths=True)
+        return value if cleaned == value else ''
+
+    def items(value):
+        return value if isinstance(value, list) else []
+
+    output = []
+    for group in items(payload.get('groups') if isinstance(payload, dict) else None):
+        if not isinstance(group, dict) or group.get('hidden'):
+            continue
+        name = label(group.get('name')) or label(group.get('id')) or '—'
+        mode = group.get('routing')
+        if mode not in ('order', 'drain', 'rotate', 'usage', 'pace', 'free', 'fast', 'cheap', 'expiring', 'weight', 'manual'):
+            mode = ''
+        weights = group.get('weights')
+        weights = weights if isinstance(weights, dict) else {}
+        off = items(group.get('off'))
+        choices = {}
+        members = []
+        for member in items(group.get('members')):
+            if not isinstance(member, str):
+                continue
+            display = label(member, member=True) or '—'
+            choices[member] = display
+            row = {'name': display, 'off': member in off}
+            weight = weights.get(member)
+            if type(weight) in (int, float) and 0 <= weight <= 1e9 and isfinite(weight):
+                row['weight'] = weight
+            if member in (group.get('picked'), group.get('pick')):
+                row['selected'] = True
+            members.append(row)
+        rules = []
+        for rule in items(group.get('rules')):
+            if not isinstance(rule, dict):
+                continue
+            targets = [choices.get(target, '—') for target in [rule.get('use'), *items(rule.get('more'))]
+                       if isinstance(target, str) and target]
+            row = {'targets': targets}
+            tokens = rule.get('tokens')
+            if type(tokens) is int and 0 < tokens <= 1e9:
+                row['tokens'] = tokens
+            for key in ('images', 'compact', 'pause'):
+                if rule.get(key) is True:
+                    row[key] = True
+            for key in ('effort', 'useEffort'):
+                if rule.get(key) in ('on', 'low', 'medium', 'high', 'xhigh', 'max'):
+                    row[key] = rule[key]
+            if any(rule.get(key) for key in ('intent', 'folders', 'exceptFolders', 'where', 'time', 'agents')):
+                row['privateConditions'] = True
+            rules.append(row)
+        output.append({'name': name, 'routing': mode, 'members': members, 'rules': rules,
+                       'ready': group.get('ready') if type(group.get('ready')) is bool else None,
+                       'disabled': group.get('disabled') is True})
+    return output
+
+
+def public_group_preview(native_snapshot):
+    """Read groups independently if the native snapshot has no group inventory."""
+    candidates = [native_snapshot.get('groups')]
+    if not any(isinstance(row, dict) and isinstance(row.get('groups'), list) for row in candidates):
+        candidates.append(_json('groups'))
+    for row in candidates:
+        if isinstance(row, dict) and isinstance(row.get('groups'), list):
+            return project_group_preview(row)
+    return project_group_preview((magpie.read_public_cache('native') or {}).get('groups'))
+
+
 def public_snapshot():
     """Public display data: retain metrics; never publish requests or conversations."""
+    started=time.monotonic()
+    def timing(label):
+        if __import__('os').environ.get('SVC_SNAPSHOT_TIMING')=='1':
+            print(f'[magpie-timing] {label}: {time.monotonic()-started:.1f}s',file=__import__('sys').stderr,flush=True)
     import hashlib
     from .privacy import sanitize_text
     marker='[内容已脱敏]'
@@ -101,6 +340,7 @@ def public_snapshot():
             value.pop(field,None)
         return value
     trace=_json('gateway/trace?after=0')
+    timing('gateway trace')
     if trace is None:
         if previous:
             sanitized=remove_private(previous)
@@ -117,8 +357,16 @@ def public_snapshot():
                 'usage':usages,'ledgers':{},'state':{'agents':[],'clients':[],'settings':{}},
                 'settings':{},'quotas':[],'ranges':{}}
     trace['routes']=[route(r) for r in trace.get('routes') or []]
+    snapshot_paths=['gateway/history','groups','state','providers','usage/quotas','usage/quotas/history?days=45',
+                    'sessions?limit=500','usage/traffic','usage/heatmap?period=30d']
+    snapshot_paths += ['usage?period='+period for period in ('today','last:24h','7d','30d','all')]
+    snapshot_paths += ['usage/requests?period='+period+'&limit=5' for period in ('today','last:24h','7d','30d','all')]
+    snapshot_paths += [f'{endpoint}?days={days}' for endpoint in ('context','tune') for days in (1,7)]
+    snapshot_paths += [f'{endpoint}?days={days}' for endpoint in ('sessions/stats','sessions/overview') for days in (0,1,7,30,90)]
+    snapshot_rows=_json_many(snapshot_paths)
+    timing('parallel endpoint collection')
     def read_or_saved(path,fallback):
-        value=_json(path)
+        value=snapshot_rows.get(path)
         return fallback if value is None else value
     history=read_or_saved('gateway/history',{'days':(previous or {}).get('days',[])})
     data={'trace':trace,'days':clean(history.get('days',[]))}
@@ -142,12 +390,21 @@ def public_snapshot():
         public['agents']=[];public['keyList']=[]
         public_providers.append(public)
     data['providers']={'providers':public_providers,'presets':provs.get('presets',{}),'gateway':clean(provs.get('gateway',{}))}
-    data['quotas']=clean(read_or_saved('usage/quotas',(previous or {}).get('quotas') or []))
+    raw_quotas=snapshot_rows.get('usage/quotas')
+    data['quotas']=clean(raw_quotas if raw_quotas is not None else (previous or {}).get('quotas') or [])
+    if raw_quotas is not None:
+        from .home_quotas import project_static
+        try:
+            data['homeQuotas']=project_static(raw_quotas)
+        except (OSError, ValueError, TypeError, RecursionError):
+            data['homeQuotas']=public_home_quotas()
+    else:
+        data['homeQuotas']=public_home_quotas()
     data['quotasHistory']=clean(read_or_saved('usage/quotas/history?days=45',(previous or {}).get('quotasHistory') or {}))
     data['usage']={}
     data['ledgers']={}
     for period in ('today','last:24h','7d','30d','all'):
-        usage=_json('usage?period='+period)
+        usage=snapshot_rows.get('usage?period='+period)
         if usage is None:
             usage=(previous or {}).get('usage',{}).get(period) or magpie.read_public_cache('usage-'+period) or {}
         usage=magpie.sanitize_magpie_usage_for_public(usage)
@@ -157,24 +414,32 @@ def public_snapshot():
                 for item in usage[k]:
                     if isinstance(item,dict):item['name']=marker
         data['usage'][period]=clean(usage)
-        ledger=clean(read_or_saved('usage/requests?period='+period,(previous or {}).get('ledgers',{}).get(period) or {'rows':[],'total':0}))
+        ledger=clean(read_or_saved('usage/requests?period='+period+'&limit=5',(previous or {}).get('ledgers',{}).get(period) or {'rows':[],'total':0}))
+        if isinstance(ledger.get('rows'), list):
+            ledger['rows']=sorted(ledger['rows'],key=lambda row:row.get('time',0) if isinstance(row,dict) else 0,reverse=True)[:5]
         for row in ledger.get('rows') or []:
             for key in ('sessionTitle','folder','account','callerKeyName','clientName'):
                 if key in row:row[key]=marker
         data['ledgers'][period]=ledger
     # Context/session aggregate views retain numbers, titles and paths are removed.
-    for key,path in [('context','context?days=7'),('tune','tune?days=7'),('sessions','sessions'),('sessionStats','sessions/stats?days=7'),('sessionOverview','sessions/overview'),('traffic','usage/traffic'),('heatmap','usage/heatmap?period=30d')]:
+    for key,path in [('context','context?days=7'),('tune','tune?days=7'),('sessions','sessions?limit=500'),('sessionStats','sessions/stats?days=7'),('sessionOverview','sessions/overview'),('traffic','usage/traffic'),('heatmap','usage/heatmap?period=30d')]:
         data[key]=clean(read_or_saved(path,(previous or {}).get(key) or {}))
+    # Keep recent session summaries only; raw histories otherwise dominate the public JSON.
+    session_rows=(data.get('sessions') or {}).get('sessions')
+    if isinstance(session_rows,list) and len(session_rows)>500:
+        session_rows.sort(key=lambda row:row.get('last',0) if isinstance(row,dict) else 0,reverse=True)
+        data['sessions']['sessions']=session_rows[:500]
     # Capture each advertised range; offline tabs must not silently reuse 7-day numbers.
-    from concurrent.futures import ThreadPoolExecutor
     ranges={}
     for endpoint in ('context','tune'):
         for days in (1,7,30):ranges[f'{endpoint}?days={days}']=(endpoint,days)
     for endpoint in ('sessions/stats','sessions/overview'):
         for days in (0,1,7,30,90):ranges[f'{endpoint}?days={days}']=(endpoint,days)
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        captured=list(pool.map(_json,ranges))
-    data['ranges']={key:clean(value if value is not None else (previous or {}).get('ranges',{}).get(key) or {}) for key,value in zip(ranges,captured)}
+    captured=[snapshot_rows.get(path) for path in ranges]
+    data['ranges']={key:clean(value if value is not None else
+        (dict((previous or {}).get('ranges',{}).get(key) or {},stale=True)
+         if (previous or {}).get('ranges',{}).get(key) else {'ok':False,'stale':True}))
+        for key,value in zip(ranges,captured)}
     def remove_titles(value):
         if isinstance(value,dict):
             for k,v in value.items():
@@ -189,7 +454,9 @@ def public_snapshot():
         if isinstance(value,list):return [final_clean(v) for v in value]
         return sanitize_text(value,mask_ips=True,mask_paths=True) if isinstance(value,str) else value
     result=final_clean(remove_private(data))
+    timing('sanitization complete')
     if any((row or {}).get('calls') or (row or {}).get('agents') or (row or {}).get('models')
            for row in result['usage'].values()) or result['trace'].get('routes'):
         magpie.write_public_cache('native',result)
+    timing('snapshot cache write')
     return result

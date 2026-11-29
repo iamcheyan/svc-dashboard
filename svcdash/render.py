@@ -7,11 +7,11 @@ from svcdash.sysinfo import sys_info, fmt_bytes, fmt_uptime
 from svcdash.tools import tools_conf
 from svcdash.goals import (scan_goals, merge_events, parse_watchdog_events,
                            parse_completed_goals, TOOL_LINKS, fmt_ago)
-from svcdash.agents import scan_tmux, _tmux_capture
+from svcdash.agents import scan_tmux
 from svcdash.repos import parse_repo_commits
 from svcdash.procscan import gather
 from svcdash.manage import MANAGE_UNITS
-from svcdash.config import AUTO_REFRESH_SEC
+from svcdash.config import AUTO_REFRESH_SEC, github_repository
 
 _STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
 _icon_files_cache = {"t": 0.0, "files": None}
@@ -75,35 +75,11 @@ BADGE = {
     "direct": "badge-direct",
 }
 def _tmux_summary_html(lang=DEFAULT_LANG):
-    """Goal 页显示全部 tmux session/pane 的只读状态和最近画面概要。"""
+    """Public-to-the-live-dashboard counts only; pane output requires login."""
     panes = scan_tmux()
-    groups = {}
-    for pane in panes:
-        groups.setdefault(pane.get("session") or "—", []).append(pane)
-    cards = []
-    ansi = re.compile(r"\x1b(?:\[[0-9;:<=>?]*[A-Za-z]|\][^\x07]*\x07|\][^\x1b]*\x1b\\)")
-    for session, rows in groups.items():
-        pane_html = []
-        for p in rows:
-            ref = f'{p.get("session", "")}:{p.get("pane", "")}'
-            lines = _tmux_capture(ref) or []
-            lines = [ansi.sub("", str(x)).strip() for x in lines if str(x).strip()][-8:]
-            summary = "\n".join(lines) or "—"
-            active = " <span class=\"tmux-live\">●</span>" if p.get("active") else ""
-            pane_html.append(
-                f'<div class="tmux-pane-summary"><div class="tmux-pane-head">'
-                f'<b>{escape(ref)}</b>{active} · {escape(str(p.get("command") or "—"))}'
-                f'<span class="tmux-pane-cwd">{escape(str(p.get("cwd") or "—"))}</span></div>'
-                f'<pre>{escape(summary)}</pre></div>')
-        cards.append(
-            f'<article class="tmux-session-card"><div class="tmux-session-head">'
-            f'<b>{escape(session)}</b><span>{t(lang, "tmux_panes", n=len(rows))}</span></div>'
-            f'{"".join(pane_html)}</article>')
-    if not cards:
-        return f'<div class="tmux-goals"><div class="gempty">{t(lang, "tmux_none")}</div></div>'
-    return (f'<div class="tmux-goals"><div class="tmux-goals-meta">'
-            f'{t(lang, "tmux_total_sessions")}: {len(groups)} · {t(lang, "tmux_total_panes")}: {len(panes)}'
-            f'</div>{"".join(cards)}</div>')
+    sessions = {p.get("session") for p in panes if p.get("session")}
+    return (f'<div class="tmux-goals-meta">'
+            f'{t(lang, "tmux_total_sessions")}: {len(sessions)} · {t(lang, "tmux_total_panes")}: {len(panes)}</div>')
 
 
 def render_goal_cards(cards, lang=DEFAULT_LANG):
@@ -192,10 +168,10 @@ def render_goal_cards(cards, lang=DEFAULT_LANG):
                 f'{t(lang, "g_done_fold", n=len(completed))}</summary>'
                 f'{items}</details>')
     hidden = " hidden" if not out and not completed else ""
-    return (f'<div class="gpanel" id="goals"{hidden}><h2>{t(lang, "g_panel")} '
+    return (f'<div class="gpanel" id="goals"{hidden}><h2 class="title-with-icon">{icon("target")} {t(lang, "g_panel")} '
             f'<span class="ghint">{t(lang, "g_hint")}</span></h2>'
             f'<div class="gcards">{body}</div>{fold}'
-            f'<h3 class="tmux-goals-title">tmux</h3>{_tmux_summary_html(lang)}</div>')
+            f'<h3 class="tmux-goals-title title-with-icon">{icon("term", 15)} tmux</h3>{_tmux_summary_html(lang)}</div>')
 def render_toolchips(entries, host_header, lang=DEFAULT_LANG):
     """快捷工具入口 chips: 端口存活才显示,点击直达。"""
     ports = {e["port"] for e in entries if not e.get("paused")}   # 暂停/冻结的服务不出现在快捷入口
@@ -226,7 +202,7 @@ def render_events(events, lang=DEFAULT_LANG):
                     f'<span class="evt-txt">{escape(label)} {escape(e["text"][:110])}</span></div>')
     body = "".join(rows) if rows else f'<div class="gempty">{t(lang, "ev_none")}</div>'
     hidden = " hidden" if not rows else ""
-    return (f'<div class="gpanel" id="events"{hidden}><h2>{t(lang, "ev_title")} '
+    return (f'<div class="gpanel" id="events"{hidden}><h2 class="title-with-icon">{icon("activity")} {t(lang, "ev_title")} '
             f'<span class="ghint">{t(lang, "ev_hint")}</span></h2>{body}</div>')
 _frag_cache = {}                 # (frag, lang) -> (ts, html); 只在锁内读写
 PAGE_CACHE_SEC = 5               # fragment 缓存 TTL(原字面量抽常量; 重构时漏定义致 NameError)
@@ -235,7 +211,7 @@ _frag_lock = threading.Lock()    # 仅保护上面两个 dict 本身
 
 _SHELL_TPL = None
 _SHELL_TPL_LOCK = threading.Lock()
-_SHELL_LITE = {}   # lang -> 渲好的 lite 壳(永久缓存, 含 {{BOOT_JSON}} 占位)
+_SHELL_LITE = {}   # (lang, dynamic_auth) -> lite 壳(含 {{BOOT_JSON}} 占位)
 
 def _shell_tpl():
     global _SHELL_TPL
@@ -255,7 +231,7 @@ def _lite_sysbar(lang):
 _LITE_TMUX = (
     '<div class="gpanel" id="tmux-panel">'
     '<div class="page-head tmux-header">'
-    '<div class="page-head-main"><h2>{{T:tmux_page_title}}</h2>'
+    '<div class="page-head-main"><h2 class="title-with-icon">{{ICO:ok:16}} {{T:tmux_page_title}}</h2>'
     '<span class="page-hint">{{T:tmux_page_hint}}</span></div>'
     '<div class="page-head-actions tmux-header-actions">'
     '<button class="btn-ts-action" id="btn-th-refresh-all" type="button" title="刷新">'
@@ -286,7 +262,7 @@ _LITE_TMUX = (
     '</div>'
 )
 _LITE_GOALS = _LITE_TMUX
-_LITE_EVENTS = ('<div class="gpanel" id="events"><h2>{{T:ev_title}} <span class="ghint">{{T:ev_hint}}</span></h2>'
+_LITE_EVENTS = ('<div class="gpanel" id="events"><h2 class="title-with-icon">{{ICO:activity:16}} {{T:ev_title}} <span class="ghint">{{T:ev_hint}}</span></h2>'
                 '<div class="gempty">{{T:a_loading}}</div></div>')
 
 
@@ -347,11 +323,12 @@ def _svc_rows(entries, lang, host_header, readonly=False):
     return "\n".join(rows)
 
 
-def _render_shell_core(host_header, entries, updated_ts, lang, sysdata):
+def _render_shell_core(host_header, entries, updated_ts, lang, sysdata, *, dynamic_auth=False):
     """渲染壳(lite 或 full), 填充除 {{BOOT_JSON}} 外所有占位; lite 按语言永久缓存。"""
     lite = not entries
+    cache_key = (lang, dynamic_auth)
     if lite:
-        cached = _SHELL_LITE.get(lang)
+        cached = _SHELL_LITE.get(cache_key)
         if cached is not None:
             return cached
     hostname = socket.gethostname()
@@ -369,7 +346,17 @@ def _render_shell_core(host_header, entries, updated_ts, lang, sysdata):
         toolchips = render_toolchips(entries, host_header, lang)
         goals_panel = render_goal_cards(scan_goals(), lang)
         events_panel = ""
-    body = (_shell_tpl()
+    owner, repository = github_repository()
+    entry = (
+        '<button class="h-login-btn" id="h-login-btn" type="button" aria-label="{{T:btn_login}}">{{ICO:lock:16}}<span>{{T:btn_login}}</span></button>'
+        if dynamic_auth else
+        f'<a class="h-login-btn h-repo-link" href="https://github.com/{owner}/{repository}" target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="GitHub">{{{{ICO:github:16}}}}<span>GitHub</span></a>'
+    )
+    owner, repository = github_repository()
+    template = (_shell_tpl().replace("{{HEADER_ENTRY}}", entry)
+                .replace("{{GITHUB_OWNER_URL}}", f"https://github.com/{owner}")
+                .replace("{{GITHUB_REPO_URL}}", f"https://github.com/{owner}/{repository}"))
+    body = (template
             .replace("{{LANG}}", lang)
             .replace("{{HOSTNAME}}", escape(hostname))
             .replace("{{SYSBAR}}", sysbar)
@@ -382,19 +369,61 @@ def _render_shell_core(host_header, entries, updated_ts, lang, sysdata):
     body = _ICO_PAT.sub(lambda m: icon(m.group(1), int(m.group(2) or 16)), body)
     body = _apply_t(body, lang)
     if lite:
-        _SHELL_LITE[lang] = body
+        _SHELL_LITE[cache_key] = body
     return body
 
 
-def render_html(host_header, entries, updated_ts, lang=DEFAULT_LANG, sysdata=None, ts_mode=False, token=""):
-    body = _render_shell_core(host_header, entries, updated_ts, lang, sysdata)
+def render_html(host_header, entries, updated_ts, lang=DEFAULT_LANG, sysdata=None, ts_mode=False):
+    body = _render_shell_core(host_header, entries, updated_ts, lang, sysdata, dynamic_auth=True)
     boot = {"auto": AUTO_REFRESH_SEC, "lang": lang, "tsMode": bool(ts_mode),
+            "githubRepo": "/".join(github_repository()),
             "t": L10N.get(lang, L10N[DEFAULT_LANG]),
             "icons": ICONS,
             "iconFiles": icon_files(),
-            "tl": tools_conf(),
-            "token": token}
+            "tl": tools_conf()}
     return body.replace("{{BOOT_JSON}}", json.dumps(boot, ensure_ascii=False), 1)
+
+
+def render_console(lang, expires):
+    """Independent dynamic-only workspace. No dashboard script or public data export."""
+    host = escape(socket.gethostname())
+    tabs = (("overview", "tab_home", "gauge"), ("services", "cx_services_title", "server"), ("manage", "cx_manage", "tool"),
+            ("network", "cx_network", "network"), ("cron", "cx_cron", "clock"),
+            ("logs", "cx_logs", "doc"), ("ollama", "Ollama", "box"),
+            ("cindy", "Cindy", "bot"), ("hermes", "Hermes", "bolt"))
+    nav = ''.join(f'<button type="button" class="page-subnav-btn" data-panel="{panel}" aria-controls="console-content">'
+                  f'{icon(glyph, 16)}<span>{escape(t(lang, label) if label.startswith("cx_") or label == "tab_home" else label)}</span></button>'
+                  for panel, label, glyph in tabs)
+    translations = {k: v for k, v in L10N.get(lang, L10N[DEFAULT_LANG]).items()
+                    if k.startswith("cx_") or k in ("auth_required", "auth_logout", "refresh", "m_cancel", "m_ok", "a_loading")}
+    boot = json.dumps({"lang": lang, "expiresAt": expires, "t": translations, "headingIcons": {key: icon(key, 15) for key in ('box', 'server', 'gauge', 'tool', 'network', 'clock', 'doc', 'spark', 'bot', 'bolt', 'activity', 'monitor', 'devices', 'cpu', 'checklist')}}, ensure_ascii=False).replace("<", "\\u003c")
+    return _apply_t(f'''<!doctype html>
+<html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mikata · {{{{T:auth_console}}}}</title><link rel="stylesheet" href="/static/app.css?v=0"><link rel="stylesheet" href="/static/console.css?v=0">
+<script>try{{const theme=localStorage.getItem("svc-theme"); if(theme==="light"||theme==="dark")document.documentElement.dataset.theme=theme;}}catch(_){{}}</script></head>
+<body class="console-page"><main class="console-main">
+  <div class="console-top"><a class="console-back" href="/?lang={lang}">{icon("back", 14)} {{{{T:aria_back_home}}}}</a><span class="console-host">{host}</span></div>
+  <section class="gpanel console-panel" aria-labelledby="console-title">
+    <div class="cx-masthead"><h2 id="console-title" class="title-with-icon">{icon('console')} {{{{T:auth_console}}}}</h2>
+      <div class="cx-mast-actions"><div class="console-session"><span>{icon("lock", 14)} {{{{T:console_session}}}}</span><span>{{{{T:console_expiry}}}} <time id="console-expiry"></time></span></div><button id="console-logout" class="btn" type="button">{{{{T:auth_logout}}}}</button></div>
+    </div>
+    <div id="console-device-head"></div>
+    <div class="cx-workspace">
+      <nav hidden class="console-nav" aria-label="{{{{T:auth_console}}}}">{nav}</nav>
+      <div class="cx-workspace-body">
+        <div class="cx-overview-grid"><section id="console-overview" class="cx-overview" aria-label="{{{{T:cx_overview}}}}" hidden></section></div>
+        <p id="console-status" role="status" hidden></p>
+        <section id="console-maintenance" class="cx-overview" aria-live="polite" hidden></section>
+        <section id="console-content" aria-busy="true"></section>
+      </div>
+    </div>
+  </section>
+</main>
+<div class="ui-modal" id="console-confirm" hidden><section class="ui-dialog" role="dialog" aria-modal="true" aria-labelledby="console-confirm-title">
+<h2 id="console-confirm-title" class="ui-dialog-title title-with-icon">{icon('check', 15)} {{{{T:cx_confirm}}}}</h2><p id="console-confirm-text"></p>
+<div class="ui-dialog-actions"><button class="ui-action" id="console-cancel" type="button">{{{{T:m_cancel}}}}</button><button class="ui-action primary" id="console-apply" type="button">{{{{T:m_ok}}}}</button></div>
+</section></div>
+<script>window.CONSOLE_BOOT={boot};</script><script src="/static/console.js?v=0" defer></script></body></html>''', lang)
 
 
 def render_fragment(frag, lang, host_header, ts_mode=False):

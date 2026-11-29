@@ -42,11 +42,37 @@ static/
 
 手势：左右滑动切页、触感反馈、safe-area 适配。桌面端用顶部分类条，移动端用底部页签。
 
+### 资源与虚拟机监控
+
+首页右栏显示 CPU、内存、磁盘利用率与采样时间。虚拟机详情通过 Proxmox RRD 显示 1 小时、24 小时和 7 天的 CPU、内存、网络收发、磁盘读写历史；缺失读数不补零。单图可在详情面板内放大，悬停、轻触或用方向键查看采样值。在线版按需读取 `/api/vms/history`；静态版只提供导出时已采集的区间，不请求在线 API，也不含 VM 的 IP、PVE 节点名和控制台链接。
+
+首页侧栏的「额度概览」展示 coding-tu-zi、ChatGPT、Antigravity、DeepSeek 与 Grok：有余额的显示余额，订阅显示各周期剩余百分比、进度条与重置时间；不显示账号邮箱和任何可编辑操作。数据来自 Magpie 的只读额度接口（`/api/magpie/home-quotas`），不主动触发厂商查询；Antigravity 由本机 `agy -p /usage` 按需读取，缓存 10 分钟，不设后台轮询，静态快照只复用最近一次成功读数。公网静态快照携带同一组只读数字，不含账号邮箱。
+
+服务 → Tailscale 中的节点测速由用户触发。结果显示往返时延、直连或中继、测量时间；刷新节点列表不会清掉本次页面会话里的测量值。静态版不触发测速。
+
+### 扩展目录
+
+「扩展」包含「节点 / MCP / Skills」，默认打开节点。MCP 和 Skills 在 Tailscale 内的 SVC 在线版登录后，从 Magpie Library 只读加载，支持搜索和手动刷新。目录包含 Magpie 管理的条目和从 Agent 发现的条目，不提供配置写入、命令、凭据或源文件路径。公网静态快照不嵌入目录数据。
+
 ### GitHub 推送活动
 
 [GitHub Actions](.github/workflows/github-snapshots.yml) 约每 5 分钟通过公开仓库的 Activity API 更新 `github-data` 分支的 `github-snapshots.json`，也可手动运行。活动记录展示最近 7 天至多 100 条本人在名下公开仓库的分支推送及新建分支记录，每条链接到该次推送的末端提交；排除 `gh-pages`、`github-data` 和其他账号（含机器人）的推送。私有仓库不采集。
 
-GitHub Actions 是 GitHub 活动快照的唯一采集和发布入口。Debian 与 GitHub Pages 只读取公开快照，不扫描本地 Git 仓库，也不安装本地采集服务、timer 或 cron。快照延迟时检查 Actions 运行记录，必要时在 GitHub 手动运行工作流；5 分钟是调度配置，不保证准点。整站运维快照仍按原流程单独导出。
+GitHub Actions 是 GitHub 活动快照的唯一采集和发布入口。Debian 与 GitHub Pages 不采集 GitHub 活动，也不扫描本地 git log。工作流每小时第 7、22、37、52 分运行，快照延迟时检查 Actions 记录，必要时手动 dispatch。
+
+### 公网静态快照拆分
+
+公网 `https://svc.${GITHUB_REPOSITORY_OWNER}.com` 的 `gh-pages` 只保存三语 HTML 壳与 `static/**`，由 `.github/workflows/pages.yml` 在模板资源变更时构建。模板 BOOT 仅含界面资源、语言和三个公开 JSON 地址，不烘焙本机或 GitHub 业务数据。
+
+- `github-data/github-snapshots.json`：GitHub Actions 写入，含公开提交、PR、贡献日历和私有仓库不可用占位。
+- `github-data/machine.json`：本机 timer 每天 08:00、14:00、20:00 写入系统、服务、额度摘要、Goals、Tmux、任务计时器、虚拟机等脱敏数据。
+- `github-data/magpie.json`：同一本机任务写入；只在进入用量页的 Magpie 原生视图时下载，不写入 HTML 或 `snapshot.js`。
+
+本机发布脚本只提交 `machine.json` 和成功生成的 `magpie.json`，不会 force-push，也不会改动 `gh-pages` 或 GitHub 快照。三个 JSON 独立加载；某个来源不可用时，其他区域仍可显示，已成功的旧数据会保留。静态页面不请求本机 dashboard `/api/`，机器状态按上述每天三次的节奏刷新。
+
+### GitHub 贡献热力图
+
+热力图使用 `githubheatmap.py` 的 GraphQL 快照。除每日 GitHub 贡献总数外，快照还按日记录公开仓库的提交数，覆盖最近三年；提交明细按季度查询，避免单仓库记录超过100条分页上限；GitHub 每次查询最多返回100个仓库。私有仓库只计入 GitHub 总贡献数，不发布仓库名或提交数。绿点和浮层主数字均为 GitHub 贡献数，不等于所有分支的提交数；公开仓库提交数单独列出。每个日期浮层保留当天的完整统计，按提交数最多显示 10 个项目，视口不足时再减少并标明省略数量，不使用内层滚动。浮层跟随日期点定位，日期点离开视口时关闭；最近七天还能关联公开推送快照里的提交说明。悬停交互使用一个共享浮层和事件代理，不为每个日期点绑定监听器，也不发起访客 API 请求。静态导出携带同一份快照数据，交互不依赖在线 API。
 
 ## Agent 操作轨迹（设计笔记，复习用）
 
@@ -122,6 +148,14 @@ GitHub Actions 是 GitHub 活动快照的唯一采集和发布入口。Debian �
 | `POST /api/uservice` | POST | 用户级服务重启（前端 I-KNOW 护栏） |
 | `POST /api/cleanup` | POST | 垃圾清理扫描/执行（`dry_run` 默认 true） |
 
+### 动态站点管理登录
+
+动态页面点击右上角「登录」即可免密创建管理会话并进入后台。用 `sudo python3 dashboard.py --set-login-origin https://你的仪表盘域名` 配置唯一管理地址；该配置不含密码。HTTPS 反向代理须从 loopback 连接后端并保留请求的 Host 和 Origin。请只在本机或私人 Tailscale 网络内提供此地址，不要将其暴露公网：能访问该私有入口的人即可创建管理会话。
+
+全部管理 POST 均要求该 HTTPS 站点的有效会话；不再接受旧管理令牌，也不根据内网或 Tailscale 来源自动授权。系统日志、终端及运维记录等敏感读接口也检查会话。会话有效期 8 小时，退出、重配管理地址或后端重启使其失效。登录后先显示 Tailscale 设备列表（排除 Funnel 中转节点），点击设备再查看 Ollama、Cindy、Hermes；所有管理请求必须携带设备 ID，不得把远端请求回落到本机。当前只接入本机管理，其他设备明确显示未接入或离线，需另行部署可信管理通道。后台不复用前台管理页。登录不会自动重放操作。静态导出不包含登录或控制台界面及 `console.js`；右上角改为链接到配置的 GitHub 仓库入口。
+
+Ollama 使用服务端 `SVC_CONSOLE_OLLAMA_URL`（默认 `http://127.0.0.1:11434`），连接不可用时如实显示。只有管理员确认服务归属并设置 `SVC_CONSOLE_OLLAMA_UNLOAD=1` 才开放卸载驻留模型；不删除模型，不把驻留视为推理空闲。Cindy 使用官方稳定版 Linux 清单，校验安装包大小、SHA-256、包名、版本、架构及仅升级 Cindy 的软件包计划。Hermes 使用安装用户的官方稳定通道更新器并执行备份，本地工作区不干净时拒绝更新。更新需要检查后确认，任务在后台运行，可刷新查看结果；成功必须通过版本与服务检查。
+
 ## 多语言 (i18n)
 
 界面支持 **中文 / English / 日本語** 三语，按浏览器 `Accept-Language` 自动切换：
@@ -140,7 +174,7 @@ GitHub Actions 是 GitHub 活动快照的唯一采集和发布入口。Debian �
 
 ```bash
 # 1. 克隆
-git clone https://github.com/iamcheyan/svc-dashboard.git
+git clone https://github.com/<owner>/svc-dashboard.git
 cd svc-dashboard
 
 # 2. 直接运行（前台，Ctrl+C 退出）
