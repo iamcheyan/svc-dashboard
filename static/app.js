@@ -1,5 +1,5 @@
 const BOOT = window.__BOOT__ || {};
-function withIncludedCredentials(options = {}) {
+function withSessionOptions(options = {}) {
   Object.defineProperty(options, "credentials", { value: "include", enumerable: true, configurable: true, writable: true });
   return options;
 }
@@ -226,7 +226,7 @@ function enterConsole() {
   location.assign('/console?lang=' + encodeURIComponent(LANG) + target);
 }
 async function requestAuth(action) {
-  const response = await fetch("/api/auth/" + action, withIncludedCredentials({ cache: "no-store",
+  const response = await fetch("/api/auth/" + action, withSessionOptions({ cache: "no-store",
     ...(action === "session" ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }) }));
   const data = await response.json();
   if (!response.ok) throw new Error(data.code || "auth_unavailable");
@@ -272,7 +272,7 @@ async function showLoginRequired() {
 async function apiPost(url, body) {
   if (BOOT.static || BOOT.readonly) return Response.json({ ok: false, msg: t("auth_unavailable") }, { status: 403 });
   const path = url + (url.includes("?") ? "&" : "?") + "lang=" + encodeURIComponent(LANG);
-  const r = await fetch(path, withIncludedCredentials({ method: "POST", cache: "no-store",
+  const r = await fetch(path, withSessionOptions({ method: "POST", cache: "no-store",
     headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
   // Do not replay an operator action after login. The operator confirms it again.
   if (r.status === 401 || (r.status === 403 && !authState.available)) {
@@ -8458,7 +8458,7 @@ async function loadExtensionLibrary(tab) {
   }
   view.innerHTML = `<p class="page-hint" role="status">${escHtml(t('a_loading'))}</p>`;
   try {
-    extensionLibraryRequest ||= fetch('/api/extensions/library', withIncludedCredentials({
+    extensionLibraryRequest ||= fetch('/api/extensions/library', withSessionOptions({
       cache: 'no-store', signal: AbortSignal.timeout(12000),
     })).then(async response => {
       if (!response.ok) throw new Error('Library unavailable');
@@ -9116,7 +9116,7 @@ function openPrNudge() {
       }
       let response, data;
       try {
-        response = await fetch(url, withIncludedCredentials({cache:'no-store', signal:AbortSignal.timeout(12000), ...(start ? {
+        response = await fetch(url, withSessionOptions({cache:'no-store', signal:AbortSignal.timeout(12000), ...(start ? {
           method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({notify:notify.checked})
         } : {})}));
         if (response.status === 401) throw new Error('login_required');

@@ -2,7 +2,7 @@
   "use strict";
   const boot = window.CONSOLE_BOOT;
   if (!boot) return;
-  const withIncludedCredentials = options => {
+  const withSessionOptions = options => {
     Object.defineProperty(options, "credentials", { value: "include", enumerable: true, configurable: true, writable: true });
     return options;
   };
@@ -74,7 +74,7 @@
   const notice = message => { $("console-status").textContent = message; $("console-status").hidden = !message; };
 
   async function request(path, body) {
-    const response = await fetch(path, withIncludedCredentials({ cache: "no-store", ...(body === undefined ? {} : {
+    const response = await fetch(path, withSessionOptions({ cache: "no-store", ...(body === undefined ? {} : {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     }) }));
     const data = await response.json();
