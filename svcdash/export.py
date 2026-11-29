@@ -117,7 +117,8 @@ def _wait_native_magpie_process(job, timeout):
 
 
 def _local_git_identity_markers():
-    markers = [os.environ.get("USER", ""), os.path.basename(os.path.expanduser("~"))]
+    markers = [os.environ.get("USER", ""), os.path.basename(os.path.expanduser("~")),
+               "svc-dashboard static publisher"]
     markers.extend(value for value in os.environ.get("GIT_PRIVACY_DENYLIST", "").splitlines() if value)
     for scope in ("--global", "--local"):
         for key in ("user.name", "user.email"):
