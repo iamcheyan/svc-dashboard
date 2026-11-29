@@ -58,13 +58,13 @@ static/
 
 [GitHub Actions](.github/workflows/github-snapshots.yml) 按 15 分钟计划通过公开仓库的 Activity API 更新 `github-data` 分支的 `github-snapshots.json`，也可手动运行。GitHub 托管调度可能延迟，这不是 15 分钟更新保证。活动记录展示最近 7 天至多 100 条本人在名下公开仓库的分支推送及新建分支记录，每条链接到该次推送的末端提交；排除 `gh-pages`、`github-data` 和其他账号（含机器人）的推送。私有仓库不采集。
 
-GitHub Actions 是 GitHub 活动快照的唯一采集和发布入口。Debian 与 GitHub Pages 不采集 GitHub 活动，也不扫描本地 git log。工作流每小时第 7、22、37、52 分运行，快照延迟时检查 Actions 记录，必要时手动 dispatch。
+GitHub Actions 是 GitHub 活动快照的唯一采集和发布入口。Debian 与 GitHub Pages 不采集 GitHub 活动，也不扫描本地 git log。工作流每 15 分钟运行一次（托管调度可能延迟），快照延迟时检查 Actions 记录，必要时手动 dispatch。
 
 ### 公网静态快照拆分
 
 公网 `https://svc.${GITHUB_REPOSITORY_OWNER}.com` 的 `gh-pages` 由 `.github/workflows/pages.yml` 构建三语 HTML 壳与静态资源；只读取 Actions 生成的 `github-data/github-snapshots.json`（公开提交、PR、贡献日历）。不请求本机 API，也不加载历史 `machine.json` / `magpie.json`。
 
-系统资源、应用用量和额度从既有的 Tailscale 私有实时版查看，不推送到 GitHub，不另设本机发布 timer 或看门狗。`scripts/publish_static_snapshot.sh --dry-run NEW_OUTPUT_DIR` 只用于本机诊断，生成的文件不可公开。历史明文快照不因停用发布而自动从 Git 历史消失。
+系统资源、应用用量和额度从既有的 Tailscale 私有实时版查看，不推送到 GitHub，不另设本机发布 timer 或看门狗。历史明文快照不因停用发布而自动从 Git 历史消失；清理历史需要单独授权并重写公开分支。
 
 ### GitHub 贡献热力图
 

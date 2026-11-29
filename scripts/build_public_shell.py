@@ -12,7 +12,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from svcdash.config import DEFAULT_LANG, STATIC_DIR, github_repository
-from svcdash.export import sanitize_text
+from svcdash.privacy import sanitize_text
 from svcdash.i18n import L10N, LANG_KEYS
 from svcdash.icons import ICONS
 from svcdash.privacy import redact_marker_re, scan_for_secrets

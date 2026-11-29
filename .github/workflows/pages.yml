@@ -9,7 +9,6 @@ on:
       - 'svcdash/render.py'
       - 'svcdash/i18n.py'
       - 'svcdash/icons.py'
-      - 'svcdash/export.py'
       - 'svcdash/privacy.py'
       - 'scripts/build_public_shell.py'
       - '.github/workflows/pages.yml'

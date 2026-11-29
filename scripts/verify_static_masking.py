@@ -1,14 +1,9 @@
 #!/usr/bin/env python3
-"""验证静态公开快照的脱敏是否真的有效（需求 #138 第 3 点）。
-
-做法：用真实数据跑一遍 export_static 到临时目录，然后逐字节扫描产物，
-断言里面找不到任何敏感特征（密钥、真实邮箱、内网/Tailscale IP、
-个人家目录、电话）。命中只打印「文件 + 类别 + 行号」，绝不打印值。
+"""验证 GitHub Pages 壳的脱敏结果，或运行敏感特征注入自检。
 
 用法：
-    python3 scripts/verify_static_masking.py            # 真实导出并扫描
-    python3 scripts/verify_static_masking.py --self-test # 只跑注入用例
-退出码 0 = 全部通过；1 = 发现泄漏；2 = 导出失败。
+    python3 scripts/verify_static_masking.py --shell DIR
+    python3 scripts/verify_static_masking.py --self-test
 """
 import argparse
 import os
@@ -16,7 +11,6 @@ import re
 import shutil
 import sys
 import tempfile
-import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
@@ -118,36 +112,8 @@ def main():
         print("[✓] 壳目录未发现密钥/邮箱/内网 IP/家目录/电话泄漏。")
         return 0
 
-    from svcdash.export import export_static
-
-    out = tempfile.mkdtemp(prefix="svc-mask-export-")
-    started = time.time()
-    try:
-        export_static(out, lang="zh", cname="svc.example.invalid")
-    except Exception as exc:
-        print(f"[X] 导出失败: {type(exc).__name__}: {exc}")
-        return 2
-    elapsed = time.time() - started
-
-    findings = scan_dir(out)
-    files = sum(len(f) for _d, _s, f in os.walk(out))
-    print(f"导出完成: {files} 个文件, {elapsed:.1f}s -> {out}")
-    if not findings:
-        print("[✓] 静态快照脱敏有效：未发现任何密钥/邮箱/内网 IP/家目录/电话泄漏。")
-        if not args.keep:
-            shutil.rmtree(out, ignore_errors=True)
-        return 0
-
-    print(f"[X] 发现 {len(findings)} 处潜在泄漏（仅显示位置，不显示值）：")
-    seen = set()
-    for path, category, line in findings:
-        key = (path, category)
-        if key in seen:
-            continue
-        seen.add(key)
-        print(f"  • {path}:{line}  [{category}]")
-    print(f"导出目录保留在 {out}，请排查。")
-    return 1
+    print("usage: verify_static_masking.py --shell DIR or --self-test", file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":

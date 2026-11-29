@@ -122,7 +122,7 @@ GitHub 活动、公开 PR 与贡献日历由 `github-snapshots.yml` 在 GitHub �
 - `scripts/check_secrets.py --staged --fix`：pre-commit 时把命中的密钥/内网 IP/Tailscale IP/邮箱/电话就地改成 `******` 并重新 `git add`，不再阻断提交。
 - `--commit-msg <file>`：commit message 同样就地打码。
 - `--push`：推送无法安全改写历史，命中即阻断（fail closed）。
-- 静态导出时 `export.py` 连 `app.js`/`app.css` 一起脱敏，源码里不许再硬编码内网 IP 或真实邮箱。
+- GitHub Pages 构建时由 `scripts/build_public_shell.py` 复制并脱敏 `app.js`/`app.css` 等静态资源，源码里不许再硬编码内网 IP 或真实邮箱。
 - 验证：`python3 scripts/verify_static_masking.py`（真实导出 + 逐文件扫描）与
   `--self-test`（注入用例）。
 
@@ -175,15 +175,15 @@ main 的模板源码 → GitHub Actions → gh-pages（只含 HTML/CSS/JS/资源
   `no-publish` 标签的 issue 直接跳过。列表与详情都不发起任何 API 请求（静态版无 `/api/th/*`）。
 - 静态服务页不提供详情弹窗；启动命令显示为 `[命令已隐藏]`，防止公开命令参数和工作目录。
 - 静态 Agent 页的模型“测试”不执行真实请求，显示为静态快照提示；真实模型测试只能在需要登录/令牌的私有 dashboard 上执行。
-- Agent 详情只在公开静态快照中走安全视图：二进制路径、进程 PID/命令、MCP 命令、个人技能/任务名称、提示词和平台账户标识会隐藏或泛化；版本、模型、资源占用、连接状态与调度状态保留。私有实时 `/api/agentdetail` 保留完整本机详情；`export.py` 生成静态 `BOOT.agentDetails` 时显式使用 `for_public=True`。
+- Agent 详情只在私有实时 `/api/agentdetail` 中提供；公网 GitHub Pages 不发布本机 Agent 详情、进程、命令、路径、技能或账号信息。
 - 静态 Agent 总览保留 API 额度名称、水位百分比、重置时间与用量，隐藏额度账号标识；发布器独立刷新额度后再生成快照，避免因进程内缓存隔离导致静态页额度为空。
 - 活动页事件分两类处理：`kind=commit` 的 Git 提交事件属于公开仓库信号，保留提交说明、文件路径、作者和 Diff 入口；Goal/watchdog 的 `complete`、`cleanup`、`recover`、`nudge` 等事件只保留 Goal ID、事件类型和时间，正文统一显示 `[内容已脱敏]`。
 - 因此活动页出现“部分正常、部分 `[内容已脱敏]`”是预期行为，不是导出失败：前者是公开 Git 活动，后者是 Agent/Goal 内部日志。
 - 自动发布器产生的 `svc-dashboard` / `Update sanitized static snapshot ...` 维护提交只保留最新一条作为运行状态，其余历史在首页和活动页折叠；活动页可展开全部自动发布历史。匹配仅针对提交说明以 `Update sanitized static snapshot` 开头的自动构建提交，其他 `svc-dashboard` Git 提交照常显示。
 - 只读静态快照顶部的“在线版”入口用于切回实时 dashboard：从内网地址打开时回到当前内网主机，从 Tailscale 地址打开时回到当前 Tailscale 主机，从公网 GitHub Pages 打开时默认回到本机 Tailscale 地址（`BOOT.tl.hosts.tailscale`）。该入口只在静态只读版显示。
-- 静态负荷/CPU 图复用 `~/.cache/svc-dashboard-static/chart.json` 的真实点，并在每次机器快照追加至多一个新点，最多保留 48 点；采样无有效 CPU 值时最多等待一秒重试。页面回放已有点，不请求在线 API，也不生成合成读数。
+- 公网静态页不显示本机负荷、CPU、内存、磁盘或额度；这些数据只在 Tailscale 私有实时版读取，不产生静态发布缓存。
 - 界面语言支持中文、英文、日文：在线版默认遵从浏览器 `Accept-Language`，也可用 `?lang=zh|en|ja` 指定；顶部语言菜单可以选择“自动”或固定语言，选择保存在浏览器 `localStorage` 的 `svc-lang`。静态版同时发布 `index.html`、`index-en.html`、`index-ja.html`，首次打开按浏览器语言自动跳到对应版本；菜单选择在三个静态文件之间切换，并保留当前页面锚点。切回“自动”会重新使用系统/浏览器语言。
-- 活动页只折叠历史 `Update sanitized static snapshot` 自动发布提交。新的 `Update machine snapshot` 提交位于 `github-data`，公开活动采集继续忽略 `github-data` 和 `gh-pages`。
+- 活动页只显示 GitHub Actions 采集到的公开 GitHub 活动；`github-data` 和 `gh-pages` 仍从公开活动中排除。历史本机快照提交不代表当前公开数据仍可用。
 - Pages 从提交到公网可见仍可能有构建或缓存延迟；静态版适合查看最近状态，不适合实时控制。
 
 ### GitHub Actions 与私有实时版
