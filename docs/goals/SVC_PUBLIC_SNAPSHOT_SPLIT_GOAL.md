@@ -1,16 +1,18 @@
-# svc-dashboard 公网快照拆分 Goal（模板 / GitHub JSON / 本机 JSON）
+# svc-dashboard 公网快照拆分 Goal（当前收敛状态）
 
-> 完整实现范围以 `docs/public-snapshot-split.md` 为准。本文件把那份规格收敛成可执行目标与验收清单；两者冲突时以 `docs/public-snapshot-split.md` 为准，并回报差异。
+> 当前规格以 `docs/public-snapshot-split.md` 为准。本文件保留历史验收背景，并记录已收敛的最终边界。
 
-## 目标
+## 目标与当前状态
 
-把公网 `https://svc.${GITHUB_REPOSITORY_OWNER}.com` 从「本机每 15 分钟烤整站并 force-push `gh-pages`」拆成三条独立数据线：
+公网 `https://svc.${GITHUB_REPOSITORY_OWNER}.com` 现在采用两条公开处理线：
 
-- `gh-pages`：只放模板壳（HTML/CSS/JS/图标/Magpie 展示资源），由 GitHub Actions 在页面代码变更时发布。
-- `github-data/github-snapshots.json`：Actions 独占，提交、PR、贡献日历。
-- `github-data/machine.json`、`magpie.json`：本机独占，系统、额度、服务、tmux、定时任务、虚拟机，以及用量页的 Magpie 原生快照。
+- `gh-pages`：只放由 GitHub Actions 构建的公开只读模板壳和静态资源。
+- `github-data/github-snapshots.json`：只由 GitHub-hosted Actions 从公开 GitHub API 采集和发布。
+- 本机不发布 `machine.json` / `magpie.json`，不运行 SVC 静态快照 timer、service 或看门狗；系统资源、应用用量和额度只在 Tailscale 私有实时版查看。
 
-结果：外网 GitHub 数据最多落后一个 Actions 周期；本机状态每天刷新三次即可；本机不再重建、脱敏、force-push 整站。
+公开页面不请求本机 `/api/`，不包含机器快照地址。GitHub 数据刷新由 Actions 和公开页前台调度器负责。
+
+当前未闭合风险：旧 `github-data` 历史中仍有早期机器/Magpie 快照 blob；清除需要明确授权后重写公开分支历史。GitHub API 的 `https_enforced` 仍为 false，虽然自定义域 HTTPS 实际可访问，但 HTTP 不会自动跳转。
 
 ## 当前背景
 
