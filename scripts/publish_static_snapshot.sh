@@ -105,7 +105,8 @@ if ! git -C "$BRANCH" diff --cached --quiet; then
   git -C "$BRANCH" commit -q -m 'Update machine snapshot'
   verify_commit
   for attempt in 1 2 3; do
-    if git -C "$BRANCH" push -q origin HEAD:refs/heads/github-data; then break; fi
+    if GIT_PRIVACY_PUBLIC_IDENTIFIER_FILES=github-snapshots.json \
+      git -C "$BRANCH" push -q origin HEAD:refs/heads/github-data; then break; fi
     if (( attempt == 3 )); then exit 1; fi
     git -C "$BRANCH" pull -q --rebase origin github-data
     if [[ $(git -C "$BRANCH" rev-parse HEAD) == $(git -C "$BRANCH" rev-parse origin/github-data) ]]; then
