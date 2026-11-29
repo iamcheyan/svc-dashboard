@@ -35,11 +35,14 @@ def build(payload, now=None):
     actor = payload.get('actor') or ''
     if branch in IGNORED or (actor and actor != 'iamcheyan'):
         return None
-    ts = payload.get('ts')
+    raw_ts = payload.get('ts')
     try:
-        ts = float(ts)
+        ts = float(raw_ts)
     except (TypeError, ValueError):
-        ts = now
+        try:
+            ts = datetime.fromisoformat(str(raw_ts).replace('Z', '+00:00')).timestamp()
+        except (TypeError, ValueError):
+            ts = now
     if not (1 < ts < now + 3600):
         ts = now
     message = sanitize_text(str(payload.get('message') or '').splitlines()[0])[:240]
