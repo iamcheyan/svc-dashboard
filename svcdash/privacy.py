@@ -6,7 +6,7 @@ import re, os, hashlib
 
 # 常见 API 密钥与凭证正则特征库
 SECRET_PATTERNS = [
-    ("OpenAI API Key", re.compile(r'\b(sk-(?!ant-)(?:proj-)?[A-Za-z0-9_-]{20,T3BlbkFJ[A-Za-z0-9_-]{20,}|sk-(?!ant-)[A-Za-z0-9_-]{32,})\b')),
+    ("OpenAI API Key", re.compile(r'\b(sk-(?!ant-)proj-[A-Za-z0-9_-]{20,}|sk-(?!ant-)[A-Za-z0-9_-]{32,})\b')),
     ("Anthropic API Key", re.compile(r'\b(sk-ant-[A-Za-z0-9_-]{20,})\b')),
     ("GitHub Token", re.compile(r'\b(ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{22,}|gh[osr]_[A-Za-z0-9]{30,}|ghu_[A-Za-z0-9]{30,})\b')),
     ("Google API Key", re.compile(r'\b(AIza[0-9A-Za-z-_]{35})\b')),
