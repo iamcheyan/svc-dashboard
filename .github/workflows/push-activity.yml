@@ -1,0 +1,38 @@
+name: Record pushed commit
+
+on:
+  repository_dispatch:
+    types: [push-event]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: github-snapshots
+  cancel-in-progress: false
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Checkout public data
+        uses: actions/checkout@v4
+        with:
+          ref: github-data
+          path: data
+      - name: Add the pushed commit
+        env:
+          PAYLOAD: ${{ toJSON(github.event.client_payload) }}
+        run: python3 scripts/apply_push_event.py --snapshot data/github-snapshots.json
+      - name: Publish
+        run: |
+          cd data
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add github-snapshots.json
+          if git diff --cached --quiet; then echo "No change"; exit 0; fi
+          git commit -m "Record pushed commit"
+          git push origin HEAD:github-data
