@@ -162,7 +162,7 @@ GitHub 活动、公开 PR 与贡献日历由 `github-snapshots.yml` 在 GitHub �
            → 有变化才 force-push origin/gh-pages
 ```
 
-- 默认每 10 分钟运行一次；首次启动后约 3 分钟执行。
+- 默认按本机时间每天 06:00–23:45，每 15 分钟运行一次，另有最多 2 分钟随机延迟；停机期间错过的任务不补跑。
 - `flock` 防止上一次收集或推送未完成时重入。
 - 状态 hash 位于 `~/.cache/svc-dashboard-static/last-published.sha256`。
 - 默认自定义域名为 `svc.iamcheyan.com`，可用 `SVC_DASHBOARD_CNAME` 覆盖。
@@ -181,7 +181,7 @@ GitHub 活动、公开 PR 与贡献日历由 `github-snapshots.yml` 在 GitHub �
 - 只读静态快照顶部的“在线版”入口用于切回实时 dashboard：从内网地址打开时回到当前内网主机，从 Tailscale 地址打开时回到当前 Tailscale 主机，从公网 GitHub Pages 打开时默认回到本机 Tailscale 地址（`BOOT.tl.hosts.tailscale`）。该入口只在静态只读版显示。
 - 静态快照的负荷/CPU 图注入发布器缓存的真实 1 秒采样：每次生成时采集 48 点写入 `~/.cache/svc-dashboard-static/chart.json`，`BOOT.chartData` 携带这批数据。页面按时间顺序每秒将可视 24 点窗口向左推进，播放到缓存末尾后从头重播；不请求在线 API，也不生成合成读数。
 - 界面语言支持中文、英文、日文：在线版默认遵从浏览器 `Accept-Language`，也可用 `?lang=zh|en|ja` 指定；顶部语言菜单可以选择“自动”或固定语言，选择保存在浏览器 `localStorage` 的 `svc-lang`。静态版同时发布 `index.html`、`index-en.html`、`index-ja.html`，首次打开按浏览器语言自动跳到对应版本；菜单选择在三个静态文件之间切换，并保留当前页面锚点。切回“自动”会重新使用系统/浏览器语言。
-- GitHub Pages 的传统分支发布有每小时 10 次构建软上限，因此不要改成每 5 分钟；10 分钟最多 6 次/小时。
+- GitHub Pages 的传统分支发布有每小时 10 次构建软上限；15 分钟一次的常规定时每小时触发 4 次，为临时发布留出余量。
 - Pages 从推送到公网可见还可能有缓存/构建延迟；静态版适合趋势和状态查看，不适合实时控制。
 
 ### 首次安装与启用
