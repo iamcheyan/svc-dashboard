@@ -56,19 +56,15 @@ static/
 
 ### GitHub 推送活动
 
-[GitHub Actions](.github/workflows/github-snapshots.yml) 约每 5 分钟通过公开仓库的 Activity API 更新 `github-data` 分支的 `github-snapshots.json`，也可手动运行。活动记录展示最近 7 天至多 100 条本人在名下公开仓库的分支推送及新建分支记录，每条链接到该次推送的末端提交；排除 `gh-pages`、`github-data` 和其他账号（含机器人）的推送。私有仓库不采集。
+[GitHub Actions](.github/workflows/github-snapshots.yml) 按 15 分钟计划通过公开仓库的 Activity API 更新 `github-data` 分支的 `github-snapshots.json`，也可手动运行。GitHub 托管调度可能延迟，这不是 15 分钟更新保证。活动记录展示最近 7 天至多 100 条本人在名下公开仓库的分支推送及新建分支记录，每条链接到该次推送的末端提交；排除 `gh-pages`、`github-data` 和其他账号（含机器人）的推送。私有仓库不采集。
 
 GitHub Actions 是 GitHub 活动快照的唯一采集和发布入口。Debian 与 GitHub Pages 不采集 GitHub 活动，也不扫描本地 git log。工作流每小时第 7、22、37、52 分运行，快照延迟时检查 Actions 记录，必要时手动 dispatch。
 
 ### 公网静态快照拆分
 
-公网 `https://svc.${GITHUB_REPOSITORY_OWNER}.com` 的 `gh-pages` 只保存三语 HTML 壳与 `static/**`，由 `.github/workflows/pages.yml` 在模板资源变更时构建。模板 BOOT 仅含界面资源、语言和三个公开 JSON 地址，不烘焙本机或 GitHub 业务数据。
+公网 `https://svc.${GITHUB_REPOSITORY_OWNER}.com` 的 `gh-pages` 由 `.github/workflows/pages.yml` 构建三语 HTML 壳与静态资源；只读取 Actions 生成的 `github-data/github-snapshots.json`（公开提交、PR、贡献日历）。不请求本机 API，也不加载历史 `machine.json` / `magpie.json`。
 
-- `github-data/github-snapshots.json`：GitHub Actions 写入，含公开提交、PR、贡献日历和私有仓库不可用占位。
-- `github-data/machine.json`：本机 timer 每天 08:00、14:00、20:00 写入系统、服务、额度摘要、Goals、Tmux、任务计时器、虚拟机等脱敏数据。
-- `github-data/magpie.json`：同一本机任务写入；只在进入用量页的 Magpie 原生视图时下载，不写入 HTML 或 `snapshot.js`。
-
-本机发布脚本只提交 `machine.json` 和成功生成的 `magpie.json`，不会 force-push，也不会改动 `gh-pages` 或 GitHub 快照。三个 JSON 独立加载；某个来源不可用时，其他区域仍可显示，已成功的旧数据会保留。静态页面不请求本机 dashboard `/api/`，机器状态按上述每天三次的节奏刷新。
+系统资源、应用用量和额度从既有的 Tailscale 私有实时版查看，不推送到 GitHub，不另设本机发布 timer 或看门狗。`scripts/publish_static_snapshot.sh --dry-run NEW_OUTPUT_DIR` 只用于本机诊断，生成的文件不可公开。历史明文快照不因停用发布而自动从 Git 历史消失。
 
 ### GitHub 贡献热力图
 

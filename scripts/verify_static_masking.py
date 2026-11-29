@@ -41,9 +41,10 @@ LEAK_PATTERNS = [
 SKIP_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".woff", ".woff2", ".ttf", ".otf", ".map"}
 
 
-def scan_dir(root):
+def scan_dir(root, *, shell=False):
     """扫描目录下所有文本文件，返回 [(path, category, line)]。"""
     findings = []
+    patterns = LEAK_PATTERNS + ([('tailnet-hostname', re.compile(r'(?i)\b(?:[a-z0-9-]+\.){2,}ts\.net\b'))] if shell else [])
     for dirpath, _dirnames, filenames in os.walk(root):
         for fn in filenames:
             if os.path.splitext(fn)[1].lower() in SKIP_EXTS:
@@ -53,7 +54,7 @@ def scan_dir(root):
                 text = open(path, "r", encoding="utf-8", errors="ignore").read()
             except OSError:
                 continue
-            for category, pat in LEAK_PATTERNS:
+            for category, pat in patterns:
                 for m in pat.finditer(text):
                     line = text.count("\n", 0, m.start()) + 1
                     findings.append((os.path.relpath(path, root), category, line))
@@ -108,7 +109,7 @@ def main():
     if args.self_test:
         return self_test()
     if args.shell:
-        findings = scan_dir(os.path.abspath(args.shell))
+        findings = scan_dir(os.path.abspath(args.shell), shell=True)
         if findings:
             print(f"[X] 壳目录存在 {len(findings)} 处潜在敏感数据")
             for path, category, line in findings:

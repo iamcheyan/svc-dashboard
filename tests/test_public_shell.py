@@ -15,18 +15,20 @@ class PublicShellTest(unittest.TestCase):
                 'GITHUB_REPOSITORY': 'example-owner/svc-dashboard',
                 'SVC_PUBLIC_DOMAIN': 'svc.example.invalid'}):
             build(tmp)
-            allowed = {'static', 'readonly', 'auto', 'lang', 't', 'icons', 'iconFiles', 'redactRe',
-                       'githubSnapshotUrl', 'machineSnapshotUrl', 'magpieSnapshotUrl'}
+            allowed = {'static', 'readonly', 'publicOnly', 'auto', 'lang', 't', 'icons', 'iconFiles', 'redactRe',
+                       'githubSnapshotUrl'}
             forbidden = {'apiData', 'sysData', 'pullrequests', 'githubContributions', 'runtimesData', 'magpieUsage'}
             for html in Path(tmp).glob('index*.html'):
                 text = html.read_text(encoding='utf-8')
                 match = re.search(r'window\.__BOOT__=(.*?);</script>', text)
                 self.assertIsNotNone(match)
                 boot = json.loads(match.group(1))
-                self.assertTrue(set(boot) <= allowed)
-                self.assertTrue(boot['static'] and boot['readonly'] and boot['auto'] == 0)
+                self.assertEqual(set(boot), allowed)
+                self.assertTrue(boot['static'] and boot['readonly'] and boot['publicOnly'] and boot['auto'] == 0)
                 self.assertFalse(set(boot) & forbidden)
                 self.assertEqual(boot['lang'], 'zh' if html.name == 'index.html' else html.stem[-2:])
+            app = (Path(tmp) / 'static/app.js').read_text()
+            self.assertNotRegex(app, r'\b(?:[a-z0-9-]+\.){2,}ts\.net\b')
             snapshot = (Path(tmp) / 'static/magpie-native/snapshot.js').read_text()
             self.assertEqual(snapshot.strip(), 'window.SVC_MAGPIE_SNAPSHOT = null;')
             self.assertTrue((Path(tmp) / '.nojekyll').is_file())

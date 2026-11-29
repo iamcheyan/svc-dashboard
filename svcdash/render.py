@@ -323,15 +323,15 @@ def _svc_rows(entries, lang, host_header, readonly=False):
     return "\n".join(rows)
 
 
-def _render_shell_core(host_header, entries, updated_ts, lang, sysdata, *, dynamic_auth=False):
+def _render_shell_core(host_header, entries, updated_ts, lang, sysdata, *, dynamic_auth=False, public_only=False):
     """渲染壳(lite 或 full), 填充除 {{BOOT_JSON}} 外所有占位; lite 按语言永久缓存。"""
     lite = not entries
-    cache_key = (lang, dynamic_auth)
+    cache_key = (lang, dynamic_auth, public_only)
     if lite:
         cached = _SHELL_LITE.get(cache_key)
         if cached is not None:
             return cached
-    hostname = socket.gethostname()
+    hostname = "GitHub" if public_only else socket.gethostname()
     if lite:
         sysbar = _lite_sysbar(lang)
         table = ""

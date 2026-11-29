@@ -47,10 +47,8 @@ def main():
         print(f"[✓] 静态仪表盘已导出至: {os.path.abspath(out_dir)}")
         return 0
     if "--deploy-gh-pages" in args:
-        from svcdash.export import deploy_gh_pages
-        cname = args[args.index("--cname") + 1] if "--cname" in args else None
-        lang = args[args.index("--lang") + 1] if "--lang" in args else "zh"
-        return deploy_gh_pages(cname=cname, lang=lang)
+        print("Local Pages deployment is disabled; use the GitHub Actions Pages workflow.", file=sys.stderr)
+        return 2
 
     os.environ["SVC_PORT"] = str(port)   # svcctl 守卫用: 识别自身端口, 拒绝暂停自己
     httpd = ThreadingHTTPServer((LISTEN_HOST, port), Handler)

@@ -6580,7 +6580,10 @@ let homeUsageForcePending = false;
 async function refreshHomeUsage(force = false) {
   startHomeRoutes();
   if (BOOT.static) {
-    renderHomeQuotas(BOOT.homeQuotas, false);
+    if (BOOT.publicOnly) {
+      const list = $("hp-quota-list");
+      if (list) list.innerHTML = `<li class="gempty">${escHtml(t("st_private_live_only"))}</li>`;
+    } else renderHomeQuotas(BOOT.homeQuotas, false);
   } else if (!document.hidden && (isMobile() ? page === 0 : curCat === 'home')) refreshHomeQuotas();
   const target=$("hp-usage-kpis");if(!target)return;
   if(homeUsageBusy){if(force)homeUsageForcePending=true;return;}
@@ -8068,7 +8071,9 @@ function renderConnbar() {
   const grid = $("conn-grid");
   if (!grid) return;
   let h = "";
-  if (BOOT.readonly) {
+  if (BOOT.publicOnly) {
+    h = `<span class="h-badge-ro">${icon("lock", 12)} ${escHtml(t("st_public_github"))}</span>`;
+  } else if (BOOT.readonly) {
     const currentHost = String(location.hostname || "");
     const onlineHost = /^192\.168\./.test(currentHost) ? currentHost
       : (/^100\.(?:6[4-9]|[7-9]\d|1\d\d)\./.test(currentHost) ? currentHost : TS_HOST);
@@ -8681,7 +8686,11 @@ renderMonthCalendar();
 bindGithubYearPills();
 load(true);
 loadVms();
-renderConnbar();   // 顶栏只读在线版入口
+renderConnbar();   // 顶栏只读状态
+if (BOOT.publicOnly) {
+  for (const id of ["hp-server-summary", "hp-usage", "sysbar", "chart-wrap"]) $(id)?.remove();
+  $("hp-quotas")?.querySelector(".hp-portal-jump")?.remove();
+}
 // AI 清理: 首页面板按钮 + 弹层关闭(独立于工具页惰性初始化, 首页直达)
 $("hp-aiclean-run")?.addEventListener("click", aiCleanHome);
 $("aiclean-modal-close")?.addEventListener("click", aiCloseModal);

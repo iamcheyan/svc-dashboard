@@ -4,7 +4,7 @@
 """
 import gzip, hashlib, json, os, re, shutil, subprocess, sys, tempfile, threading, time
 from svcdash import procscan, sysinfo, goals, repos, tasks, agents
-from svcdash.config import STATIC_DIR, DEFAULT_LANG, github_repository
+from svcdash.config import STATIC_DIR, DEFAULT_LANG
 from svcdash.i18n import L10N, LANG_KEYS
 from svcdash.icons import ICONS
 from svcdash.render import _render_shell_core, _svc_rows, icon_files
@@ -1002,97 +1002,3 @@ def export_static(output_dir, lang=DEFAULT_LANG, cname=None):
             f.write(cname.strip() + "\n")
 
     return True
-
-
-def deploy_gh_pages(cname=None, lang=DEFAULT_LANG):
-    """将脱敏静态看板发布到 GitHub Pages (gh-pages 分支)。"""
-    # 检查 git remote
-    try:
-        remote_url = subprocess.check_output(
-            ["git", "remote", "get-url", "origin"],
-            stderr=subprocess.DEVNULL, text=True
-        ).strip()
-    except Exception:
-        print("[!] 无法获取 git 远程 origin 地址，请确认在 git 仓库内。")
-        return 1
-
-    print(f"[*] 正在收集监控快照并构建静态站点 (脱敏 + 只读)...")
-    with tempfile.TemporaryDirectory(prefix="svc_gh_pages_") as tmpdir:
-        export_static(tmpdir, lang=lang, cname=cname)
-
-        # 发布前安全门禁审计
-        exported_html_path = os.path.join(tmpdir, "index.html")
-        with open(exported_html_path, "r", encoding="utf-8") as fp:
-            findings = scan_for_secrets(fp.read())
-        if findings:
-            print(f"\033[31m[X] 安全门禁拦截：在生成的静态站点中发现疑似凭证，已阻止推送到公网！\033[0m")
-            for name, snip in findings:
-                print(f"  • {name}: {snip}")
-            return 1
-        print("[\033[32m✓\033[0m] 静态站点安全审计通过：未包含任何明文 API 密钥或内网 IP。")
-
-        print(f"[*] 准备提交至远程 gh-pages 分支...")
-        env = dict(os.environ)
-        cmds = [
-            ["git", "init"],
-            ["git", "checkout", "-b", "gh-pages"],
-            ["git", "config", "user.name", "svc-dashboard publisher"],
-            ["git", "config", "user.email", "svc-dashboard@example.com"],
-            ["git", "add", "."],
-            ["git", "commit", "-m", f"Deploy static snapshot at {time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime())} [skip ci]"],
-            ["git", "remote", "add", "origin", remote_url],
-            ["git", "push", "-f", "origin", "gh-pages"]
-        ]
-
-        for cmd in cmds:
-            res = subprocess.run(cmd, cwd=tmpdir, capture_output=True, text=True, env=env)
-            if res.returncode != 0 and "push" in cmd:
-                print(f"[!] Git push 失败:\n{res.stderr}")
-                return 1
-
-        print("[✓] 成功推送到 origin/gh-pages 分支！")
-
-    # 检查并配置 GitHub Pages 设置 (通过 gh CLI)
-    try:
-        repo_slug = "/".join(github_repository())
-        m = re.search(r"[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?$", remote_url)
-        if m:
-            repo_slug = m.group(1)
-
-        print(f"[*] 正在检查并配置 GitHub Pages ({repo_slug})...")
-        p_check = subprocess.run(["gh", "api", f"repos/{repo_slug}/pages"],
-                                 capture_output=True, text=True)
-        if p_check.returncode != 0:
-            print("[*] 正在为仓库启用 GitHub Pages (分支: gh-pages, 路径: /)...")
-            p_init = subprocess.run(
-                ["gh", "api", "-X", "POST", f"repos/{repo_slug}/pages",
-                 "-f", "source[branch]=gh-pages", "-f", "source[path]=/"],
-                capture_output=True, text=True
-            )
-            if p_init.returncode == 0:
-                print("[✓] GitHub Pages 服务已成功开启！")
-            else:
-                print(f"[!] GitHub Pages 启用响应: {p_init.stderr.strip() or p_init.stdout.strip()}")
-        else:
-            print("[✓] GitHub Pages 处于启用状态。")
-
-        if cname:
-            print(f"[*] 正在配置自定义域名: {cname}...")
-            p_cname = subprocess.run(
-                ["gh", "api", "-X", "PUT", f"repos/{repo_slug}/pages",
-                 "-f", f"cname={cname.strip()}"],
-                capture_output=True, text=True
-            )
-            if p_cname.returncode == 0:
-                print(f"[✓] 自定义域名 {cname} 已成功绑定至 GitHub Pages！")
-            else:
-                print(f"[!] CNAME 配置返回: {p_cname.stderr.strip() or p_cname.stdout.strip()}")
-    except Exception as e:
-        print(f"[!] 自动化配置 Pages 遇到小提示: {e}")
-
-    owner, repository = github_repository()
-    default_url = f"https://{cname}" if cname else f"https://{owner}.github.io/{repository}/"
-    print(f"\n==========================================")
-    print(f" 部署完成！访问地址: {default_url}")
-    print(f"==========================================")
-    return 0

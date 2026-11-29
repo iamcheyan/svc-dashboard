@@ -33,18 +33,21 @@ def build(output_dir, cname=None):
                 source = path.read_text(encoding="utf-8")
             except (OSError, UnicodeError):
                 continue
-            path.write_text(sanitize_text(source, mask_ips=True, mask_paths=True, source_code=True), encoding="utf-8")
+            source = sanitize_text(source, mask_ips=True, mask_paths=True, source_code=True)
+            source = re.sub(r'(?i)\b(?:[a-z0-9-]+\.){2,}ts\.net\b', 'private-host.invalid', source)
+            path.write_text(source, encoding="utf-8")
 
     assets = b"".join((static_output / name).read_bytes() for name in ("app.css", "app.js", "magpie-view.js"))
     version = hashlib.sha256(assets).hexdigest()[:12]
     for lang in LANG_KEYS:
-        html = _render_shell_core("127.0.0.1", [], time.time(), lang, None, dynamic_auth=False)
+        html = _render_shell_core("127.0.0.1", [], time.time(), lang, None, public_only=True)
         html = re.sub(r'(app\.css\?v=)[^"\']+', r'\g<1>' + version, html)
         html = re.sub(r'(app\.js\?v=)[^"\']+', r'\g<1>' + version, html)
         html = re.sub(r'(magpie-view\.js\?v=)[^"\']+', r'\g<1>' + version, html)
         boot = {
             "static": True,
             "readonly": True,
+            "publicOnly": True,
             "auto": 0,
             "lang": lang,
             "t": L10N.get(lang, L10N[DEFAULT_LANG]),
@@ -52,8 +55,6 @@ def build(output_dir, cname=None):
             "iconFiles": icon_files(),
             "redactRe": redact_marker_re(lang),
             "githubSnapshotUrl": github_base + "github-snapshots.json",
-            "machineSnapshotUrl": github_base + "machine.json",
-            "magpieSnapshotUrl": github_base + "magpie.json",
         }
         boot_json = json.dumps(boot, ensure_ascii=False).replace("</", "<\\/")
         if "{{BOOT_JSON}}" not in html:
