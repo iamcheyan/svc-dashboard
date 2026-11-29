@@ -78,8 +78,34 @@ def collect(force=False):
             cursor = result['pageInfo']['endCursor']
         data = {'ok': True, 'login': login, 'updated_at': time.time(), 'items': items, 'truncated': result['pageInfo']['hasNextPage']}
     except Exception:
-        data = dict(previous, stale=True, error='sync_failed')
-        # Keep the last successful timestamp and data; never replace failures with zero.
+        try:
+            rows = json.loads(subprocess.check_output(
+                ['gh', 'api', 'user/pulls', '-f', 'state=all', '-f', 'per_page=100'],
+                timeout=60, stderr=subprocess.PIPE))
+            if not isinstance(rows, list):
+                raise ValueError('invalid REST pull request response')
+            items = []
+            for row in rows:
+                repo = row.get('base', {}).get('repo') or {}
+                owner = row.get('user', {}).get('login')
+                if repo.get('private') is not False or owner != login:
+                    continue
+                state = 'MERGED' if row.get('merged_at') else str(row.get('state', '')).upper()
+                item = {
+                    'number': row.get('number'), 'title': row.get('title', ''), 'url': row.get('html_url', ''),
+                    'state': state, 'isDraft': bool(row.get('draft')), 'updatedAt': row.get('updated_at'),
+                    'createdAt': row.get('created_at'), 'mergedAt': row.get('merged_at'),
+                    'reviewDecision': None, 'mergeable': None, 'ci': None,
+                    'repo': repo.get('full_name'), 'private': False,
+                    'comments': row.get('comments', 0), 'additions': row.get('additions', 0),
+                    'deletions': row.get('deletions', 0),
+                }
+                item['category'] = classify(item)
+                items.append(item)
+            data = {'ok': True, 'login': login, 'updated_at': time.time(), 'items': items, 'truncated': len(rows) >= 100}
+        except Exception:
+            data = dict(previous, stale=True, error='sync_failed')
+            # Keep the last successful timestamp and data; never replace failures with zero.
     PATH.parent.mkdir(parents=True, exist_ok=True)
     tmp = PATH.with_suffix('.tmp')
     tmp.write_text(json.dumps(data, ensure_ascii=False))

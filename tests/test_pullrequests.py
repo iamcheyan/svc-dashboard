@@ -37,6 +37,31 @@ class PullRequestsTest(unittest.TestCase):
             self.assertTrue(public['stale'])
             self.assertEqual(public['items'], [{'private': False}])
 
+    def test_rest_fallback_keeps_public_pull_requests_when_graphql_fails(self):
+        rows = [{
+            'number': 7, 'title': 'Public fix', 'html_url': 'https://github.com/example-owner/demo/pull/7',
+            'state': 'open', 'draft': False, 'created_at': '2026-11-29T00:00:00Z',
+            'updated_at': '2026-11-29T01:00:00Z', 'closed_at': None, 'merged_at': None,
+            'user': {'login': 'example-owner'}, 'repository': {'full_name': 'example-owner/demo', 'private': False},
+            'base': {'repo': {'full_name': 'example-owner/demo', 'private': False}},
+            'comments': 2, 'additions': 3, 'deletions': 1,
+        }]
+        calls = []
+        def fake(args, **kwargs):
+            calls.append(args)
+            if args[1:3] == ['api', 'user']:
+                return b'{"login":"example-owner"}'
+            if 'graphql' in args:
+                raise RuntimeError('graphql unavailable')
+            return json.dumps(rows).encode()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(pr, 'PATH', Path(tmp) / 'prs.json'), \
+                patch.object(pr.subprocess, 'check_output', side_effect=fake):
+            result = pr.collect(True)
+        self.assertTrue(result['ok'])
+        self.assertEqual(result['items'][0]['repo'], 'example-owner/demo')
+        self.assertFalse(result.get('stale', False))
+        self.assertTrue(any(args[1:3] == ['api', 'user/pulls'] for args in calls))
+
     def test_public_remote_fallback_requires_explicit_visibility(self):
         with patch.object(pr, '_read_local_snapshot', return_value={'ok': False}), patch(
             'svcdash.github_snapshots.read_snapshot', return_value={'ok': True, 'pullrequests': {

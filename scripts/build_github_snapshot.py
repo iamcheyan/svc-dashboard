@@ -73,6 +73,8 @@ def main():
         data = filter_prs(collect_prs(force=True), public=True)
         for row in data['items']:
             row['title'] = public_label(row.get('title', ''))
+        # A failed fresh collector must remain visibly stale; the builder keeps
+        # the previous verified section rather than publishing a new timestamp.
         return data
 
     previous = {}
