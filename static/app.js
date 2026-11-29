@@ -17,6 +17,9 @@ function publicRepositoryFromSnapshotUrl(url = BOOT.githubSnapshotUrl) {
 }
 const PUBLIC_GITHUB_REPO = BOOT.githubRepo || publicRepositoryFromSnapshotUrl();
 const PUBLIC_GITHUB_OWNER = PUBLIC_GITHUB_REPO.split('/')[0];
+const PUBLIC_GITHUB_INTERVAL = 120_000;
+const PUBLIC_GITHUB_STALE_AFTER = 45 * 60_000; // Actions targets 15 minutes, but can run late.
+const publicGithub = { pending: null, timer: null, checkedAt: null, delayed: new Set(), home: {}, feed: undefined, fetchedUrl: null, snapshot: null };
 const SERVICE_USER = BOOT.tl?.hosts?.ssh_user || BOOT.tl?.ssh_user || 'user';
 async function githubDataUrl(url) {
   if (!url) throw new Error('snapshot URL unavailable');
@@ -25,8 +28,9 @@ async function githubDataUrl(url) {
       try {
         const response = await fetch(`https://api.github.com/repos/${PUBLIC_GITHUB_REPO}/git/ref/heads/github-data`, { credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(5000) });
         const sha = response.ok ? (await response.json())?.object?.sha : '';
-        if (/^[a-f0-9]{40}$/.test(sha || '')) publicSnapshotState.ref = sha;
-        return publicSnapshotState.ref || '';
+        publicSnapshotState.ref = /^[a-f0-9]{40}$/.test(sha || '') ? sha : null;
+      } catch (_) {
+        publicSnapshotState.ref = null;
       } finally { publicSnapshotChecked.ref = Date.now(); }
     })().finally(() => { publicSnapshotInflight.ref = null; });
   }
@@ -53,30 +57,58 @@ async function fetchPublicSnapshot(kind, url, force = false) {
   })().finally(() => { publicSnapshotInflight[kind] = null; });
   return publicSnapshotInflight[kind];
 }
+const publicGithubValidators = {
+  activity: d => Array.isArray(d.events) && d.events.every(e => e?.kind === 'commit' && e.src === 'github' &&
+    Number.isFinite(e.ts) && typeof e.repo === 'string' && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/commit\/[a-f0-9]{40}$/.test(e.url)),
+  pullrequests: d => Array.isArray(d.items) && d.items.every(p => p?.private === false &&
+    /^[\w.-]+\/[\w.-]+$/.test(p.repo || '') && Number.isSafeInteger(p.number) && p.number > 0),
+  githubContributions: d => Array.isArray(d.weeks) && Array.isArray(d.projectCommits),
+};
 function validatePublicGithubSnapshot(value) {
-  const activity = value?.activity;
-  if (activity?.ok === true && Number.isFinite(activity.updated_at) &&
-      activity.updated_at >= (publicGithubKeys.activity?.updated_at || 0) && Array.isArray(activity.events) &&
-      activity.events.every(e => e?.kind === 'commit' && e.src === 'github' && Number.isFinite(e.ts) &&
-        typeof e.repo === 'string' && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/commit\/[a-f0-9]{40}$/.test(e.url)))
-    publicGithubKeys.activity = activity;
-  const prs = value?.pullrequests;
-  if (prs?.ok === true && Array.isArray(prs.items) && prs.items.every(p => p?.private === false &&
-      /^[\w.-]+\/[\w.-]+$/.test(p.repo || '') && Number.isSafeInteger(p.number) && p.number > 0)) publicGithubKeys.pullrequests = prs;
-  const contributions = value?.githubContributions;
-  if (contributions?.ok === true && Array.isArray(contributions.weeks) && Array.isArray(contributions.projectCommits)) publicGithubKeys.githubContributions = contributions;
+  for (const [key, validate] of Object.entries(publicGithubValidators)) {
+    const section = value?.[key], previous = publicGithubKeys[key];
+    const timestamp = section?.updated_at;
+    const validTime = typeof timestamp === 'number' && timestamp > 0 && Number.isFinite(new Date(timestamp * 1000).getTime());
+    if (section?.ok === true && validate(section) && (BOOT.publicOnly
+        ? validTime && timestamp >= (previous?.updated_at || 0)
+        : key !== 'activity' || (Number.isFinite(timestamp) && timestamp >= (previous?.updated_at || 0)))) {
+      publicGithubKeys[key] = section;
+      publicGithub.delayed.delete(key);
+    } else if (BOOT.publicOnly) publicGithub.delayed.add(key);
+  }
+  if (BOOT.publicOnly) return publicGithubKeys;
   const issues = value?.chezmoiIssues;
   if (issues && typeof issues === 'object' && (issues.ok === true || issues.error === 'private_repository_unavailable')) publicGithubKeys.chezmoiIssues = issues;
   return publicGithubKeys;
 }
 async function loadStaticGithubSnapshot(force = false) {
-  if (!BOOT.static || !BOOT.githubSnapshotUrl) return publicGithubKeys;
+  if (BOOT.publicOnly || !BOOT.static || !BOOT.githubSnapshotUrl) return publicGithubKeys;
   const value = await fetchPublicSnapshot('github', BOOT.githubSnapshotUrl, force).catch(() => null);
   if (value) validatePublicGithubSnapshot(value);
   return publicGithubKeys;
 }
+async function readPublicGithubSnapshot() {
+  const url = BOOT.githubSnapshotUrl;
+  if (!url) return null;
+  const resolved = await githubDataUrl(url);
+  // A SHA identifies immutable content. An unchanged ref needs no JSON download.
+  if (resolved !== url && resolved === publicGithub.fetchedUrl) return publicGithub.snapshot;
+  for (const target of new Set([resolved, url])) {
+    try {
+      const response = await fetch(target, { credentials: 'omit', cache: 'no-cache', signal: AbortSignal.timeout(12000) });
+      if (!response.ok) continue;
+      const snapshot = await response.json();
+      if (snapshot?.ok === true) {
+        publicGithub.fetchedUrl = target;
+        publicGithub.snapshot = snapshot;
+        return snapshot;
+      }
+    } catch (_) { /* Try the raw branch if the pinned revision is unavailable. */ }
+  }
+  return null;
+}
 async function loadStaticMachineSnapshot(force = false) {
-  if (!BOOT.static || !BOOT.machineSnapshotUrl) return null;
+  if (BOOT.publicOnly || !BOOT.static || !BOOT.machineSnapshotUrl) return null;
   const value = await fetchPublicSnapshot('machine', BOOT.machineSnapshotUrl, force).catch(() => null);
   const lang = BOOT.lang || 'zh';
   const page = value?.pages?.[lang];
@@ -93,7 +125,7 @@ async function loadStaticMachineSnapshot(force = false) {
   return page;
 }
 async function loadStaticMagpieSnapshot() {
-  if (!BOOT.static || !BOOT.magpieSnapshotUrl) return null;
+  if (BOOT.publicOnly || !BOOT.static || !BOOT.magpieSnapshotUrl) return null;
   const value = await fetchPublicSnapshot('magpie', BOOT.magpieSnapshotUrl).catch(() => null);
   if (value?.snapshot && typeof value.snapshot === 'object') {
     window.SVC_MAGPIE_SNAPSHOT = value.snapshot;
@@ -106,7 +138,7 @@ if (BOOT.static) {
   window.fetch = (input, options) => {
     try {
       const target = new URL(typeof input === 'string' ? input : input.url, location.href);
-      if (target.origin === location.origin && target.pathname.startsWith('/api/')) return Promise.reject(new Error('Static snapshots do not use dashboard APIs'));
+      if (target.origin === location.origin && /^\/api(?:\/|$)/.test(target.pathname)) return Promise.reject(new Error('Static snapshots do not use dashboard APIs'));
     } catch (_) {}
     return nativeFetch(input, options);
   };
@@ -1474,6 +1506,7 @@ function updateFooter(ts) {
   el.textContent = when ? ' · ' + t("footer_updated", {time: when}) : "";
 }
 async function load(alsoSys) {
+  if (BOOT.publicOnly) return;
   if (refreshInFlight) return refreshInFlight;
   const btns = [$("refresh"), $("fab-refresh")].filter(Boolean);
   btns.forEach(b => { b.classList.add("spinning"); b.setAttribute("aria-disabled", "true"); });
@@ -1529,6 +1562,7 @@ async function load(alsoSys) {
 
 // 统一全站刷新调度器：防重入、联动当前页数据刷新，顶栏按钮与下拉刷新共享
 async function triggerSharedRefresh(opts = {}) {
+  if (BOOT.publicOnly) return schedulePublicGithub(true);
   const isPull = !!opts.isPull;
   try {
     await load(true);
@@ -1563,12 +1597,132 @@ async function triggerSharedRefresh(opts = {}) {
    概要摘要 + 告警中心(轻量) + 日志时间线 —— 移动端概要/日志页的数据层。
    桌面端 renderOverview 直接返回,布局零变化。
    /api/goals 15s 缓存,概要与日志页共用。 */
+// Public Pages uses one clock and one request for all GitHub panels. Only the
+// current view is rendered; switching tabs can reuse the in-memory snapshot.
+function publicGithubView() {
+  if (curCat === 'home') return 'home';
+  if (curCat === 'activity' && ['feed', 'prs'].includes(prState().tab)) return prState().tab;
+  return null;
+}
+function schedulePublicGithub(force = false) {
+  clearTimeout(publicGithub.timer);
+  publicGithub.timer = null;
+  const view = publicGithubView();
+  if (!view || document.hidden) return;
+  if (!publicGithub.pending) {
+    const dueIn = publicGithub.checkedAt === null ? 0 : PUBLIC_GITHUB_INTERVAL - (Date.now() - publicGithub.checkedAt);
+    if (!force && dueIn > 0) publicGithub.timer = setTimeout(schedulePublicGithub, dueIn);
+    else {
+      publicGithub.pending = readPublicGithubSnapshot()
+        .then(snapshot => validatePublicGithubSnapshot(snapshot), () => validatePublicGithubSnapshot(null))
+        .finally(() => {
+          publicGithub.checkedAt = Date.now();
+          publicGithub.pending = null;
+          schedulePublicGithub();
+        });
+    }
+  }
+  renderPublicGithubView(view);
+  return publicGithub.pending;
+}
+function updatePublicGithubStatus(el, key, truncated = false) {
+  if (!el) return;
+  const section = publicGithubKeys[key];
+  let text = t(publicGithub.pending ? 'a_loading' : 'extensions_unavailable');
+  if (section) {
+    const time = new Date(section.updated_at * 1000).toLocaleString(LOCALE_TAG);
+    const stale = section.stale || section.error || publicGithub.delayed.has(key) ||
+      Date.now() - section.updated_at * 1000 >= PUBLIC_GITHUB_STALE_AFTER;
+    text = [t('footer_updated', {time}), stale && t('pr_stale'), truncated && section.truncated && t('pr_truncated')]
+      .filter(Boolean).join(' · ');
+  }
+  if (el.textContent !== text) el.textContent = text;
+}
+function publicGithubControl(anchor, id, key, allowRefresh = false) {
+  if (!anchor) return;
+  let status = $(id);
+  if (!status) {
+    const row = document.createElement('div');
+    row.className = 'page-tools';
+    status = document.createElement('span');
+    status.id = id;
+    status.className = 'page-hint';
+    status.setAttribute('role', 'status');
+    row.append(status);
+    if (allowRefresh) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.id = `${id}-refresh`;
+      button.className = 'btn';
+      button.textContent = t('refresh');
+      button.addEventListener('click', () => schedulePublicGithub(true));
+      row.append(button);
+    }
+    anchor.before(row);
+  }
+  $(id + '-refresh')?.setAttribute('aria-disabled', String(!!publicGithub.pending));
+  updatePublicGithubStatus(status, key);
+}
+function renderPublicFeed(force = false) {
+  const activity = publicGithubKeys.activity;
+  publicGithubControl($('act-filters'), 'act-github-fresh', 'activity', true);
+  if ($('act-github-fresh')) $('act-github-fresh').parentElement.hidden = false;
+  if (publicGithub.checkedAt !== null && (force || publicGithub.feed !== activity)) {
+    publicGithub.feed = activity;
+    renderActivityFeed(activity);
+  }
+}
+function renderPublicPullRequests() {
+  const state = prState(), panel = $('pr-panel');
+  if (!panel) return;
+  const mounted = !!$('pr-list');
+  if (!mounted) mountPullRequests(panel, state);
+  if (!mounted || state.data !== publicGithubKeys.pullrequests) {
+    state.data = publicGithubKeys.pullrequests;
+    updatePullRequests();
+  }
+  $('pr-refresh')?.setAttribute('aria-disabled', String(!!publicGithub.pending));
+  updatePublicGithubStatus($('pr-fresh'), 'pullrequests', true);
+}
+function renderPublicGithubView(view) {
+  if (view === 'feed') return renderPublicFeed();
+  if (view === 'prs') return renderPublicPullRequests();
+  const { activity, pullrequests, githubContributions } = publicGithubKeys;
+  publicGithubControl($('hp-pr-body'), 'hp-pr-fresh', 'pullrequests', true);
+  publicGithubControl($('hp-activity-list'), 'hp-activity-fresh', 'activity');
+  publicGithubControl($('hp-github-chart'), 'hp-github-fresh', 'githubContributions');
+  if (publicGithub.checkedAt === null) return;
+  const previous = publicGithub.home;
+  if (previous.pullrequests !== pullrequests) {
+    homePrData = pullrequests;
+    renderHomePr();
+  }
+  if (previous.activity !== activity) {
+    if (activity) renderSnapshotRepositories(activity.events);
+    else renderRecentRepositories(null);
+  }
+  if (previous.activity !== activity || previous.pullrequests !== pullrequests) {
+    renderHomeActivityLog(activity?.events || [], []);
+  }
+  if (previous.githubContributions !== githubContributions || previous.activity !== activity) {
+    githubHeatmapData = githubContributions && { ...githubContributions, activityEvents: activity?.events,
+      activityUpdatedAt: activity?.updated_at };
+    if (githubHeatmapData) {
+      renderGithubHeatmap();
+      renderMonthCalendar();
+    }
+  }
+  if (previous.pullrequests !== pullrequests || previous.githubContributions !== githubContributions) renderHomeRepoRanks();
+  publicGithub.home = { activity, pullrequests, githubContributions };
+}
+
 let lastUpdatedTs = Date.now();
 let goalsCache = { t: 0, data: null };
 const LOG_LIMIT = 200;
 let publicActivity = null, publicActivityRequest = null, publicActivityCheckedAt = 0;
 
 async function fetchStaticGoalsData(force) {
+  if (BOOT.publicOnly) return publicGithubKeys.activity;
   const page = BOOT.goalsData || { events: [] };
   if (!publicActivityRequest && (force || Date.now() - publicActivityCheckedAt >= 120000)) {
     publicActivityRequest = (async () => {
@@ -1888,7 +2042,7 @@ function renderHomeActivityLog(events, goals) {
     const isCommit = e.kind === "commit";
     const isSync = isCommit && e.origin === "both";
     const kind = isSync ? "sync" : isCommit ? "commit" : "goal";
-    const msg = (e.text || "").split("\n")[0].trim() || (e.short_sha || "commit");
+    const msg = (e.text || e.subject || "").split("\n")[0].trim() || (e.short_sha || "commit");
     items.push({
       ts: Number(e.ts) || 0,
       kind: kind,
@@ -2043,6 +2197,7 @@ function bindRepoShareDialog() {
       repoShareSource = trigger.dataset.repoShare || 'pushes';
       if (!dialog.open) dialog.showModal();
       renderRepoShareChart();
+      if (BOOT.publicOnly) return;
       if (repoShareSource === 'pushes') {
         const data=await fetchGoalsData(true);
         if(data?.events) {
@@ -3224,10 +3379,17 @@ async function renderActivityPage() {
   if (prState().tab === 'tasks') { tmuxInitSubnav(); renderTmuxPage(); return; }
   const ap = $("activity-page");
   if (ap) ap.hidden = false;
+  if (BOOT.publicOnly) return renderPublicFeed(true);
+  renderActivityFeed(await fetchGoalsData());
+}
+function renderActivityFeed(d) {
   const container = $("activity-body");
   if (!container) return;
-  const d = await fetchGoalsData();
   if (!d) {
+    if (BOOT.publicOnly) {
+      container.innerHTML = `<div class="gempty">${escHtml(t('act_load_failed'))}</div>`;
+      return;
+    }
     container.innerHTML = `<div class="gempty t-red">${escHtml(t("act_load_failed"))}<button class="btn" type="button" id="act-retry">${escHtml(t("refresh"))}</button></div>`;
     $("act-retry")?.addEventListener("click", async () => {
       container.innerHTML = `<div class="gempty">${escHtml(t("a_loading"))}</div>`;
@@ -3242,11 +3404,6 @@ async function renderActivityPage() {
   const start = latestTs ? new Date(latestTs * 1000) : null;
   if (start) { start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - 6); }
   const activityEvents = start ? eligibleEvents.filter(e => Number(e.ts) * 1000 >= start.getTime()) : eligibleEvents;
-  if (!activityEvents.length) {
-    container.innerHTML = `<div class="gempty">${escHtml(t("act_empty"))}</div>`;
-    return;
-  }
-
   // 计数更新
   const nAll = activityEvents.length;
   const nCommit = activityEvents.filter(e => e.kind === "commit").length;
@@ -4902,6 +5059,7 @@ function setPage(i, opts) {
   const tb = $("tabbar");
   if (tb) tb.classList.remove("tabbar-hidden");
   if (changed) activatePage(i);
+  if (BOOT.publicOnly) schedulePublicGithub();
   // 页面内容异步变化后(骨架→数据/折叠展开)重测高度
   requestAnimationFrame(() => applyPagesX(false));
 }
@@ -7897,6 +8055,7 @@ document.addEventListener("visibilitychange", () => {
 const MOBILE_REFRESH_SEC = 30;
 let autoSec = AUTO;
 function applyAutoSec() {
+  if (BOOT.publicOnly) return;
   const sec = isMobile() ? MOBILE_REFRESH_SEC : AUTO;
   if (sec !== autoSec) {
     autoSec = sec;
@@ -7906,7 +8065,7 @@ function applyAutoSec() {
   }
 }
 mqMobile.addEventListener("change", applyAutoSec);
-let autoTimer = setInterval(autoTick, autoSec * 1000);
+let autoTimer = BOOT.publicOnly ? null : setInterval(autoTick, autoSec * 1000);
 function autoTick() {
   if (BOOT.static) return;
   if (autoOn && !autoLocked && !document.hidden) {  // 长按锁定时 30s 自动刷新完全停止
@@ -7917,8 +8076,8 @@ function autoTick() {
 }
 applyAutoSec();
 
-// Activity has its own cadence: the general refresh only reloads system data.
-setInterval(() => {
+// Keep the legacy feed cadence outside the public Pages release.
+if (!BOOT.publicOnly) setInterval(() => {
   if (document.hidden || (isMobile() ? page !== 1 : curCat !== 'activity')) return;
   if (prState().tab !== 'feed') return;
   renderActivityPage();
@@ -8372,6 +8531,7 @@ function setCat(c, save) {
     initAgentsPage();
   }
   if (save !== false) saveDashboardRoute(c);
+  if (BOOT.publicOnly) schedulePublicGithub();
 }
 function saveDashboardRoute(cat) {
   const q = new URLSearchParams({ cat });
@@ -8663,6 +8823,10 @@ if (BOOT.static) {
 
 // --- 启动 ---
 mountActivityTasks();
+if (BOOT.publicOnly) {
+  window.addEventListener('focus', () => schedulePublicGithub());
+  document.addEventListener('visibilitychange', () => schedulePublicGithub());
+}
 regroupPages();          // Mobile: home / activity / agent / services
 restoreDashboardRoute(true);
 if (isMobile()) applyAutoSec();
@@ -9067,6 +9231,8 @@ function syncActivityTabs() {
   if($('activity-tasks'))$('activity-tasks').hidden=tab!=='tasks';
   if($('act-filters'))$('act-filters').hidden=tab!=='feed';
   if($('activity-body'))$('activity-body').hidden=tab!=='feed';
+  const freshness = $('act-github-fresh');
+  if (freshness) freshness.parentElement.hidden = tab !== 'feed';
 }
 function openActivityTasks() {
   prState().tab='tasks';
@@ -9082,6 +9248,7 @@ function bindActivityTabs() {
     prState().tab=b.dataset.acttab;
     saveDashboardRoute('activity');
     renderActivityPage();
+    if (BOOT.publicOnly) schedulePublicGithub();
   });
 }
 function openPrNudge() {
@@ -9185,25 +9352,29 @@ function openPrNudge() {
 async function loadPullRequests() {
   const state = prState(), panel = $('pr-panel');
   if (!panel || state.busy) return;
+  if (BOOT.publicOnly) return renderPublicPullRequests();
   state.busy = true;
   if (!state.data) panel.innerHTML = `<div class="gempty">${escHtml(t('a_loading'))}</div>`;
   try {
     state.data = BOOT.static ? (await loadStaticGithubSnapshot()).pullrequests : await tlGet('/api/pullrequests');
   } catch (e) { state.data = state.data ? {...state.data, stale:true} : {ok:false}; }
   finally { state.busy = false; }
-  const d = state.data || {ok:false};
+  mountPullRequests(panel, state);
+  updatePullRequests();
+}
+function mountPullRequests(panel, state) {
   panel.innerHTML = `<div class="pr-desk-head"><div><h3 class="title-with-icon">${icon('pull_request', 15)} ${escHtml(t('pr_title'))}</h3><p class="page-hint" id="pr-fresh"></p></div>
-    ${BOOT.static ? '' : `<div class="pr-desk-actions"><button class="btn" id="pr-refresh" type="button">${escHtml(t('refresh'))}</button><button class="btn pr-primary" id="pr-nudge" type="button">${escHtml(t('pr_nudge'))}</button></div>`}</div>
+    ${!BOOT.static || BOOT.publicOnly ? `<div class="pr-desk-actions"><button class="btn" id="pr-refresh" type="button">${escHtml(t('refresh'))}</button>${BOOT.static ? '' : `<button class="btn pr-primary" id="pr-nudge" type="button">${escHtml(t('pr_nudge'))}</button>`}</div>` : ''}</div>
     ${BOOT.static ? '' : '<p id="pr-nudge-progress" class="page-hint" role="status" hidden></p>'}
     <div id="pr-summary" class="pr-summary"></div>
     <div class="page-tools pr-tools"><input id="pr-search" type="search" placeholder="${escAttr(t('pr_search'))}" aria-label="${escAttr(t('pr_search'))}">
-    <select id="pr-repo" aria-label="${escAttr(t('pr_repo'))}"><option value="">${escHtml(t('pr_repo'))}</option>${[...new Set((d.items || []).map(p=>p.repo))].sort().map(r=>`<option value="${escAttr(r)}">${escHtml(r)}</option>`).join('')}</select>
+    <select id="pr-repo" aria-label="${escAttr(t('pr_repo'))}"></select>
     </div><div class="pr-filters" id="pr-filters"></div><div id="pr-list"></div>`;
-  $('pr-search').value = state.query; $('pr-repo').value = state.repo;
+  $('pr-search').value = state.query;
   svcSelect($('pr-repo'));
   $('pr-search').addEventListener('input', e=>{state.query=e.target.value;renderPullRequests();});
   $('pr-repo').addEventListener('change', e=>{state.repo=e.target.value;renderPullRequests();});
-  $('pr-refresh')?.addEventListener('click', loadPullRequests);
+  $('pr-refresh')?.addEventListener('click', BOOT.publicOnly ? () => schedulePublicGithub(true) : loadPullRequests);
   $('pr-nudge')?.addEventListener('click', openPrNudge);
   for (const id of ['pr-summary', 'pr-filters']) $(id).addEventListener('click', e => {
     const button = e.target.closest('[data-prcat]');
@@ -9212,6 +9383,15 @@ async function loadPullRequests() {
     renderPullRequests();
     $(id).querySelector(`[data-prcat="${state.category}"]`)?.focus({preventScroll:true});
   });
+}
+function updatePullRequests() {
+  const { data, repo } = prState();
+  const select = $('pr-repo');
+  const repos = new Set((data?.items || []).map(p => p.repo));
+  if (repo) repos.add(repo);
+  select.replaceChildren(new Option(t('pr_repo'), ''), ...[...repos].sort().map(r => new Option(r, r)));
+  select.value = repo;
+  svcSelectSync(select);
   renderPullRequests();
 }
 function renderPullRequests() {
@@ -9222,7 +9402,7 @@ function renderPullRequests() {
   const filterButton = (c, style) => `<button type="button" class="${style}" data-prcat="${c}" aria-pressed="${state.category === c}"><span>${escHtml(t('pr_'+c))}</span><b>${items.filter(p=>matches(p,c)).length.toLocaleString(LANG)}</b></button>`;
   $('pr-summary').innerHTML = d.ok ? ['open','action','review','merged'].map(c=>filterButton(c,'pr-stat')).join('') : '';
   $('pr-filters').innerHTML = d.ok ? ['all','ready','draft','closed'].map(c=>filterButton(c,'pr-filter')).join('') : '';
-  $('pr-fresh').textContent= !d.ok ? '' : `${d.stale || d.error ? '⚠ '+t('pr_stale')+' · ' : ''}${d.updated_at ? new Date(d.updated_at*1000).toLocaleString() : ''}${d.truncated ? ' · '+t('pr_truncated') : ''}`;
+  if (!BOOT.publicOnly) $('pr-fresh').textContent= !d.ok ? '' : `${d.stale || d.error ? '⚠ '+t('pr_stale')+' · ' : ''}${d.updated_at ? new Date(d.updated_at*1000).toLocaleString() : ''}${d.truncated ? ' · '+t('pr_truncated') : ''}`;
   if(!d.ok){list.innerHTML=`<div class="gempty">${escHtml(t('pr_unavailable'))}</div>`;return;}
   const visible=items.filter(p=>matches(p,state.category));
   const groups=['action','review','ready','draft','merged','closed'];
@@ -9240,6 +9420,7 @@ function renderPullRequests() {
 }
 
 async function refreshGithubHeatmap(force = false) {
+  if (BOOT.publicOnly) return;
   refreshHomePr(force);
   const host=$("hp-github-chart");if(!host || githubHeatmapBusy || (!force && Date.now()-githubHeatmapAt<(BOOT.static?120000:60000)))return;
   githubHeatmapBusy=true;
@@ -9451,7 +9632,7 @@ function renderGithubHeatmap() {
   const count = Number(selected.totalContributions).toLocaleString(LANG);
   const summary = githubHeatmapYear === "all" ? t("hp_github_count", { n: count }) : t("hp_github_year_count", { n: count, year: githubHeatmapYear });
   host.innerHTML = `<div class="gh-summary">${escHtml(summary)}</div><div class="gh-scroll"><div class="gh-calendar" style="--gh-weeks:${selected.weeks.length}"><div class="gh-months">${months}</div><div class="gh-weeks">${weeks}</div></div></div>` +
-    `<div class="gh-foot"><span>${escHtml(new Date(data.updated_at * 1000).toLocaleString(LANG))}</span><span class="gh-legend">${escHtml(t("hp_less"))}${levels.map((_, i) => `<i class="gh-day gh-level-${i}"></i>`).join("")}${escHtml(t("hp_more"))}</span></div>`;
+    `<div class="gh-foot"><span>${BOOT.publicOnly ? '' : escHtml(new Date(data.updated_at * 1000).toLocaleString(LANG))}</span><span class="gh-legend">${escHtml(t("hp_less"))}${levels.map((_, i) => `<i class="gh-day gh-level-${i}"></i>`).join("")}${escHtml(t("hp_more"))}</span></div>`;
   const calendar = host.querySelector(".gh-calendar");
   if (calendar) {
     calendar.classList.add("gh-ready");
