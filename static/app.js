@@ -226,6 +226,7 @@ function initLanguageMenu() {
 }
 let authState = { authenticated: false, available: false };
 let authBusy = false;
+let authSessionRequest = null;
 
 function updateAuthState(state) {
   if (authState.authenticated !== state.authenticated) tmuxHubCache = { t: 0, data: null };
@@ -245,11 +246,19 @@ function enterConsole() {
   location.assign('/console?lang=' + encodeURIComponent(LANG) + target);
 }
 async function requestAuth(action) {
-  const response = await fetch("/api/auth/" + action, withSessionOptions({ cache: "no-store",
-    ...(action === "session" ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }) }));
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.code || "auth_unavailable");
-  updateAuthState(data);
+  if (action === "session" && authSessionRequest) return authSessionRequest;
+  const request = (async () => {
+    const response = await fetch("/api/auth/" + action, withSessionOptions({ cache: "no-store",
+      ...(action === "session" ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }) }));
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.code || "auth_unavailable");
+    updateAuthState(data);
+    return data;
+  })();
+  if (action !== "session") return request;
+  authSessionRequest = request;
+  try { return await request; }
+  finally { authSessionRequest = null; }
 }
 async function loginToConsole() {
   if (BOOT.static || authBusy) return;
@@ -6651,21 +6660,6 @@ async function ensureNativeMagpie(view,refresh=false) {
       host.append(requests, config);
     }
     renderMagpieRouting(BOOT.magpieRouting || {ok:false,routes:[],totals:{}});
-    return;
-  }
-  if (groups && !authState.authenticated) {
-    nativeMagpieViews.groups?.magpieDispose?.();
-    delete nativeMagpieViews.groups;
-    if (!host.querySelector('[data-group-login]')) {
-      host.innerHTML = `<div class="gempty">${escHtml(t('auth_required'))} <button class="btn" data-group-login type="button">${escHtml(t('btn_login'))}</button></div>`;
-      const button = host.querySelector('[data-group-login]');
-      if (button) button.onclick = async () => {
-        button.disabled = true;
-        try { await requestAuth('login'); if (curAgentTab === 'groups') ensureNativeMagpie('groups'); }
-        catch (_) { uiNotice(t('auth_unavailable')); }
-        finally { button.disabled = false; }
-      };
-    }
     return;
   }
   const snapshot = BOOT.static ? await loadStaticMagpieSnapshot(refresh) : null;
