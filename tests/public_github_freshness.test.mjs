@@ -39,18 +39,20 @@ const clockAndSnapshots = `(() => {
     githubContributions:{ok:true, updated_at:stamp - 800 + n, weeks:[], projectCommits:[], totalContributions:n},
     chezmoiIssues:{ok:true, updated_at:stamp, items:[{title:'Sanitized task', excerpt:'Public summary', state:'OPEN'}]}
   });
-  const usage = {ok:true, calls:42, cost:1.5, tokens:9000, failed:2, series:[]};
+  const usage = {ok:true, calls:42, cost:1.5, input:8000, output:1000, errors:2, series:[]};
   const machine = n => ({ok:true, generated_at:stamp + n, chartData:[], pages:{en:{
     apiData:{ok:true, updated:stamp + n, services:[]},
     sysData:{cpu_usage:21 + n, mem:{percent:37}, disk:{percent:44}, sampled_at:stamp + n},
     homeQuotas:[{name:'Example quota', provider:'demo', windows:[{name:'Daily', remaining:71}]}],
     magpieUsage:usage, magpieUsagePeriods:{today:usage, all:usage},
     magpieRouting:{ok:true, totals:{requests:42}, routes:[{seq:1, served:'Snapshot route', done:true}]},
-    magpieProviders:{ok:true, providers:[]},
+    magpieGroupPreview:[{name:'Snapshot group', routing:'order', members:[], rules:[]}],
+    magpieProviders:{ok:true, providers:[{id:'demo', name:'Snapshot provider', models:[]}]},
     runtimesData:{agents:[{id:'demo', name:'Snapshot agent', installed:true, procs:1}]},
+    vmsDetail:{101:{ok:true, vmid:101, name:'Snapshot VM', status:'running', cpu_usage:12}},
     extensionsData:{ok:true, sampledAt:stamp, nodes:[{name:'Snapshot node', online:true, tools:[], status:'ok'}]}
   }}});
-  const magpie = {ok:true, generated_at:stamp, snapshot:{usage:{today:{calls:42, input:8000, output:1000}}, state:{settings:{}}}};
+  const magpie = {ok:true, generated_at:stamp, snapshot:{usage:{today:{...usage, cache_read:0, reasoning:0}}, state:{settings:{}}}};
   const fx = window.fx = {build, machine, machinePayload:machine(1), payload:build(1), refs:0, reads:0, calls:[], errors:[], rateLimit:false,
     advance(ms) {
       now += ms;
@@ -250,6 +252,8 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
       for (const [route, selector, text] of [
         ['agent&atab=runtimes', '#agent-cards-container', 'Snapshot agent'],
         ['agent&atab=routing', '#rt', 'Snapshot route'],
+        ['agent&atab=groups', '#agent-view-groups', 'Snapshot group'],
+        ['agent&atab=providers', '#mp-providers-list', 'Snapshot provider'],
         ['usage&utab=usage', '#mp-kpis', '42'],
         ['extensions', '#extensions-nodes', 'Snapshot node'],
       ]) {
@@ -259,6 +263,13 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
         });
         assert.equal(await fits(), true, route);
         assert.deepEqual(await evaluate('fx.errors'), [], route);
+        assert.equal(await evaluate(`!!document.querySelector('#btn-refresh-quota, [data-provider-switch], #pr-nudge')`), false, route);
+        if (route === 'extensions') {
+          for (const tab of ['mcp', 'skills']) {
+            await evaluate(`document.querySelector('[data-ext-tab=${tab}]').click()`);
+            assert.equal(await evaluate(`document.querySelector('#extensions-view-${tab} .gempty')?.offsetWidth > 0`), true, tab);
+          }
+        }
         await capture(`${width}-${route.split('&').at(-1).replace('=', '-')}`);
       }
       await send('Page.navigate', {url:`${base}&viewport=${width}&native=1#cat=usage&utab=magpie-usage`});
@@ -269,6 +280,10 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
       assert.deepEqual(await evaluate('fx.errors'), []);
       await capture(`${width}-magpie`);
     }
+    await send('Page.navigate', {url:`${base}&vm=1#vm=101`});
+    await until(() => evaluate(`document.querySelector('#vm-sheet-title')?.innerText === 'Snapshot VM'`));
+    assert.equal(await evaluate(`document.querySelector('#vm-sheet-pve-link').hidden`), true);
+    assert.deepEqual(await evaluate('fx.errors'), []);
     assert.deepEqual(dashboardRequests, []);
     await send('Page.navigate', {url: new URL('/private-fixture.html?lang=en#cat=agent&atab=routing', base).href});
     await until(() => evaluate(`document.querySelector('#magpie-native-routing')?.shadowRoot?.querySelector('#view-routing')`));

@@ -1504,6 +1504,7 @@ async function load(alsoSys) {
         if (BOOT.apiData && BOOT.apiData.ok !== false) applyApiData(BOOT.apiData);
         if (BOOT.sysData) renderSys(BOOT.sysData);
         if (BOOT.vmsData) renderVms(BOOT.vmsData);
+        if (curVmDetailId) openVmDetail(curVmDetailId);
         drawChart();
         refreshHomeUsage(true);
         if (BOOT.generatedAt) {
@@ -1555,7 +1556,11 @@ async function load(alsoSys) {
 
 // 统一全站刷新调度器：防重入、联动当前页数据刷新，顶栏按钮与下拉刷新共享
 async function triggerSharedRefresh(opts = {}) {
-  if (BOOT.static) return Promise.all([load(true), schedulePublicGithub(true)]);
+  if (BOOT.static) {
+    await Promise.all([load(true), schedulePublicGithub(true)]);
+    if (curCat === 'activity' && prState().tab === 'tasks') await thRenderTasks(true);
+    return;
+  }
   const isPull = !!opts.isPull;
   try {
     await load(true);
@@ -1618,7 +1623,8 @@ function schedulePublicGithub(force = false) {
   clearTimeout(publicGithub.timer);
   publicGithub.timer = null;
   const view = publicGithubView();
-  if (!view || document.hidden) return;
+  if (document.hidden) return;
+  if (!view) return force && curCat === 'activity' ? refreshPublicGithub() : undefined;
   if (!publicGithub.pending) {
     const dueIn = publicGithub.checkedAt === null ? 0 : PUBLIC_GITHUB_INTERVAL - (Date.now() - publicGithub.checkedAt);
     if (!force && dueIn > 0) publicGithub.timer = setTimeout(schedulePublicGithub, dueIn);
@@ -6591,7 +6597,7 @@ function initUsagePage() {
   const nav=$("usage-subnav");
   const select=tab=>{curUsageTab=tab;nav.querySelectorAll('[data-utab]').forEach(b=>b.classList.toggle('active',b.dataset.utab===tab));$("agent-view-usage").hidden=tab!=="usage";$("agent-view-magpie-usage").hidden=tab!=="magpie-usage";};
   if(!nav.dataset.bound){nav.dataset.bound="1";nav.addEventListener('click',e=>{const btn=e.target.closest('[data-utab]');if(!btn)return;select(btn.dataset.utab);saveDashboardRoute('usage');refreshUsagePage();});
-    $("btn-refresh-usage").addEventListener('click',async e=>{const btn=e.currentTarget;if(btn.disabled)return;btn.disabled=true;try{await refreshUsagePage(true);}finally{btn.disabled=false;}});
+    $("btn-refresh-usage").addEventListener('click',async e=>{const btn=e.currentTarget;if(btn.disabled)return;btn.disabled=true;try{if(BOOT.static)await load(true);else await refreshUsagePage(true);}finally{btn.disabled=false;}});
   }
   const trendEl=$("mp-timeline-chart");
   if(trendEl && !trendEl.dataset.ro && window.ResizeObserver){
