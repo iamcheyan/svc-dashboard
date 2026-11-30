@@ -338,6 +338,7 @@ try{var _tm=localStorage.getItem("svc-theme");if(_tm==="dark"||_tm==="light")doc
   <div class="page-head"><div><h2 class="title-with-icon">{{ICO:chart:16}} {{T:tab_usage}}</h2><span class="page-hint">{{T:usage_hint}}</span></div><div class="page-head-actions"><button class="btn-agent-top" id="btn-refresh-usage" type="button">{{ICO:retry:13}} {{T:refresh}}</button></div></div>
   <div class="page-subnav agent-subnav" id="usage-subnav">
     <button class="agent-subnav-btn" data-utab="magpie-usage" type="button">{{ICO:chart:13}} <span>{{T:agent_sub_magpie_usage}}</span></button>
+    <button class="agent-subnav-btn" data-utab="sessions" type="button">{{ICO:terminal:13}} <span>{{T:usage_sessions}}</span></button>
     <button class="agent-subnav-btn" id="btn-atab-usage" data-utab="usage" type="button">
       {{ICO:chart:13}} <span>{{T:agent_sub_usage}}</span>
     </button>
@@ -397,6 +398,7 @@ try{var _tm=localStorage.getItem("svc-theme");if(_tm==="dark"||_tm==="light")doc
     </div>
   </div>
   <div id="agent-view-magpie-usage" hidden></div>
+  <div id="agent-view-sessions" hidden></div>
   <section id="masking-view" aria-labelledby="masking-title" hidden>
     <div class="page-head">
       <div class="page-head-main">

@@ -9,7 +9,7 @@
   let active=true;
   const browserHidden=()=>document.visibilityState==='hidden';
   Object.defineProperty(document,'hidden',{configurable:true,get:()=>browserHidden() || !active});
-  const allowedViews=new Set(['routing','groups','usage','providers']);
+  const allowedViews=new Set(['routing','groups','usage','sessions','providers']);
   const groupEditor=query.get('view')==='groups' && query.get('groupEditor')==='1';
   const groupPath=/^groups\/(save|switch|delete|copy|arrange|pick|skip|defaults|found|template|show|share|import)$/;
   const inGroupView=target=>groupEditor && !window.SVC_MAGPIE_SNAPSHOT && !!target.closest('#view-groups');
