@@ -4941,6 +4941,8 @@ document.addEventListener("keydown", (e) => {
 const TOUCH = ("ontouchstart" in window) || navigator.maxTouchPoints > 0;
 const mqMobile = window.matchMedia("(max-width: 768px)");
 const isMobile = () => mqMobile.matches;
+const mobileTabs = BOOT.publicOnly ? [0, 1, 4] : [0, 1, 2, 3, 4];
+if (BOOT.publicOnly) document.documentElement.classList.add('app-public');
 const haptic = (ms) => {
   try {
     if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
@@ -4954,8 +4956,9 @@ const PAGE_GROUPS = [
   ["#activity-page"],
   ["#agents-page"],
   ["#usage-page"],
-  ["#extensions-page"],
+  ["#extensions-page", "#mobile-public-more"],
 ];
+const mobileScroll = new Map();
 let pagesHomeOrder = null, pgWrappers = null, trackEl = null, headerHome = null;
 function placeHeader(mobile) {
   // 移动端: header 移入 main 顶部 → 随内容滚出视口(不固定); 桌面: 放回 body 原位(同为静态, 随文档滚动)。
@@ -4972,7 +4975,9 @@ function placeHeader(mobile) {
 function regroupPages() {
   placeHeader(mqMobile.matches);
   if (!mqMobile.matches) {
-    if (pagesHomeOrder) { // 桌面: 按原顺序放回 #pages, 撤掉轨道
+    if (trackEl && pagesHomeOrder) { // 桌面: 按原顺序放回 #pages, 撤掉轨道
+      const more = $('mobile-public-more');
+      if (more) more.hidden = true;
       pagesHomeOrder.forEach(el => pages.appendChild(el));
       if (trackEl) { trackEl.remove(); trackEl = null; }
       pgWrappers = null;
@@ -5008,13 +5013,13 @@ mqMobile.addEventListener("change", () => {
     const currentIndex = CATS.findIndex(x => x[0] === curCat);
     setPage(currentIndex >= 0 ? currentIndex : page, { route: false, force: true });
   } else setCat(CATS[page]?.[0] || curCat, false);   // 切回桌面: 恢复选中分类的过滤
+  applyThemeMeta();
 });
 // --- 分页(概览/活动/Tmux/Agent/服务) ---
 const pages = $("pages");
 const N_PAGES = PAGE_GROUPS.length;
 const PAGE_W = 100 / N_PAGES;   // 轨道宽 500%, 每页位移 = 轨道的 1/5
 var page = 0;   // var: 挂到 window, 便于外部调试/测试读取
-function pageLabels() { return CATS.map(([, label]) => t(label)); }
 function applyPagesX(withTransition) {
   const tr = trackEl; // 移动端才有轨道
   if (!tr) return;
@@ -5023,7 +5028,10 @@ function applyPagesX(withTransition) {
   // 每页各自高度: 轨道高度跟随当前页内容(flex 容器默认拉伸到最高页 = 高页拖矮页)
   const cur = tr.children[page];
   // P0-1: rect 含 .pg padding-bottom(底栏预留)且无取整截断, 比 scrollHeight 精确
-  if (cur) tr.style.height = Math.ceil(cur.getBoundingClientRect().height) + "px";
+  if (cur) {
+    const height = Math.ceil(cur.getBoundingClientRect().height) + 'px';
+    if (tr.style.height !== height) tr.style.height = height;
+  }
   if (!withTransition) requestAnimationFrame(() => tr.classList.remove("stick"));
 }
 
@@ -5036,32 +5044,40 @@ let trackRO = null;
 function watchPageHeights() {
   if (trackRO) { trackRO.disconnect(); trackRO = null; }
   if (!trackEl || !pgWrappers || !("ResizeObserver" in window)) return;
-  trackRO = new ResizeObserver(() => remeasureTrack());
+  trackRO = new ResizeObserver(() => requestAnimationFrame(remeasureTrack));
   pgWrappers.forEach(w => trackRO.observe(w));
 }
 // 字体加载完成与整页资源 load 后各补测一次(RO 兜底其余异步时机)
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(remeasureTrack);
 window.addEventListener("load", remeasureTrack);
-function setPage(i, opts) {
-  i = Math.max(0, Math.min(N_PAGES - 1, i));
-  const first = (opts && opts.first) === true;
-  if (!first) {
-    haptic(8);
-    console.log("[svc-dashboard] page -> " + i + " " + pageLabels()[i]);
-  }
-  const changed = i !== page || first || opts?.force;
+function setPage(i, opts = {}) {
+  if (!mobileTabs.includes(i)) i = BOOT.publicOnly && (i === 2 || i === 3) ? 4 : 0;
+  const previous = page;
+  const changed = i !== previous || opts.first || opts.force;
+  const scroller = document.querySelector('main');
+  if (i !== previous && !opts.first) mobileScroll.set(previous, scroller.scrollTop);
+  if (i !== previous && !opts.first) haptic(8);
   page = i;
   curCat = CATS[i][0];
-  if (opts?.route !== false) saveDashboardRoute(curCat);
+  if (BOOT.publicOnly && i === 1 && prState().tab === 'tasks') prState().tab = 'feed';
+  if (opts.route !== false) saveDashboardRoute(curCat);
   syncConnbarVisibility();
-  applyPagesX(true);
-  document.querySelectorAll("#tabbar .tab").forEach(b => b.classList.toggle("active", +b.dataset.p === i));
-  const tb = $("tabbar");
-  if (tb) tb.classList.remove("tabbar-hidden");
+  const title = $('mobile-page-title');
+  if (title) title.textContent = t(i === 4 && BOOT.publicOnly ? 'tab_mobile_more' : CATS[i][1]);
+  const more = $('mobile-public-more');
+  if (more) more.hidden = !(BOOT.publicOnly && i === 4);
+  document.documentElement.dataset.mobilePage = curCat;
+  pgWrappers?.forEach((wrapper, index) => { wrapper.inert = index !== i; });
+  document.querySelectorAll('#tabbar .tab').forEach(button => {
+    const active = Number(button.dataset.p) === i;
+    button.classList.toggle('active', active);
+    if (active) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  });
   if (changed) activatePage(i);
+  applyPagesX(true);
+  if (i !== previous) scroller.scrollTop = opts.restoreScroll ? (mobileScroll.get(i) ?? 0) : 0;
   if (BOOT.publicOnly) schedulePublicGithub();
-  // 页面内容异步变化后(骨架→数据/折叠展开)重测高度
-  requestAnimationFrame(() => applyPagesX(false));
 }
 function activatePage(i) {
   if (i === 0) { requestAnimationFrame(drawChart); refreshHomeUsage(); refreshGithubHeatmap(); if (!BOOT.static) refreshHomeQuotas(true); }
@@ -5072,58 +5088,22 @@ function activatePage(i) {
     initAgentsPage();
   }
   if (i === 3) initUsagePage();
-  if (i === 4) loadExtensions();
+  if (i === 4 && !BOOT.publicOnly) loadExtensions();
 }
-document.addEventListener("click", (e) => {
-  const b = e.target.closest("#tabbar .tab");
-  if (b) {
-    const tb = $("tabbar");
-    if (tb) tb.classList.remove("tabbar-hidden");
-    setPage(+b.dataset.p);
-    return;
-  }
+$('tabbar')?.addEventListener('click', event => {
+  const button = event.target.closest('.tab');
+  if (!button) return;
+  const index = Number(button.dataset.p);
+  if (page === index) document.querySelector('main').scrollTo({top: 0});
+  else setPage(index, {restoreScroll: true});
 });
-
-// --- 手机端导航栏随滚动自动隐藏/显现 (下滑隐藏留出全屏视野，上滑浮现) ---
-(function initTabbarAutoScroll() {
-  const main = document.querySelector("main");
-  const tabbar = document.getElementById("tabbar");
-  if (!tabbar) return;
-  let lastY = 0;
-  let ticking = false;
-
-  const onScroll = (currentY) => {
-    const diff = currentY - lastY;
-    if (diff > 12 && currentY > 50) {
-      tabbar.classList.add("tabbar-hidden");
-    } else if (diff < -8 || currentY <= 25) {
-      tabbar.classList.remove("tabbar-hidden");
-    }
-    lastY = Math.max(0, currentY);
-    ticking = false;
-  };
-
-  if (main) {
-    main.addEventListener("scroll", () => {
-      if (!ticking) {
-        requestAnimationFrame(() => onScroll(main.scrollTop));
-        ticking = true;
-      }
-    }, { passive: true });
-  }
-
-  window.addEventListener("scroll", () => {
-    if (!ticking) {
-      requestAnimationFrame(() => onScroll(window.scrollY || document.documentElement.scrollTop));
-      ticking = true;
-    }
-  }, { passive: true });
-})();
 
 // --- 手机端左右滑动切换卡片 (Swipe to Switch Page / Tab) ---
 (function initSwipeToChangePage() {
   const touchCapable = ("ontouchstart" in window) || navigator.maxTouchPoints > 0;
-  if (!touchCapable) return;
+  // The published tab set is intentionally sparse. Keep swipes for the full
+  // private app, but leave horizontal scroll and browser gestures to the public page.
+  if (!touchCapable || BOOT.publicOnly) return;
 
   let startX = 0, startY = 0, startTime = 0;
   let isSwiping = false, directionLocked = false;
@@ -5148,7 +5128,7 @@ document.addEventListener("click", (e) => {
     if (!isMobile() || !trackEl || e.touches.length !== 1) return;
     const target = e.target;
     // 忽略输入交互与弹窗
-    if (target.closest("input, textarea, select, [contenteditable='true'], .modal-content, .lightbox")) return;
+    if (!target.closest('#pages') || target.closest("input, textarea, select, [contenteditable='true'], button, a, dialog, [role=dialog], .modal-content, .lightbox")) return;
 
     startX = e.touches[0].clientX;
     startY = e.touches[0].clientY;
@@ -8103,7 +8083,7 @@ function syncThemeToggle() {
 }
 function applyThemeMeta() {
   const cs = getComputedStyle(document.documentElement);
-  const bg = cs.getPropertyValue("--bg").trim() || "#0a0a0a";
+  const bg = cs.getPropertyValue(isMobile() ? '--app-bg' : '--bg').trim() || "#0a0a0a";
   document.querySelector('meta[name="theme-color"]').setAttribute("content", bg);
 }
 function setTheme(mode) {
@@ -8827,8 +8807,21 @@ if (BOOT.publicOnly) {
   window.addEventListener('focus', () => schedulePublicGithub());
   document.addEventListener('visibilitychange', () => schedulePublicGithub());
 }
-regroupPages();          // Mobile: home / activity / agent / services
+const publicMobileRefresh = $('mobile-public-refresh');
+if (BOOT.publicOnly && publicMobileRefresh) {
+  const refresh = publicMobileRefresh;
+  refresh.hidden = false;
+  refresh.addEventListener('click', async () => {
+    if (refresh.disabled) return;
+    refresh.disabled = true;
+    refresh.setAttribute('aria-busy', 'true');
+    try { await schedulePublicGithub(true); }
+    finally { refresh.disabled = false; refresh.removeAttribute('aria-busy'); }
+  });
+}
+regroupPages();
 restoreDashboardRoute(true);
+applyThemeMeta();
 if (isMobile()) applyAutoSec();
 const homeLink = document.querySelector('.h-home-link');
 if (homeLink) {
@@ -8837,8 +8830,13 @@ if (homeLink) {
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
     if (curVmDetailId) closeVmDetail(false);
-    if (isMobile()) setPage(0); else setCat('home');
-    scrollTo(0, 0);
+    if (isMobile()) {
+      setPage(0);
+      document.querySelector('main').scrollTop = 0;
+    } else {
+      setCat('home');
+      scrollTo(0, 0);
+    }
   });
 }
 initLogAgentPicker();   // 延后到这里: escHtml 等 const 已初始化(避免 TDZ 崩整页)

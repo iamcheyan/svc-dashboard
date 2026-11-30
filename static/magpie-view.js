@@ -121,22 +121,33 @@
       [data-svc-group-edit] .rt-gedit :is(input[type=text],input:not([type]),textarea) { min-width:0; max-width:100%; font-size:16px; }
       [data-svc-group-edit] .rt-gedit > .bar > button { min-height:44px; }
     }
-    @media(max-width:760px) {
+    @media(max-width:768px) {
+      .mp-native-html,.mp-native-html[data-theme] {
+        --card-2:var(--app-control); --accent-soft:var(--app-tint);
+        --seg-track:var(--app-control); --seg-thumb:var(--app-card);
+      }
+      .mp-native-html :is(.rt,.ctx-card,.usage-box,.subscription-card,.pq-card,.ctx-agent,.ctx-tune,.ctx-sess-list) {
+        background:var(--svc-card) !important; border:1px solid var(--svc-line) !important;
+        border-radius:var(--svc-radius) !important; padding:14px !important;
+      }
+      :host(.magpie-topology-only) #rt { padding-inline:14px !important; }
+      .mp-native-html :is(.rt-node,.rt-accts li,.quota,.sess-kpi,.us-kpi) { border-radius:12px !important; }
+      .mp-native-html .rt-req {
+        background:var(--svc-card) !important; border-radius:16px !important;
+        border:1px solid var(--svc-line) !important; padding:10px !important; min-width:0;
+      }
+      .mp-native-html .seg { border-radius:13px; }
+      .mp-native-html :is(.seg button,.rt-bar button) { min-height:44px; }
+      .mp-native-html :is(input:not([type=checkbox],[type=radio],[type=range]),select,textarea) { font-size:16px; }
       .mp-native-html .rt .rt-stage {
-        grid-template-columns:minmax(0,1fr) !important; gap:8px; min-width:0; padding:12px 0;
+        grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px 22px; min-width:0; padding:16px 0;
       }
-      .mp-native-html .rt .rt-wires { display:none !important; }
-      .mp-native-html .rt .rt-srcs { align-self:stretch; grid-template-columns:minmax(0,1fr); gap:8px; }
-      .mp-native-html .rt :is(.rt-srcs .rt-node,.rt-hub) { width:100%; }
-      .mp-native-html .rt .rt-hub { position:relative; margin-top:18px; }
-      .mp-native-html .rt :is(.rt-hub,.rt-accts)::before {
-        content:'↓'; position:absolute; top:-19px; left:50%; transform:translateX(-50%);
-        color:var(--accent); font-size:15px; line-height:1;
-      }
-      .mp-native-html .rt .rt-accts { grid-column:1; margin-top:18px; }
-      .mp-native-html .rt .rt-accts li { grid-template-columns:8px minmax(0,1fr) auto; min-width:0; }
-      .mp-native-html .rt .rt-accts em { grid-column:3; white-space:normal; text-align:end; }
-      .mp-native-html .rt .rt-accts .bar { grid-column:2 / -1; }
+      .mp-native-html .rt :is(.rt-srcs,.rt-hub) { min-width:0; }
+      .mp-native-html .rt .rt-srcs { grid-column:1; grid-row:1; gap:8px; }
+      .mp-native-html .rt .rt-hub { grid-column:2; grid-row:1; }
+      .mp-native-html .rt .rt-srcs:empty + .rt-hub { grid-column:1 / -1; }
+      .mp-native-html .rt .rt-accts { grid-column:1 / -1; padding-inline-start:12px; }
+      .mp-native-html .rt .rt-accts li { min-width:0; }
     }
     .mp-native-html :is(button,input,select,textarea):focus-visible {
       outline:2px solid var(--focus); outline-offset:2px;
@@ -151,7 +162,11 @@
   function tokens(host){
     const s=getComputedStyle(document.documentElement);
     const map={'--svc-bg':'--bg','--svc-card':'--bg-panel','--svc-hover':'--bg-hover','--svc-fg':'--text-title','--svc-text':'--text','--svc-muted':'--text-dim','--svc-line':'--border','--svc-accent':'--accent','--svc-radius':'--card-radius'};
-    for(const [to,from] of Object.entries(map))host.style.setProperty(to,s.getPropertyValue(from).trim() || (to==='--svc-radius'?'12px':'#888'));
+    const mobile={'--svc-bg':'--app-bg','--svc-card':'--app-card','--svc-hover':'--app-control','--svc-fg':'--app-ink','--svc-text':'--app-ink','--svc-muted':'--app-muted','--svc-line':'--app-line','--svc-accent':'--app-accent','--svc-radius':'--app-radius'};
+    for(const [to,from] of Object.entries(map)) {
+      const fallback=s.getPropertyValue(from).trim() || (to==='--svc-radius'?'12px':'#888');
+      host.style.setProperty(to,`var(${mobile[to]}, ${fallback})`);
+    }
     host.style.setProperty('--svc-font',getComputedStyle(document.body).fontFamily);
   }
   window.mountSvcMagpie=async(host,options)=>{

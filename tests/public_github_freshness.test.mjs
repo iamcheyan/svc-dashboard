@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -73,9 +73,19 @@ test('Pages freshness: public snapshot timestamps, foreground polling, failure a
     execFileSync('python3', ['scripts/build_public_shell.py', join(dir, 'site')], {
       env: {...process.env, GITHUB_REPOSITORY: 'example-owner/svc-dashboard'},
     });
+    const privateShell = execFileSync('python3', ['-c', `
+from unittest.mock import patch
+from svcdash.render import render_html
+with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.socket.gethostname', return_value='test-host'):
+    print(render_html('localhost', [], 0, lang='en'))
+`], {encoding: 'utf8', env: {...process.env, GITHUB_REPOSITORY: 'example-owner/svc-dashboard'}});
     server = createServer(async (req, res) => {
       const path = new URL(req.url, 'http://localhost').pathname;
       try {
+        if (path === '/private-fixture.html') {
+          res.setHeader('Content-Type', 'text/html; charset=utf-8');
+          return res.end(privateShell);
+        }
         const content = await readFile(join(dir, 'site', path));
         res.setHeader('Content-Type', path.endsWith('.js') ? 'text/javascript' : path.endsWith('.css') ? 'text/css' : path.endsWith('.svg') ? 'image/svg+xml' : 'text/html');
         res.end(content);
@@ -158,8 +168,70 @@ test('Pages freshness: public snapshot timestamps, foreground polling, failure a
     await send('Emulation.setDeviceMetricsOverride', {width:390, height:844, mobile:true, deviceScaleFactor:1});
     await send('Page.navigate', {url:base + '&mobile=1#cat=activity&tab=prs'});
     await until(() => evaluate(`document.querySelector('#pr-list')?.innerText.includes('Browser PR 1')`));
-    assert.equal(await evaluate(`document.querySelector('#pr-refresh').getBoundingClientRect().width > 0 && document.documentElement.scrollWidth <= innerWidth`), true);
+    const capture = async name => {
+      if (!process.env.SVC_UI_SCREENSHOTS) return;
+      await mkdir(process.env.SVC_UI_SCREENSHOTS, {recursive: true});
+      const {data} = await send('Page.captureScreenshot', {format: 'png'});
+      await writeFile(join(process.env.SVC_UI_SCREENSHOTS, `${name}.png`), Buffer.from(data, 'base64'));
+    };
+    const visibleTabs = () => evaluate(`[...document.querySelectorAll('#tabbar .tab')].filter(b=>b.offsetWidth).map(b=>b.dataset.p)`);
+    const fits = () => evaluate(`document.documentElement.scrollWidth <= innerWidth && document.querySelector('main').scrollWidth <= innerWidth`);
+    await send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}, {name: 'prefers-color-scheme', value: 'light'}]});
+    assert.equal(await fits(), true);
+    assert.deepEqual(await visibleTabs(), ['0', '1', '4']);
+    assert.equal(await evaluate(`document.querySelector('#tabbar [aria-current=page]').dataset.p`), '1');
+    assert.equal(await evaluate(`getComputedStyle(document.querySelector('#activity-page > .page-head')).display`), 'none');
+    assert.equal(await evaluate(`document.querySelector('[data-acttab=prs]').getBoundingClientRect().height >= 44`), true);
+    assert.equal(await evaluate(`document.querySelector('#mobile-public-refresh').getBoundingClientRect().height >= 44`), true);
+    await evaluate(`fx.payload=fx.build(2); fx.advance(61000); document.querySelector('#mobile-public-refresh').click()`);
+    await until(() => evaluate(`document.querySelector('#pr-list').innerText.includes('Browser PR 2')`));
+    await capture('mobile-prs');
+    await evaluate(`document.querySelector('[data-acttab=feed]').click()`);
+    await until(() => evaluate(`document.querySelector('#activity-body').innerText.includes('Push 2')`));
+    await capture('mobile-activity');
+    await evaluate(`document.querySelector('#tabbar [data-p="0"]').click()`);
+    await until(() => evaluate(`document.querySelector('#hp-pr-body').innerText.includes('Browser PR 2')`));
+    await sleep(320);
+    await capture('mobile-overview');
+    await evaluate(`document.querySelector('main').scrollTop=250; document.querySelector('#tabbar [data-p="4"]').click()`);
+    assert.equal(await evaluate(`document.querySelector('#mobile-public-more').hidden`), false);
+    assert.equal(await evaluate(`document.querySelector('#mobile-page-title').textContent`), 'More');
+    assert.equal(await evaluate(`document.querySelector('#track .pg[data-p="0"]').inert`), true);
+    await sleep(320);
+    await capture('mobile-more');
+    await evaluate(`document.querySelector('#tabbar [data-p="0"]').click()`);
+    assert.equal(await evaluate(`document.querySelector('main').scrollTop`), 250);
+    await evaluate(`document.querySelector('#tabbar [data-p="0"]').click()`);
+    assert.equal(await evaluate(`document.querySelector('main').scrollTop`), 0);
+    await evaluate(`document.querySelector('#theme-toggle').click()`);
+    assert.equal(await evaluate(`document.documentElement.dataset.theme`), 'dark');
+    await capture('mobile-dark');
+    await send('Emulation.setDeviceMetricsOverride', {width:320, height:700, mobile:true, deviceScaleFactor:1});
+    assert.equal(await fits(), true);
+    assert.equal(await evaluate(`document.querySelector('#lang-trigger').getBoundingClientRect().height >= 44`), true);
+    await evaluate(`document.querySelector('#lang-trigger').click()`);
+    assert.equal(await evaluate(`document.querySelector('#lang-menu').getBoundingClientRect().left >= 0`), true);
     assert.deepEqual(await evaluate('fx.errors'), []);
+
+    await send('Page.navigate', {url: new URL('/private-fixture.html?lang=en#cat=agent&atab=routing', base).href});
+    await until(() => evaluate(`document.querySelector('#magpie-native-routing')?.shadowRoot?.querySelector('#view-routing')`));
+    assert.deepEqual(await visibleTabs(), ['0', '1', '2', '3', '4']);
+    assert.equal(await fits(), true);
+    assert.equal(await evaluate(`!!document.querySelector('#magpie-native-routing').shadowRoot.querySelector('#view-routing:not([hidden])')`), true);
+    await capture('mobile-private-routing');
+    await evaluate(`document.querySelector('#tabbar [data-p="3"]').click()`);
+    await until(() => evaluate(`!!document.querySelector('#magpie-native-usage')?.shadowRoot`));
+    assert.equal(await fits(), true);
+    await evaluate(`document.querySelector('#tabbar [data-p="4"]').click()`);
+    assert.equal(await evaluate(`document.querySelector('#extensions-page').hidden`), false);
+    assert.equal(await fits(), true);
+    await evaluate(`document.querySelector('#tabbar [data-p="0"]').click()`);
+    assert.equal(await evaluate(`document.querySelector('#hp-server-summary').getBoundingClientRect().width > 0`), true);
+    assert.deepEqual(await evaluate('fx.errors'), []);
+    await send('Emulation.setDeviceMetricsOverride', {width:1440, height:900, mobile:false, deviceScaleFactor:1});
+    await until(() => evaluate(`!document.querySelector('#track')`));
+    assert.equal(await evaluate(`getComputedStyle(document.querySelector('.mobile-page-heading')).display`), 'none');
+    assert.equal(await evaluate(`getComputedStyle(document.querySelector('#catbar')).display !== 'none'`), true);
   } finally {
     ws?.close(); server?.close();
     if (chrome && chrome.exitCode === null) { chrome.kill(); await once(chrome, 'exit'); }
