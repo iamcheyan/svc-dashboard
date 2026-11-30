@@ -276,6 +276,7 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
         native_magpie_job = _start_native_magpie_process()
     except Exception:
         native_magpie_job = None
+    masking_job = _start_bounded_call(__import__('svcdash.masking_snapshot', fromlist=['collect']).collect)
     _snapshot_progress("system and service collection")
     if sysdata is None:
         sysdata = {"cpu_usage": None}
@@ -509,8 +510,22 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
     if magpie_ok and native_magpie:
         magpie_json = {"ok": True, "generated_at": int(now), "snapshot": native_magpie}
         try:
+            from svcdash.masking_snapshot import valid_snapshot
+            masking = None
+            try:
+                masking = _wait_bounded_call(masking_job, max(3, 98 - (time.monotonic() - collection_started)))
+            except Exception:
+                _snapshot_progress("masking summary collection failed; no masking data published")
             magpie_json = deep_sanitize(magpie_json)
             native_magpie = magpie_json["snapshot"]
+            if isinstance(masking, dict) and valid_snapshot(masking):
+                # The UI reads this beside the other snapshot sections.
+                native_magpie["masking"] = masking
+                if not valid_snapshot(native_magpie["masking"]):
+                    native_magpie.pop("masking", None)
+                    _snapshot_progress("masking summary changed during sanitizing; not published")
+            elif masking is not None:
+                _snapshot_progress("masking summary failed the closed-schema gate; not published")
             magpie_text = json.dumps(magpie_json, ensure_ascii=False, separators=(",", ":"))
             if len(magpie_text.encode("utf-8")) >= _MAGPIE_JSON_LIMIT:
                 for ledger in native_magpie.get("ledgers", {}).values():
@@ -518,14 +533,30 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
                         rows = ledger["rows"]
                         rows.sort(key=lambda row: row.get("time", 0), reverse=True)
                         ledger["rows"] = rows[:100]
-                for keep in (50, 20, 10, 5, 1, 0):
-                    for ledger in native_magpie.get("ledgers", {}).values():
-                        if isinstance(ledger, dict) and isinstance(ledger.get("rows"), list):
-                            ledger["rows"] = ledger["rows"][:keep]
+                ledger_rows = {
+                    id(ledger): list(ledger["rows"])
+                    for ledger in native_magpie.get("ledgers", {}).values()
+                    if isinstance(ledger, dict) and isinstance(ledger.get("rows"), list)
+                }
+
+                def trim_ledgers(document):
+                    text = ""
+                    for keep in (50, 20, 10, 5, 1, 0):
+                        for ledger in document["snapshot"].get("ledgers", {}).values():
+                            if isinstance(ledger, dict) and isinstance(ledger.get("rows"), list):
+                                ledger["rows"] = ledger_rows[id(ledger)][:keep]
+                        text = json.dumps(document, ensure_ascii=False, separators=(",", ":"))
+                        if len(text.encode("utf-8")) < _MAGPIE_JSON_LIMIT:
+                            break
+                    return text
+                magpie_json["snapshot"] = native_magpie
+                magpie_text = trim_ledgers(magpie_json)
+                if len(magpie_text.encode("utf-8")) >= _MAGPIE_JSON_LIMIT and 'masking' in magpie_json["snapshot"]:
+                    # The newest section gives way first, so existing ledgers keep
+                    # the rows they had before aggregates were published.
+                    magpie_json["snapshot"].pop('masking', None)
                     magpie_json["snapshot"] = native_magpie
-                    magpie_text = json.dumps(magpie_json, ensure_ascii=False, separators=(",", ":"))
-                    if len(magpie_text.encode("utf-8")) < _MAGPIE_JSON_LIMIT:
-                        break
+                    magpie_text = trim_ledgers(magpie_json)
                 if len(magpie_text.encode("utf-8")) >= _MAGPIE_JSON_LIMIT:
                     _snapshot_progress("Magpie JSON exceeds the publication size budget")
                     return

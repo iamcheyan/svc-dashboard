@@ -311,3 +311,26 @@ Agent（4 个运行时子页）、网络页头。新增页面照此四段式接�
 
 - 当前首页顺序（以用户最新要求为准）：今日用量 → GitHub 贡献 → 系统状态/趋势图。今日用量只保留外层面板，五项统计不画内层边框或背景。
 - 运行时采集由 `_scan_lock` 合并并发请求；缓存时间从采集完成时起算，前端也复用正在进行的读取，避免慢采集刚完成就过期重扫。
+
+## 用量 → 脱敏（2026-11-30）
+
+`static/index.html` 的 `#masking-view` 是 Usage 的第三个页签（`data-utab="masking"`），
+只读、无二级页：没有可点开的请求、设置、规则或原值入口，列表行不可点击。
+
+数据链路（单向、只出汇总）：
+
+1. `svcdash/masking_snapshot.py` 读 Magpie 本地 `/api/masking/summary`，只保留
+   `masked/distinct/requests`、按日聚合、智能体/提供商/类别/方法计数与 `checked`。
+   名称折叠进闭集（未知一律 `other`），其它字段全部丢弃；`values`、`records`、
+   占位符、原值、账号与请求正文一律不读不存。
+2. `svcdash/export.py` 把结果放到 `magpie.json` 的 `snapshot.masking`，并在写盘前用
+   `valid_snapshot()` 复核一次；失败时整段省略，保留上一次已发布的汇总，不落坏数据。
+3. `scripts/publish_static_snapshot.sh` 在推送前对 `magpie.json` 再做同一套闭集校验，
+   命中未知键、未知 id、非法日期或非整数计数即阻断整个发布。
+4. 前端只渲染枚举标签、数字与合法日期，不拼接快照里的任意字符串；本机与公网读同一份
+   公开 JSON，不请求 `/api/masking/*`。
+
+`masking.json` 的体积控制优先丢弃 `snapshot.masking`，不改动既有的 ledger 裁剪逻辑。
+验证：`python3 -m unittest tests.test_masking_snapshot tests.test_masking_publish_gate`，
+静态壳复验见 `/var/tmp/svc-masking-shell-verify.mjs`（桌面/手机、无横向溢出、无二级入口、
+不请求 `/api/masking`）。

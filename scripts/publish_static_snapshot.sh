@@ -73,6 +73,14 @@ for name in sys.argv[3:]:
         text = json.dumps(redact(json.load(source)), ensure_ascii=False, separators=(',', ':'), allow_nan=False)
     if scan_for_secrets(text):
         raise SystemExit(f'[machine-publish] secret scan blocked {name}')
+    if name == 'magpie.json':
+        # Masking publishes aggregates only. Refuse the whole file unless every
+        # masking key, identifier and value passes the closed-schema gate.
+        from svcdash.masking_snapshot import valid_snapshot
+        document = json.loads(text)
+        published = (document.get('snapshot') or {}).get('masking')
+        if published is not None and not valid_snapshot(published):
+            raise SystemExit('[machine-publish] masking snapshot failed the closed-schema gate')
     path.write_text(text, encoding='utf-8')
 PY
 # Hash the exact files staged below (no temporary paths in the digest).

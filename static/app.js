@@ -115,8 +115,15 @@ async function loadStaticMachineSnapshot(force = false) {
   return page;
 }
 async function loadStaticMagpieSnapshot(force = false) {
-  if (!BOOT.magpieSnapshotUrl) return window.SVC_MAGPIE_SNAPSHOT || null;
-  const value = await fetchPublicSnapshot('magpie', BOOT.magpieSnapshotUrl, force).catch(() => null);
+  let url = BOOT.magpieSnapshotUrl;
+  if (!BOOT.static) {
+    // Both shells read the same public snapshot; never fetch private masking data.
+    const repo = BOOT.githubRepo;
+    if (typeof repo !== 'string' || repo !== repo.trim() || !/^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/.test(repo) || /\/\.{1,2}$/.test(repo)) return null;
+    url = `https://raw.githubusercontent.com/${repo}/github-data/magpie.json`;
+  }
+  if (!url) return window.SVC_MAGPIE_SNAPSHOT || null;
+  const value = await fetchPublicSnapshot('magpie', url, force).catch(() => null);
   return value?.snapshot && typeof value.snapshot === 'object' ? value.snapshot : null;
 }
 if (BOOT.static) {
@@ -332,6 +339,7 @@ let filter = "user"; // 默认只显示用户服务, 隐藏系统服务
 let services = [];
 const svcView = { tab: "svc", query: "", sort: "port", systemLogTimer: null, systemLogBusy: false };
 const nativeMagpieViews = {};
+const USAGE_TABS = ['magpie-usage', 'usage', 'masking'];
 let curUsageTab="magpie-usage";
 let homeUsageBusy=false,homeUsageAt=0;
 let githubHeatmapAt=0,githubHeatmapBusy=false,githubHeatmapAnimated=false;
@@ -1576,6 +1584,7 @@ async function triggerSharedRefresh(opts = {}) {
   const isPull = !!opts.isPull;
   try {
     await load(true);
+    if (curCat === 'usage' && curUsageTab === 'masking') return await refreshMasking(true);
     if (typeof page !== "undefined") {
       if (page === 1 && typeof renderActivityPage === "function") {
         await renderActivityPage();
@@ -6935,7 +6944,141 @@ async function refreshMagpieProviders(force = false) {
 }
 
 
+// Masking reads only aggregate fields. Never interpolate snapshot strings except
+// canonical calendar days, and never fall back to an unmapped ID as a label.
+const maskingAgentLabels = {
+  pi: 'Pi', omp: 'Oh My Prompt', openai: 'OpenAI', claude: 'Claude', codex: 'Codex',
+  opencode: 'OpenCode', gemini: 'Gemini', hermes: 'Hermes', 'mister-morph': 'Mister Morph',
+  'python-urllib': 'Python urllib', cindy: 'Cindy', other: null,
+};
+const maskingProviderLabels = {
+  codex: 'Codex', 'coding-tu-zi': 'coding-tu-zi', 'opencode-go': 'OpenCode Go',
+  'opencode-zen': 'OpenCode Zen', deepseek: 'DeepSeek', openrouter: 'OpenRouter', kiro: 'Kiro',
+  grok: 'Grok', 'workbuddy-ai': 'WorkBuddy AI', workbuddy: 'WorkBuddy', antigravity: 'Antigravity',
+  anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Gemini', qoder: 'Qoder', zcode: 'ZCode', other: null,
+};
+const maskingCategories = new Set(['secret', 'personal', 'other']);
+const maskingMethods = new Set(['rule', 'model']);
+const maskingCount = n => Number.isSafeInteger(n) && n >= 0;
+const maskingNumber = n => maskingCount(n) ? n.toLocaleString(LOCALE_TAG) : '—';
+const maskingText = key => escHtml(t('masking_' + key));
+const maskingLabel = (labels, id) => id === 'other' ? maskingText('cat_other') : escHtml(labels[id]);
+const maskingEmpty = key => `<p class="gempty" role="status">${maskingText(key)}</p>`;
+const maskingState = { period: '7', data: null, loaded: false, pending: null };
+
+function maskingDay(day) {
+  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const date = new Date(day + 'T00:00:00Z');
+  return Number.isFinite(+date) && date.toISOString().slice(0, 10) === day ? date : null;
+}
+
+function maskingRows(rows, known, valid) {
+  const seen = new Set();
+  return (Array.isArray(rows) ? rows : []).filter(row => {
+    if (typeof row?.id !== 'string' || !known(row.id) || !valid(row) || seen.has(row.id)) return false;
+    seen.add(row.id);
+    return true;
+  });
+}
+
+function maskingFlowList(key, rows, labels) {
+  const entries = maskingRows(rows, id => Object.hasOwn(labels, id), row => maskingCount(row.count))
+    .sort((a, b) => b.count - a.count);
+  return `<div class="masking-flow-side"><h4>${maskingText(key)}</h4>${entries.length
+    ? `<ul>${entries.map(({id, count}) => `<li><span>${maskingLabel(labels, id)}</span><b>${maskingNumber(count)}</b></li>`).join('')}</ul>`
+    : maskingEmpty('no_breakdown')}</div>`;
+}
+
+function maskingCard(key, iconName, content) {
+  return `<section class="masking-card" aria-labelledby="masking-${key}-title">
+    <h3 id="masking-${key}-title" class="title-with-icon">${icon(iconName, 15)} ${maskingText(key)}</h3>${content}</section>`;
+}
+
+function maskingTimeline(days) {
+  if (!days.length) return maskingEmpty('no_days');
+  const span = 86400000;
+  const last = +days[days.length - 1].date;
+  const first = Math.max(+days[0].date, last - Number(maskingState.period) * span);
+  const counts = new Map(days.map(row => [+row.date, row.count]));
+  const peak = Math.max(1, ...counts.values());
+  const bars = [];
+  for (let at = first; at <= last; at += span) {
+    const day = new Date(at).toISOString().slice(0, 10);
+    const count = counts.get(at);
+    bars.push(count === undefined ? '<span></span>' :
+      `<span title="${day} · ${maskingNumber(count)}"><i style="--bar-height:${count / peak * 100}%"></i></span>`);
+  }
+  return `<div class="masking-trend" aria-hidden="true"><div class="masking-bars">${bars.join('')}</div>
+    <div class="masking-axis"><time datetime="${new Date(first).toISOString().slice(0, 10)}">${new Date(first).toISOString().slice(5, 10)}</time>
+    ${first === last ? '' : `<time datetime="${days[days.length - 1].day}">${days[days.length - 1].day.slice(5)}</time>`}</div></div>`;
+}
+
+function renderMasking() {
+  const body = $('masking-summary'), sampled = $('masking-sampled'), state = maskingState;
+  if (!body || !sampled) return;
+  const stamp = state.data?.sampledAt;
+  const date = typeof stamp === 'number' && stamp > 0 ? new Date(stamp * 1000) : null;
+  sampled.hidden = !(date && Number.isFinite(+date));
+  sampled.innerHTML = sampled.hidden ? '' : `${maskingText('sampled')} <time datetime="${date.toISOString()}">${escHtml(date.toLocaleString(LOCALE_TAG, {
+    timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short',
+  }))}</time>`;
+  const summary = state.data?.periods?.[state.period];
+  if (!summary || !['masked', 'distinct', 'requests'].some(key => maskingCount(summary[key]))) {
+    body.innerHTML = maskingEmpty(!state.loaded ? 'loading' : state.data ? 'no_period' : 'unavailable');
+    return;
+  }
+  if (!state.data.sampledAt) { body.innerHTML = maskingEmpty('unavailable'); return; }
+  const knownCategory = id => maskingCategories.has(id);
+  const categories = maskingRows(summary.categories, knownCategory, row => maskingCount(row.count)).sort((a, b) => b.count - a.count);
+  const methods = maskingRows(summary.methods, id => maskingMethods.has(id), row => maskingCount(row.count));
+  const checked = maskingRows(summary.checked, id => Object.hasOwn(maskingAgentLabels, id),
+    row => maskingCount(row.looked) && maskingCount(row.masked) && row.masked <= row.looked);
+  const days = (Array.isArray(summary.days) ? summary.days : []).flatMap(row => {
+    const date = maskingDay(row?.day);
+    return date && maskingCount(row.count) ? [{ day: row.day, date, count: row.count, requests: row.requests }] : [];
+  }).sort((a, b) => a.date - b.date).filter((row, i, all) => i === 0 || row.day !== all[i - 1].day).slice(-31);
+  const showRequests = days.some(row => maskingCount(row.requests));
+  const metrics = ['masked', 'distinct', 'requests'].map(key => `
+    <div class="masking-card"><dt>${maskingText(key)}</dt><dd>${maskingNumber(summary[key])}</dd></div>`).join('');
+  const flow = `<p class="masking-note">${maskingText('flow_hint')}</p><div class="masking-flow">
+    ${maskingFlowList('agents', summary.agents, maskingAgentLabels)}
+    <div class="masking-flow-hub"><span aria-hidden="true">→</span><div>${icon('lock', 16)}<b>Magpie</b></div><span aria-hidden="true">→</span></div>
+    ${maskingFlowList('providers', summary.providers, maskingProviderLabels)}</div>`;
+  const list = days.length ? `<table class="masking-table"><thead><tr><th scope="col">${maskingText('day')}</th><th scope="col">${maskingText('masked')}</th>
+    ${showRequests ? `<th scope="col">${maskingText('requests')}</th>` : ''}</tr></thead><tbody>${days.slice().reverse().map(row => `<tr>
+      <th scope="row"><time datetime="${row.day}">${row.day}</time></th><td>${maskingNumber(row.count)}</td>
+      ${showRequests ? `<td>${maskingNumber(row.requests)}</td>` : ''}</tr>`).join('')}</tbody></table>` : maskingEmpty('no_days');
+  const breakdown = rows => `<ul class="masking-category-list">${rows.map(({id, count}) => `
+    <li><span>${maskingText('cat_' + id)}</span><b>${maskingNumber(count)}</b></li>`).join('')}</ul>`;
+  const breakdowns = (categories.length ? breakdown(categories) : maskingEmpty('no_breakdown')) + (methods.length
+    ? `<h4 class="masking-methods-title">${maskingText('methods')}</h4>${breakdown(methods)}` : '');
+  const checks = checked.length ? maskingCard('checked', 'ok', `<table class="masking-table"><thead><tr>
+    <th scope="col">${maskingText('agents')}</th><th scope="col">${maskingText('looked')}</th><th scope="col">${maskingText('masked')}</th></tr></thead>
+    <tbody>${checked.map(({id, looked, masked}) => `<tr><th scope="row">${maskingLabel(maskingAgentLabels, id)}</th><td>${maskingNumber(looked)}</td><td>${maskingNumber(masked)}</td></tr>`).join('')}</tbody></table>`) : '';
+  body.innerHTML = `<dl class="masking-metrics">${metrics}</dl><div class="masking-columns">
+    ${maskingCard('trend', 'chart', maskingTimeline(days))}${maskingCard('categories', 'spark', breakdowns)}</div>
+    ${maskingCard('flow', 'branch', flow)}${checks}${maskingCard('daily', 'clock', list)}`;
+}
+
+async function refreshMasking(force = false) {
+  const body = $('masking-summary'), state = maskingState;
+  if (!body || $('masking-view')?.hidden) return;
+  if (state.pending) return state.pending;
+  body.setAttribute('aria-busy', 'true');
+  if (!state.loaded) renderMasking();
+  state.pending = loadStaticMagpieSnapshot(force).then(snapshot => {
+    state.data = snapshot?.masking ?? null;
+    state.loaded = true;
+  }).finally(() => {
+    state.pending = null;
+    body.setAttribute('aria-busy', 'false');
+    renderMasking();
+  });
+  return state.pending;
+}
+
 async function refreshUsagePage(force=false) {
+  if(curUsageTab==="masking")return refreshMasking(force);
   if(curUsageTab==="magpie-usage")return ensureNativeMagpie("usage",force);
   return refreshMagpieUsage(force);
 }
@@ -6948,9 +7091,29 @@ function initUsagePage() {
     $("mp-period-filters")?.querySelectorAll("[data-mpp]").forEach(chip=>chip.classList.toggle("active",chip.dataset.mpp===curMagpiePeriod));
   }
   const nav=$("usage-subnav");
-  const select=tab=>{curUsageTab=tab;nav.querySelectorAll('[data-utab]').forEach(b=>b.classList.toggle('active',b.dataset.utab===tab));$("agent-view-usage").hidden=tab!=="usage";$("agent-view-magpie-usage").hidden=tab!=="magpie-usage";};
-  if(!nav.dataset.bound){nav.dataset.bound="1";nav.addEventListener('click',e=>{const btn=e.target.closest('[data-utab]');if(!btn)return;select(btn.dataset.utab);saveDashboardRoute('usage');refreshUsagePage();});
-    $("btn-refresh-usage").addEventListener('click',async e=>{const btn=e.currentTarget;if(btn.disabled)return;btn.disabled=true;try{if(BOOT.static)await load(true);else await refreshUsagePage(true);}finally{btn.disabled=false;}});
+  const select = tab => {
+    curUsageTab = tab;
+    nav.querySelectorAll('[data-utab]').forEach(button => {
+      const active = button.dataset.utab === tab;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
+    $('agent-view-usage').hidden = tab !== 'usage';
+    $('agent-view-magpie-usage').hidden = tab !== 'magpie-usage';
+    const maskingView = $('masking-view');
+    if (maskingView) maskingView.hidden = tab !== 'masking';
+  };
+  if(!nav.dataset.bound){nav.dataset.bound="1";nav.addEventListener('click',e=>{const btn=e.target.closest('[data-utab]');if(!USAGE_TABS.includes(btn?.dataset.utab))return;select(btn.dataset.utab);saveDashboardRoute('usage');refreshUsagePage();});
+    $("btn-refresh-usage").addEventListener('click',async e=>{const btn=e.currentTarget;if(btn.disabled)return;btn.disabled=true;try{if(BOOT.static && curUsageTab !== 'masking')await load(true);else await refreshUsagePage(true);}finally{btn.disabled=false;}});
+    const periods = $('masking-view')?.querySelectorAll('[data-masking-period]');
+    periods?.forEach(button => button.addEventListener('click', () => {
+      maskingState.period = button.dataset.maskingPeriod;
+      for (const choice of periods) {
+        choice.classList.toggle('active', choice === button);
+        choice.setAttribute('aria-pressed', String(choice === button));
+      }
+      renderMasking();
+    }));
   }
   const trendEl=$("mp-timeline-chart");
   if(trendEl && !trendEl.dataset.ro && window.ResizeObserver){
@@ -8881,7 +9044,7 @@ function catFromHash() {
   if (c === "manage" || c === "tools") c = "agent";
   const query=new URLSearchParams(location.hash.slice(1));
   if(c==="agent" && ["usage","magpie-usage"].includes(query.get("atab"))){curUsageTab=query.get("atab");c="usage";}
-  if(c==='usage') { const utab=query.get('utab') || query.get('atab'); curUsageTab=utab==='usage'?'usage':'magpie-usage'; }
+  if(c==='usage') { const utab=query.get('utab') || query.get('atab'); curUsageTab=USAGE_TABS.includes(utab)?utab:'magpie-usage'; }
   if(c==='agent') curAgentTab = ['routing','groups'].includes(query.get('atab')) ? query.get('atab') : 'routing';
   if (c === 'svc') {
     const view = legacySvcView || query.get('view');
