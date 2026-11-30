@@ -12,7 +12,7 @@ def github_repository():
     """Resolve owner/repository from Actions or this checkout's remote."""
     value = os.environ.get("GITHUB_REPOSITORY") or os.environ.get("SVC_GITHUB_REPOSITORY") or ""
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", value):
-        result = subprocess.run(["git", "-C", str(REPO_ROOT), "remote", "get-url", "origin"],
+        result = subprocess.run(["git", "-c", f"safe.directory={REPO_ROOT}", "-C", str(REPO_ROOT), "remote", "get-url", "origin"],
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         remote = result.stdout.strip() if result.returncode == 0 else ""
         match = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$", remote, re.I)
