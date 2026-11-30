@@ -6270,35 +6270,17 @@ function renderMagpieUsage(d) {
     renderMagpieQuotas(d.quotas || [], quotaGrid);
   }
 
+  // The card plots cost for every period; name it for what it shows, and let
+  // renderUsageTrend own the whole chart (hover guide, tooltip, keyboard).
   const trendTitle = $("mp-trend-title");
   if (trendTitle) {
-    trendTitle.textContent = (d.period === "today") ? t("mp_trend_title") : t("mp_trend_title_days");
+    trendTitle.textContent = t("mp_spend_trend");
   }
   const trendSub = $("mp-chart-summary");
   if (trendSub) {
     trendSub.textContent = `${(d.calls || 0).toLocaleString()} reqs · ${fmtCost(d.cost)}`;
   }
-  const chartEl = $("mp-timeline-chart");
-  if (chartEl) {
-    const series = d.series || [];
-    if (!series.length) {
-      chartEl.innerHTML = `<div class="gempty" style="width:100%;">${escHtml(t("mp_empty"))}</div>`;
-    } else {
-      const maxCalls = Math.max(1, ...series.map(s => s.calls || 0));
-      chartEl.innerHTML = series.map(s => {
-        const calls = s.calls || 0;
-        const pct = Math.max(calls > 0 ? 6 : 2, Math.round((calls / maxCalls) * 100));
-        const tip = `${s.label}: ${calls} calls · ${fmtCost(s.cost)} · ${fmtTokens((s.input||0) + (s.output||0))} tokens`;
-        const activeColor = calls > 0 ? "var(--ch-cpu)" : "rgba(128,128,128,.2)";
-        return `
-          <div class="mp-bar-col" title="${escHtml(tip)}">
-            <div class="mp-bar-fill" style="height:${pct}%;background:${activeColor};"></div>
-            <span class="mp-bar-label">${escHtml(s.label)}</span>
-          </div>
-        `;
-      }).join("");
-    }
-  }
+  renderUsageTrend(d);
 
   const agentsList = $("mp-agents-list");
   if (agentsList) {
