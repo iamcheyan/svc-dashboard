@@ -340,7 +340,7 @@ let filter = "user"; // 默认只显示用户服务, 隐藏系统服务
 let services = [];
 const svcView = { tab: "svc", query: "", sort: "port", systemLogTimer: null, systemLogBusy: false };
 const nativeMagpieViews = {};
-const USAGE_TABS = ['magpie-usage', 'sessions', 'usage', 'masking'];
+const USAGE_TABS = ['magpie-usage', 'usage', 'masking'];
 let curUsageTab="magpie-usage";
 let homeUsageBusy=false,homeUsageAt=0;
 let githubHeatmapAt=0,githubHeatmapBusy=false,githubHeatmapAnimated=false;
@@ -6639,8 +6639,7 @@ function renderStaticRoutingGroups(host) {
 async function ensureNativeMagpie(view,refresh=false) {
   const routing = view === 'routing';
   const groups = view === 'groups';
-  const sessions = view === 'sessions';
-  const host=$(routing?'agent-view-routing':groups?'agent-view-groups':sessions?'agent-view-sessions':'agent-view-magpie-usage');if(!host)return;
+  const host=$(routing?'agent-view-routing':groups?'agent-view-groups':'agent-view-magpie-usage');if(!host)return;
   if (groups && (BOOT.static || BOOT.readonly)) {
     renderStaticRoutingGroups(host);
     return;
@@ -6671,7 +6670,7 @@ async function ensureNativeMagpie(view,refresh=false) {
   let component=nativeMagpieViews[view];
   if(!component){
     component=document.createElement('section');component.className='magpie-native-view';component.id='magpie-native-'+view;
-    component.setAttribute('aria-label',t(routing?'agent_sub_routing':groups?'agent_sub_groups':sessions?'usage_sessions':'agent_sub_magpie_usage'));
+    component.setAttribute('aria-label',t(routing?'agent_sub_routing':groups?'agent_sub_groups':'agent_sub_magpie_usage'));
     component.textContent=t('a_loading');
     nativeMagpieViews[view]=component;host.replaceChildren(component);
     new IntersectionObserver(entries=>{for(const entry of entries)nativeMagpiePost(component,{type:'svc-magpie-active',active:entry.isIntersecting});}).observe(component);
@@ -7170,7 +7169,6 @@ async function refreshMasking(force = false) {
 async function refreshUsagePage(force=false) {
   if(curUsageTab==="masking")return refreshMasking(force);
   if(curUsageTab==="magpie-usage")return ensureNativeMagpie("usage",force);
-  if(curUsageTab==="sessions")return ensureNativeMagpie("sessions",force);
   return refreshMagpieUsage(force);
 }
 function initUsagePage() {
@@ -7191,8 +7189,6 @@ function initUsagePage() {
     });
     $('agent-view-usage').hidden = tab !== 'usage';
     $('agent-view-magpie-usage').hidden = tab !== 'magpie-usage';
-    const sessionsView = $('agent-view-sessions');
-    if (sessionsView) sessionsView.hidden = tab !== 'sessions';
     const maskingView = $('masking-view');
     if (maskingView) maskingView.hidden = tab !== 'masking';
   };
