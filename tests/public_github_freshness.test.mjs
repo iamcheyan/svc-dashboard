@@ -57,7 +57,13 @@ const clockAndSnapshots = `(() => {
     vmsDetail:{101:{ok:true, vmid:101, name:'Snapshot VM', status:'running', cpu_usage:12}},
     extensionsData:{ok:true, sampledAt:stamp, nodes:[{name:'Snapshot node', online:true, tools:[], status:'ok'}]}
   }}});
-  const magpie = {ok:true, generated_at:stamp, snapshot:{usage:{today:{...usage, cache_read:0, reasoning:0}}, state:{settings:{}}}};
+  const report = {masked:42000, distinct:12, requests:47,
+    days:[{day:'2026-11-30',count:42000,requests:47}],
+    agents:[{id:'pi',count:42000},{id:'DO NOT RENDER',count:123}],
+    providers:[{id:'codex',count:42000}], categories:[{id:'secret',count:42000}],
+    checked:[{id:'pi',looked:49,masked:47}]};
+  const magpie = {ok:true, generated_at:stamp, snapshot:{usage:{today:{...usage, cache_read:0, reasoning:0}}, state:{settings:{}},
+    masking:{sampledAt:stamp,periods:{'7':report,'30':{...report,masked:2752481}}}}};
   const fx = window.fx = {build, machine, machinePayload:machine(1), payload:build(1), refs:0, reads:0, calls:[], errors:[], rateLimit:false,
     advance(ms) {
       now += ms;
@@ -302,10 +308,10 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
     for (const [width, height, mobile] of [[1440,900,false], [390,844,true]]) {
       await send('Emulation.setDeviceMetricsOverride', {width,height,mobile,deviceScaleFactor:1});
       for (const [route, selector, text] of [
-        ['agent&atab=runtimes', '#agent-cards-container', 'Snapshot agent'],
+        ['agent&atab=runtimes', '#rt', 'Snapshot route'],
         ['agent&atab=routing', '#rt', 'Snapshot route'],
         ['agent&atab=groups', '#agent-view-groups', 'Snapshot group'],
-        ['agent&atab=providers', '#mp-providers-list', 'Snapshot provider'],
+        ['agent&atab=providers', '#rt', 'Snapshot route'],
         ['usage&utab=usage', '#mp-kpis', '42'],
         ['extensions', '#extensions-nodes', 'Snapshot node'],
       ]) {
@@ -331,6 +337,19 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
       assert.equal(await fits(), true);
       assert.deepEqual(await evaluate('fx.errors'), []);
       await capture(`${width}-magpie`);
+      await send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
+      await clickVisible('[data-utab="masking"]');
+      await until(() => evaluate(`document.querySelector('[data-masking-count]')?.textContent === '42,000'`));
+      assert.equal(await fits(), true);
+      assert.equal(await evaluate(`document.querySelectorAll('.masking-wire').length > 2 && !!document.querySelector('.masking-particle animateMotion')`), true);
+      assert.equal(await evaluate(`!document.querySelector('#masking-view').textContent.includes('DO NOT RENDER') && !document.querySelector('#masking-view a, #masking-view input, #masking-view details, #masking-summary button')`), true);
+      await send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+      await clickVisible('[data-masking-period="30"]');
+      assert.equal(await evaluate(`document.querySelector('[data-masking-count]').textContent`), '2,752,481');
+      assert.equal(await evaluate(`!!document.querySelector('.masking-particle')`), false);
+      assert.equal(await fits(), true);
+      await capture(`${width}-masking`);
+      await send('Emulation.setEmulatedMedia', {features:[]});
     }
     await send('Page.navigate', {url:`${base}&vm=1#vm=101`});
     await until(() => evaluate(`document.querySelector('#vm-sheet-title')?.innerText === 'Snapshot VM'`));
