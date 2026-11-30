@@ -3,9 +3,9 @@ function withSessionOptions(options = {}) {
   Object.defineProperty(options, "credentials", { value: "include", enumerable: true, configurable: true, writable: true });
   return options;
 }
-const publicSnapshotState = { machine: null, github: null, magpie: null };
-const publicSnapshotInflight = { machine: null, github: null, magpie: null, ref: null };
-const publicSnapshotChecked = { machine: 0, github: 0, magpie: 0, ref: 0 };
+const publicSnapshotState = { machine: null, magpie: null, ref: null };
+const publicSnapshotInflight = { machine: null, magpie: null, ref: null };
+const publicSnapshotChecked = { machine: 0, magpie: 0, ref: 0 };
 const publicGithubKeys = { activity: null, pullrequests: null, githubContributions: null, chezmoiIssues: null };
 function publicRepositoryFromSnapshotUrl(url = BOOT.githubSnapshotUrl) {
   try {
@@ -43,15 +43,18 @@ async function fetchPublicSnapshot(kind, url, force = false) {
   if (!force && publicSnapshotState[kind] && Date.now() - publicSnapshotChecked[kind] < 60000) return publicSnapshotState[kind];
   publicSnapshotInflight[kind] = (async () => {
     try {
-      let resolved = url;
-      try { resolved = await githubDataUrl(url); } catch (_) {}
-      const response = await fetch(resolved, { credentials: 'omit', cache: 'no-cache', signal: AbortSignal.timeout(12000) });
-      if (!response.ok) throw new Error('snapshot unavailable');
-      const value = await response.json();
-      if (!value || value.ok !== true) throw new Error('invalid snapshot');
-      publicSnapshotState[kind] = value;
-    } catch (_) {
-      if (!publicSnapshotState[kind]) throw _;
+      const resolved = await githubDataUrl(url);
+      for (const target of new Set([resolved, url])) {
+        try {
+          const response = await fetch(target, { credentials: 'omit', cache: 'no-cache', signal: AbortSignal.timeout(12000) });
+          if (!response.ok) continue;
+          const value = await response.json();
+          if (value?.ok === true) {
+            publicSnapshotState[kind] = value;
+            break;
+          }
+        } catch (_) { /* Try the raw branch after a failed pinned read. */ }
+      }
     } finally { publicSnapshotChecked[kind] = Date.now(); }
     return publicSnapshotState[kind];
   })().finally(() => { publicSnapshotInflight[kind] = null; });
@@ -69,23 +72,13 @@ function validatePublicGithubSnapshot(value) {
     const section = value?.[key], previous = publicGithubKeys[key];
     const timestamp = section?.updated_at;
     const validTime = typeof timestamp === 'number' && timestamp > 0 && Number.isFinite(new Date(timestamp * 1000).getTime());
-    if (section?.ok === true && validate(section) && (BOOT.publicOnly
-        ? validTime && timestamp >= (previous?.updated_at || 0)
-        : key !== 'activity' || (Number.isFinite(timestamp) && timestamp >= (previous?.updated_at || 0)))) {
+    if (section?.ok === true && validate(section) && validTime && timestamp >= (previous?.updated_at || 0)) {
       publicGithubKeys[key] = section;
       publicGithub.delayed.delete(key);
-    } else if (BOOT.publicOnly) publicGithub.delayed.add(key);
+    } else publicGithub.delayed.add(key);
   }
-  if (BOOT.publicOnly) return publicGithubKeys;
   const issues = value?.chezmoiIssues;
-  if (issues && typeof issues === 'object' && (issues.ok === true || issues.error === 'private_repository_unavailable')) publicGithubKeys.chezmoiIssues = issues;
-  return publicGithubKeys;
-}
-async function loadStaticGithubSnapshot(force = false) {
-  if (BOOT.publicOnly || !BOOT.static || !BOOT.githubSnapshotUrl) return publicGithubKeys;
-  const value = await fetchPublicSnapshot('github', BOOT.githubSnapshotUrl, force).catch(() => null);
-  if (value) validatePublicGithubSnapshot(value);
-  return publicGithubKeys;
+  if (issues?.ok === true || issues?.error === 'private_repository_unavailable') publicGithubKeys.chezmoiIssues = issues;
 }
 async function readPublicGithubSnapshot() {
   const url = BOOT.githubSnapshotUrl;
@@ -108,7 +101,7 @@ async function readPublicGithubSnapshot() {
   return null;
 }
 async function loadStaticMachineSnapshot(force = false) {
-  if (BOOT.publicOnly || !BOOT.static || !BOOT.machineSnapshotUrl) return null;
+  if (!BOOT.static || !BOOT.machineSnapshotUrl) return null;
   const value = await fetchPublicSnapshot('machine', BOOT.machineSnapshotUrl, force).catch(() => null);
   const lang = BOOT.lang || 'zh';
   const page = value?.pages?.[lang];
@@ -119,19 +112,12 @@ async function loadStaticMachineSnapshot(force = false) {
   lastUpdatedTs = BOOT.generatedAt * 1000;
   const updated = $('updated');
   if (updated && BOOT.generatedAt) updated.textContent = new Date(BOOT.generatedAt * 1000).toLocaleString({zh:'zh-CN',en:'en-US',ja:'ja-JP'}[lang]);
-  renderSys(BOOT.sysData || {});
-  drawChart();
-  refreshHomeUsage(true);
   return page;
 }
-async function loadStaticMagpieSnapshot() {
-  if (BOOT.publicOnly || !BOOT.static || !BOOT.magpieSnapshotUrl) return null;
-  const value = await fetchPublicSnapshot('magpie', BOOT.magpieSnapshotUrl).catch(() => null);
-  if (value?.snapshot && typeof value.snapshot === 'object') {
-    window.SVC_MAGPIE_SNAPSHOT = value.snapshot;
-    return value.snapshot;
-  }
-  return null;
+async function loadStaticMagpieSnapshot(force = false) {
+  if (!BOOT.magpieSnapshotUrl) return window.SVC_MAGPIE_SNAPSHOT || null;
+  const value = await fetchPublicSnapshot('magpie', BOOT.magpieSnapshotUrl, force).catch(() => null);
+  return value?.snapshot && typeof value.snapshot === 'object' ? value.snapshot : null;
 }
 if (BOOT.static) {
   const nativeFetch = window.fetch.bind(window);
@@ -1506,12 +1492,11 @@ function updateFooter(ts) {
   el.textContent = when ? ' · ' + t("footer_updated", {time: when}) : "";
 }
 async function load(alsoSys) {
-  if (BOOT.publicOnly) return;
   if (refreshInFlight) return refreshInFlight;
   const btns = [$("refresh"), $("fab-refresh")].filter(Boolean);
   btns.forEach(b => { b.classList.add("spinning"); b.setAttribute("aria-disabled", "true"); });
 
-  refreshHomeUsage(); refreshGithubHeatmap();
+  if (!BOOT.static) { refreshHomeUsage(); refreshGithubHeatmap(); }
   refreshInFlight = (async () => {
     try {
       if (BOOT.static) {
@@ -1519,11 +1504,19 @@ async function load(alsoSys) {
         if (BOOT.apiData && BOOT.apiData.ok !== false) applyApiData(BOOT.apiData);
         if (BOOT.sysData) renderSys(BOOT.sysData);
         if (BOOT.vmsData) renderVms(BOOT.vmsData);
+        drawChart();
+        refreshHomeUsage(true);
         if (BOOT.generatedAt) {
           lastUpdatedTs = BOOT.generatedAt * 1000;
           const sampled = $('hp-resource-sampled');
-          if (sampled) sampled.innerHTML = `${escHtml(t('monitor_snapshot'))} ${new Date(lastUpdatedTs).toLocaleString(LOCALE_TAG)}${Date.now() - lastUpdatedTs > 86400000 || BOOT.apiData?.stale || BOOT.sysData?.stale ? ' · ' + escHtml(t('pr_stale')) : ''}`;
+          if (sampled) {
+            sampled.hidden = false;
+            sampled.textContent = `${t('monitor_snapshot')} ${new Date(lastUpdatedTs).toLocaleString(LOCALE_TAG)}${Date.now() - lastUpdatedTs > 86400000 || BOOT.apiData?.stale || BOOT.sysData?.stale ? ' · ' + t('pr_stale') : ''}`;
+          }
         }
+        if (curCat === 'agent') await refreshAgentsPage();
+        if (curCat === 'usage') await refreshUsagePage(!!alsoSys);
+        if (curCat === 'extensions') loadExtensions();
         return;
       }
       ompCache = null; tasksCache = null; tmuxCache = null; // 手动刷新清面板缓存,拿到最新 agent/tmux/任务状态
@@ -1562,7 +1555,7 @@ async function load(alsoSys) {
 
 // 统一全站刷新调度器：防重入、联动当前页数据刷新，顶栏按钮与下拉刷新共享
 async function triggerSharedRefresh(opts = {}) {
-  if (BOOT.publicOnly) return schedulePublicGithub(true);
+  if (BOOT.static) return Promise.all([load(true), schedulePublicGithub(true)]);
   const isPull = !!opts.isPull;
   try {
     await load(true);
@@ -1604,7 +1597,24 @@ function publicGithubView() {
   if (curCat === 'activity' && ['feed', 'prs'].includes(prState().tab)) return prState().tab;
   return null;
 }
+function refreshPublicGithub() {
+  if (!publicGithub.pending) {
+    publicGithub.pending = readPublicGithubSnapshot()
+      .then(validatePublicGithubSnapshot, () => validatePublicGithubSnapshot(null))
+      .finally(() => {
+        publicGithub.checkedAt = Date.now();
+        publicGithub.pending = null;
+        schedulePublicGithub();
+      });
+  }
+  return publicGithub.pending;
+}
+async function loadStaticGithubSnapshot() {
+  if (publicGithub.checkedAt === null || publicGithub.pending) await refreshPublicGithub();
+  return publicGithubKeys;
+}
 function schedulePublicGithub(force = false) {
+  if (!BOOT.static) return;
   clearTimeout(publicGithub.timer);
   publicGithub.timer = null;
   const view = publicGithubView();
@@ -1612,15 +1622,7 @@ function schedulePublicGithub(force = false) {
   if (!publicGithub.pending) {
     const dueIn = publicGithub.checkedAt === null ? 0 : PUBLIC_GITHUB_INTERVAL - (Date.now() - publicGithub.checkedAt);
     if (!force && dueIn > 0) publicGithub.timer = setTimeout(schedulePublicGithub, dueIn);
-    else {
-      publicGithub.pending = readPublicGithubSnapshot()
-        .then(snapshot => validatePublicGithubSnapshot(snapshot), () => validatePublicGithubSnapshot(null))
-        .finally(() => {
-          publicGithub.checkedAt = Date.now();
-          publicGithub.pending = null;
-          schedulePublicGithub();
-        });
-    }
+    else refreshPublicGithub();
   }
   renderPublicGithubView(view);
   return publicGithub.pending;
@@ -1719,27 +1721,13 @@ function renderPublicGithubView(view) {
 let lastUpdatedTs = Date.now();
 let goalsCache = { t: 0, data: null };
 const LOG_LIMIT = 200;
-let publicActivity = null, publicActivityRequest = null, publicActivityCheckedAt = 0;
-
-async function fetchStaticGoalsData(force) {
-  if (BOOT.publicOnly) return publicGithubKeys.activity;
-  const page = BOOT.goalsData || { events: [] };
-  if (!publicActivityRequest && (force || Date.now() - publicActivityCheckedAt >= 120000)) {
-    publicActivityRequest = (async () => {
-      try {
-        await loadStaticGithubSnapshot(force);
-        publicActivity = publicGithubKeys.activity || publicActivity;
-      } finally { publicActivityCheckedAt = Date.now(); }
-    })().catch(() => {}).finally(() => { publicActivityRequest = null; });
-  }
-  if (publicActivityRequest) await publicActivityRequest;
-  const localEvents = (page.events || []).filter(event => event.kind !== 'commit');
-  if (!publicActivity) return page.events?.length ? page : null;
-  return { ...page, events: [...publicActivity.events, ...localEvents].sort((a, b) => b.ts - a.ts) };
-}
-
 async function fetchGoalsData(force) {
-  if (BOOT.static) return fetchStaticGoalsData(force);
+  if (BOOT.static) {
+    const { activity } = await loadStaticGithubSnapshot();
+    const data = BOOT.goalsData || {};
+    const events = (data.events || []).filter(event => event.kind !== 'commit');
+    return { ...data, events: [...(activity?.events || []), ...events].sort((a, b) => b.ts - a.ts) };
+  }
   const now = Date.now();
   if (!force && goalsCache.data && now - goalsCache.t < 15000) return goalsCache.data;
   const snap = snapGet("goals");
@@ -1888,7 +1876,7 @@ function refreshHomePr(force = false) {
   if (!$('hp-pr-body') || homePrRequest || (!force && Date.now() - homePrAt < 120000)) return homePrRequest;
   homePrAt = Date.now();
   homePrRequest = (async () => {
-    const data = BOOT.static ? (await loadStaticGithubSnapshot(force)).pullrequests : await tlGet('/api/pullrequests');
+    const data = await tlGet('/api/pullrequests');
     if (data?.ok || !homePrData?.ok) homePrData = data;
   })().catch(() => {}).finally(() => { homePrRequest = null; renderHomePr(); renderHomeActivityLog(); renderHomeRepoRanks(); });
   return homePrRequest;
@@ -2197,7 +2185,7 @@ function bindRepoShareDialog() {
       repoShareSource = trigger.dataset.repoShare || 'pushes';
       if (!dialog.open) dialog.showModal();
       renderRepoShareChart();
-      if (BOOT.publicOnly) return;
+      if (BOOT.static) return;
       if (repoShareSource === 'pushes') {
         const data=await fetchGoalsData(true);
         if(data?.events) {
@@ -3044,11 +3032,10 @@ async function renderOverview(apiData) {
   if (apiData && apiData.services) {
     lastSvc = { ok: apiData.services.filter(s => !s.paused).length, total: apiData.services.length };
   }
-  const d = await fetchGoalsData();
+  const d = BOOT.static ? BOOT.goalsData : await fetchGoalsData();
   const goals = (d && d.goals) || [];
   const events = (d && d.events) || [];
-  if (BOOT.static) renderSnapshotRepositories(withLatestStaticPublishCommit(events));
-  else loadRecentRepositories();
+  if (!BOOT.static) loadRecentRepositories();
   const alerts = goalAlerts(goals).filter(a => !ignoredSet().has(a.key));
   const nRun = goals.filter(g => g.light === "active" || g.light === "retry").length;
   const nBad = goals.filter(g => g.light === "paused" || g.light === "lost" || g.stalled).length;
@@ -3065,7 +3052,7 @@ async function renderOverview(apiData) {
 
   // 渲染首页工作台活动流与 PVE 虚拟机
   loadVms();
-  renderHomeActivityLog(events, goals);
+  if (!BOOT.static) renderHomeActivityLog(events, goals);
 }
 function renderHomeTiles(services) {
   const el = $("hp-tiles");
@@ -3379,19 +3366,16 @@ async function renderActivityPage() {
   if (prState().tab === 'tasks') { tmuxInitSubnav(); renderTmuxPage(); return; }
   const ap = $("activity-page");
   if (ap) ap.hidden = false;
-  if (BOOT.publicOnly) return renderPublicFeed(true);
+  if (BOOT.static) { renderPublicFeed(true); return; }
   renderActivityFeed(await fetchGoalsData());
 }
 function renderActivityFeed(d) {
   const container = $("activity-body");
   if (!container) return;
   if (!d) {
-    if (BOOT.publicOnly) {
-      container.innerHTML = `<div class="gempty">${escHtml(t('act_load_failed'))}</div>`;
-      return;
-    }
     container.innerHTML = `<div class="gempty t-red">${escHtml(t("act_load_failed"))}<button class="btn" type="button" id="act-retry">${escHtml(t("refresh"))}</button></div>`;
     $("act-retry")?.addEventListener("click", async () => {
+      if (BOOT.static) return schedulePublicGithub(true);
       container.innerHTML = `<div class="gempty">${escHtml(t("a_loading"))}</div>`;
       await fetchGoalsData(true);
       renderActivityPage();
@@ -4941,8 +4925,14 @@ document.addEventListener("keydown", (e) => {
 const TOUCH = ("ontouchstart" in window) || navigator.maxTouchPoints > 0;
 const mqMobile = window.matchMedia("(max-width: 768px)");
 const isMobile = () => mqMobile.matches;
-const mobileTabs = BOOT.publicOnly ? [0, 1, 4] : [0, 1, 2, 3, 4];
-if (BOOT.publicOnly) document.documentElement.classList.add('app-public');
+const mobileTabs = [0, 1, 2, 3, 4];
+if (BOOT.static) {
+  document.documentElement.classList.add('app-static');
+  const extensionsTab = document.querySelector('#tabbar [data-p="4"]');
+  extensionsTab?.setAttribute('aria-label', t('tab_extensions'));
+  const label = extensionsTab?.querySelector('.tlabel');
+  if (label) label.textContent = t('tab_extensions');
+}
 const haptic = (ms) => {
   try {
     if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
@@ -5051,7 +5041,7 @@ function watchPageHeights() {
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(remeasureTrack);
 window.addEventListener("load", remeasureTrack);
 function setPage(i, opts = {}) {
-  if (!mobileTabs.includes(i)) i = BOOT.publicOnly && (i === 2 || i === 3) ? 4 : 0;
+  if (!mobileTabs.includes(i)) i = 0;
   const previous = page;
   const changed = i !== previous || opts.first || opts.force;
   const scroller = document.querySelector('main');
@@ -5059,13 +5049,10 @@ function setPage(i, opts = {}) {
   if (i !== previous && !opts.first) haptic(8);
   page = i;
   curCat = CATS[i][0];
-  if (BOOT.publicOnly && i === 1 && prState().tab === 'tasks') prState().tab = 'feed';
   if (opts.route !== false) saveDashboardRoute(curCat);
   syncConnbarVisibility();
   const title = $('mobile-page-title');
-  if (title) title.textContent = t(i === 4 && BOOT.publicOnly ? 'tab_mobile_more' : CATS[i][1]);
-  const more = $('mobile-public-more');
-  if (more) more.hidden = !(BOOT.publicOnly && i === 4);
+  if (title) title.textContent = t(CATS[i][1]);
   document.documentElement.dataset.mobilePage = curCat;
   pgWrappers?.forEach((wrapper, index) => { wrapper.inert = index !== i; });
   document.querySelectorAll('#tabbar .tab').forEach(button => {
@@ -5077,7 +5064,7 @@ function setPage(i, opts = {}) {
   if (changed) activatePage(i);
   applyPagesX(true);
   if (i !== previous) scroller.scrollTop = opts.restoreScroll ? (mobileScroll.get(i) ?? 0) : 0;
-  if (BOOT.publicOnly) schedulePublicGithub();
+  schedulePublicGithub();
 }
 function activatePage(i) {
   if (i === 0) { requestAnimationFrame(drawChart); refreshHomeUsage(); refreshGithubHeatmap(); if (!BOOT.static) refreshHomeQuotas(true); }
@@ -5088,7 +5075,7 @@ function activatePage(i) {
     initAgentsPage();
   }
   if (i === 3) initUsagePage();
-  if (i === 4 && !BOOT.publicOnly) loadExtensions();
+  if (i === 4) loadExtensions();
 }
 $('tabbar')?.addEventListener('click', event => {
   const button = event.target.closest('.tab');
@@ -5103,7 +5090,7 @@ $('tabbar')?.addEventListener('click', event => {
   const touchCapable = ("ontouchstart" in window) || navigator.maxTouchPoints > 0;
   // The published tab set is intentionally sparse. Keep swipes for the full
   // private app, but leave horizontal scroll and browser gestures to the public page.
-  if (!touchCapable || BOOT.publicOnly) return;
+  if (!touchCapable) return;
 
   let startX = 0, startY = 0, startTime = 0;
   let isSwiping = false, directionLocked = false;
@@ -6257,7 +6244,8 @@ function renderStaticRoutingGroups(host) {
     host.innerHTML = `<p class="gempty">${escHtml(t('mp_snapshot_empty'))}</p>`;
     return;
   }
-  if (host.firstElementChild?.classList.contains('mp-group-preview')) return;
+  if (host.magpieGroupPreview === groups) return;
+  host.magpieGroupPreview = groups;
   const modes = t('mp_group_modes').split('|');
   const modeIds = ['', 'order', 'drain', 'rotate', 'usage', 'pace', 'free', 'fast', 'cheap', 'expiring', 'weight', 'manual'];
   const number = n => Number(n).toLocaleString(LOCALE_TAG);
@@ -6291,6 +6279,12 @@ async function ensureNativeMagpie(view,refresh=false) {
     return;
   }
   if (BOOT.static && routing) {
+    if (!host.firstElementChild) {
+      const requests = document.createElement('div'), config = document.createElement('div');
+      requests.id = 'rt';
+      config.id = 'rtMore';
+      host.append(requests, config);
+    }
     renderMagpieRouting(BOOT.magpieRouting || {ok:false,routes:[],totals:{}});
     return;
   }
@@ -6309,7 +6303,8 @@ async function ensureNativeMagpie(view,refresh=false) {
     }
     return;
   }
-  if (BOOT.static && !(view==='routing'?BOOT.magpieNativeHasRouting:BOOT.magpieNativeHasUsage)) {
+  const snapshot = BOOT.static ? await loadStaticMagpieSnapshot(refresh) : null;
+  if (BOOT.static && !snapshot) {
     if (view==='usage') {
       const data=BOOT.magpieUsagePeriods?.all?.ok?BOOT.magpieUsagePeriods.all:BOOT.magpieUsage;
       if (data?.ok && (data.calls || data.agents?.length || data.models?.length)) {
@@ -6321,23 +6316,22 @@ async function ensureNativeMagpie(view,refresh=false) {
     host.innerHTML=`<div class="gempty">${escHtml(staticMagpieEmpty())}</div>`;
     return;
   }
-  let snapshot = null;
-  if (BOOT.static && view === 'usage') {
-    snapshot = await loadStaticMagpieSnapshot();
-    if (!snapshot) {
-      host.innerHTML = `<div class="gempty">${escHtml(staticMagpieEmpty())}</div>`;
-      return;
-    }
-  }
   let component=nativeMagpieViews[view];
   if(!component){
     component=document.createElement('section');component.className='magpie-native-view';component.id='magpie-native-'+view;
     component.setAttribute('aria-label',t(routing?'agent_sub_routing':groups?'agent_sub_groups':'agent_sub_magpie_usage'));
     component.textContent=t('a_loading');
     nativeMagpieViews[view]=component;host.replaceChildren(component);
-    component.magpieReady=window.mountSvcMagpie(component,{view:routing?'routing':view,groupEditor:groups,lang:LANG,theme:nativeMagpieTheme(),snapshot}).then(()=>{nativeMagpiePost(component,{type:'svc-magpie-active',active:!!component.getClientRects().length});}).catch(error=>{component.textContent=t('a_fail',{e:error.message});console.error(error);});
     new IntersectionObserver(entries=>{for(const entry of entries)nativeMagpiePost(component,{type:'svc-magpie-active',active:entry.isIntersecting});}).observe(component);
-  }else if(refresh && component.magpieReload)component.magpieReady=component.magpieReload();
+  }
+  if (!component.magpieReady || (BOOT.static && component.magpieSnapshot !== snapshot)) {
+    if (BOOT.static) {
+      // The vendored snapshot bootstrap reads this value when each view mounts.
+      window.SVC_MAGPIE_SNAPSHOT = snapshot;
+      component.magpieSnapshot = snapshot;
+    }
+    component.magpieReady=window.mountSvcMagpie(component,{view:routing?'routing':view,groupEditor:groups,lang:LANG,theme:nativeMagpieTheme()}).then(()=>{nativeMagpiePost(component,{type:'svc-magpie-active',active:!!component.getClientRects().length});}).catch(error=>{component.textContent=t('a_fail',{e:error.message});console.error(error);});
+  } else if (!BOOT.static && refresh && component.magpieReload) component.magpieReady=component.magpieReload();
   return component.magpieReady;
 }
 window.addEventListener('pagehide',()=>Object.values(nativeMagpieViews).forEach(view=>view.magpieDispose?.()));
@@ -6718,10 +6712,7 @@ let homeUsageForcePending = false;
 async function refreshHomeUsage(force = false) {
   startHomeRoutes();
   if (BOOT.static) {
-    if (BOOT.publicOnly) {
-      const list = $("hp-quota-list");
-      if (list) list.innerHTML = `<li class="gempty">${escHtml(t("st_private_live_only"))}</li>`;
-    } else renderHomeQuotas(BOOT.homeQuotas, false);
+    renderHomeQuotas(BOOT.homeQuotas, false);
   } else if (!document.hidden && (isMobile() ? page === 0 : curCat === 'home')) refreshHomeQuotas();
   const target=$("hp-usage-kpis");if(!target)return;
   if(homeUsageBusy){if(force)homeUsageForcePending=true;return;}
@@ -8035,7 +8026,7 @@ document.addEventListener("visibilitychange", () => {
 const MOBILE_REFRESH_SEC = 30;
 let autoSec = AUTO;
 function applyAutoSec() {
-  if (BOOT.publicOnly) return;
+  if (BOOT.static) return;
   const sec = isMobile() ? MOBILE_REFRESH_SEC : AUTO;
   if (sec !== autoSec) {
     autoSec = sec;
@@ -8045,7 +8036,7 @@ function applyAutoSec() {
   }
 }
 mqMobile.addEventListener("change", applyAutoSec);
-let autoTimer = BOOT.publicOnly ? null : setInterval(autoTick, autoSec * 1000);
+let autoTimer = BOOT.static ? null : setInterval(autoTick, autoSec * 1000);
 function autoTick() {
   if (BOOT.static) return;
   if (autoOn && !autoLocked && !document.hidden) {  // 长按锁定时 30s 自动刷新完全停止
@@ -8056,12 +8047,12 @@ function autoTick() {
 }
 applyAutoSec();
 
-// Keep the legacy feed cadence outside the public Pages release.
-if (!BOOT.publicOnly) setInterval(() => {
+// Static pages use the shared GitHub freshness scheduler.
+if (!BOOT.static) setInterval(() => {
   if (document.hidden || (isMobile() ? page !== 1 : curCat !== 'activity')) return;
   if (prState().tab !== 'feed') return;
   renderActivityPage();
-}, BOOT.static ? 120000 : 30000);
+}, 30000);
 
 /* ================================================================
    明暗主题: 跟随系统 / 手动深色 / 手动浅色(localStorage 记住)。
@@ -8210,14 +8201,14 @@ function renderConnbar() {
   const grid = $("conn-grid");
   if (!grid) return;
   let h = "";
-  if (BOOT.publicOnly) {
-    h = `<span class="h-badge-ro">${icon("lock", 12)} ${escHtml(t("st_public_github"))}</span>`;
-  } else if (BOOT.readonly) {
+  if (BOOT.readonly) {
     const currentHost = String(location.hostname || "");
     const onlineHost = /^192\.168\./.test(currentHost) ? currentHost
       : (/^100\.(?:6[4-9]|[7-9]\d|1\d\d)\./.test(currentHost) ? currentHost : TS_HOST);
-    const onlineUrl = `http://${onlineHost}/`;
-    h = `<a class="h-badge-ro h-online-link" href="${escAttr(onlineUrl)}" title="${escAttr(t("st_online_hint"))}" aria-label="${escAttr(t("st_online"))}">${icon("lock", 12)} ${escHtml(t("st_readonly"))} <span class="h-ro-arrow">↗ ${escHtml(t("st_online"))}</span></a>`;
+    const badge = `${icon('lock', 12)} ${escHtml(t('st_readonly'))}`;
+    h = onlineHost
+      ? `<a class="h-badge-ro h-online-link" href="${escAttr(`http://${onlineHost}/`)}" title="${escAttr(t('st_online_hint'))}" aria-label="${escAttr(t('st_online'))}">${badge} <span class="h-ro-arrow">↗ ${escHtml(t('st_online'))}</span></a>`
+      : `<span class="h-badge-ro">${badge}</span>`;
   }
   grid.innerHTML = h;
   syncConnbarVisibility();
@@ -8511,7 +8502,7 @@ function setCat(c, save) {
     initAgentsPage();
   }
   if (save !== false) saveDashboardRoute(c);
-  if (BOOT.publicOnly) schedulePublicGithub();
+  schedulePublicGithub();
 }
 function saveDashboardRoute(cat) {
   const q = new URLSearchParams({ cat });
@@ -8803,19 +8794,22 @@ if (BOOT.static) {
 
 // --- 启动 ---
 mountActivityTasks();
-if (BOOT.publicOnly) {
-  window.addEventListener('focus', () => schedulePublicGithub());
+if (BOOT.static) {
+  window.addEventListener('focus', () => {
+    if (!document.hidden) load(false);
+    schedulePublicGithub();
+  });
   document.addEventListener('visibilitychange', () => schedulePublicGithub());
 }
 const publicMobileRefresh = $('mobile-public-refresh');
-if (BOOT.publicOnly && publicMobileRefresh) {
+if (BOOT.static && publicMobileRefresh) {
   const refresh = publicMobileRefresh;
   refresh.hidden = false;
   refresh.addEventListener('click', async () => {
     if (refresh.disabled) return;
     refresh.disabled = true;
     refresh.setAttribute('aria-busy', 'true');
-    try { await schedulePublicGithub(true); }
+    try { await triggerSharedRefresh(); }
     finally { refresh.disabled = false; refresh.removeAttribute('aria-busy'); }
   });
 }
@@ -8846,13 +8840,9 @@ initLoginButton();
 setupMagpieLinks();
 renderMonthCalendar();
 bindGithubYearPills();
-load(true);
+load(!BOOT.static);
 loadVms();
 renderConnbar();   // 顶栏只读状态
-if (BOOT.publicOnly) {
-  for (const id of ["hp-server-summary", "hp-usage", "sysbar", "chart-wrap"]) $(id)?.remove();
-  $("hp-quotas")?.querySelector(".hp-portal-jump")?.remove();
-}
 // AI 清理: 首页面板按钮 + 弹层关闭(独立于工具页惰性初始化, 首页直达)
 $("hp-aiclean-run")?.addEventListener("click", aiCleanHome);
 $("aiclean-modal-close")?.addEventListener("click", aiCloseModal);
@@ -9044,7 +9034,7 @@ async function thRenderTasks(silent = false) {
   CI.busy = true;
   if (TH.timer) { clearInterval(TH.timer); TH.timer = null; }
   try {
-    const data = BOOT.static ? (await loadStaticGithubSnapshot()).chezmoiIssues : await thGet('/api/chezmoi/issues');
+    const data = BOOT.static ? (await loadStaticGithubSnapshot()).chezmoiIssues || BOOT.chezmoiIssues : await thGet('/api/chezmoi/issues');
     if (data?.ok) CI.data = data;
     else CI.data = CI.data ? {...CI.data, stale:true} : data;
   } catch(e) { CI.data = CI.data ? {...CI.data, stale:true} : {ok:false}; }
@@ -9246,7 +9236,7 @@ function bindActivityTabs() {
     prState().tab=b.dataset.acttab;
     saveDashboardRoute('activity');
     renderActivityPage();
-    if (BOOT.publicOnly) schedulePublicGithub();
+    schedulePublicGithub();
   });
 }
 function openPrNudge() {
@@ -9350,11 +9340,11 @@ function openPrNudge() {
 async function loadPullRequests() {
   const state = prState(), panel = $('pr-panel');
   if (!panel || state.busy) return;
-  if (BOOT.publicOnly) return renderPublicPullRequests();
+  if (BOOT.static) return renderPublicPullRequests();
   state.busy = true;
   if (!state.data) panel.innerHTML = `<div class="gempty">${escHtml(t('a_loading'))}</div>`;
   try {
-    state.data = BOOT.static ? (await loadStaticGithubSnapshot()).pullrequests : await tlGet('/api/pullrequests');
+    state.data = await tlGet('/api/pullrequests');
   } catch (e) { state.data = state.data ? {...state.data, stale:true} : {ok:false}; }
   finally { state.busy = false; }
   mountPullRequests(panel, state);
@@ -9362,7 +9352,7 @@ async function loadPullRequests() {
 }
 function mountPullRequests(panel, state) {
   panel.innerHTML = `<div class="pr-desk-head"><div><h3 class="title-with-icon">${icon('pull_request', 15)} ${escHtml(t('pr_title'))}</h3><p class="page-hint" id="pr-fresh"></p></div>
-    ${!BOOT.static || BOOT.publicOnly ? `<div class="pr-desk-actions"><button class="btn" id="pr-refresh" type="button">${escHtml(t('refresh'))}</button>${BOOT.static ? '' : `<button class="btn pr-primary" id="pr-nudge" type="button">${escHtml(t('pr_nudge'))}</button>`}</div>` : ''}</div>
+    <div class="pr-desk-actions"><button class="btn" id="pr-refresh" type="button">${escHtml(t('refresh'))}</button>${BOOT.static ? '' : `<button class="btn pr-primary" id="pr-nudge" type="button">${escHtml(t('pr_nudge'))}</button>`}</div></div>
     ${BOOT.static ? '' : '<p id="pr-nudge-progress" class="page-hint" role="status" hidden></p>'}
     <div id="pr-summary" class="pr-summary"></div>
     <div class="page-tools pr-tools"><input id="pr-search" type="search" placeholder="${escAttr(t('pr_search'))}" aria-label="${escAttr(t('pr_search'))}">
@@ -9372,7 +9362,7 @@ function mountPullRequests(panel, state) {
   svcSelect($('pr-repo'));
   $('pr-search').addEventListener('input', e=>{state.query=e.target.value;renderPullRequests();});
   $('pr-repo').addEventListener('change', e=>{state.repo=e.target.value;renderPullRequests();});
-  $('pr-refresh')?.addEventListener('click', BOOT.publicOnly ? () => schedulePublicGithub(true) : loadPullRequests);
+  $('pr-refresh')?.addEventListener('click', BOOT.static ? () => schedulePublicGithub(true) : loadPullRequests);
   $('pr-nudge')?.addEventListener('click', openPrNudge);
   for (const id of ['pr-summary', 'pr-filters']) $(id).addEventListener('click', e => {
     const button = e.target.closest('[data-prcat]');
@@ -9400,7 +9390,7 @@ function renderPullRequests() {
   const filterButton = (c, style) => `<button type="button" class="${style}" data-prcat="${c}" aria-pressed="${state.category === c}"><span>${escHtml(t('pr_'+c))}</span><b>${items.filter(p=>matches(p,c)).length.toLocaleString(LANG)}</b></button>`;
   $('pr-summary').innerHTML = d.ok ? ['open','action','review','merged'].map(c=>filterButton(c,'pr-stat')).join('') : '';
   $('pr-filters').innerHTML = d.ok ? ['all','ready','draft','closed'].map(c=>filterButton(c,'pr-filter')).join('') : '';
-  if (!BOOT.publicOnly) $('pr-fresh').textContent= !d.ok ? '' : `${d.stale || d.error ? '⚠ '+t('pr_stale')+' · ' : ''}${d.updated_at ? new Date(d.updated_at*1000).toLocaleString() : ''}${d.truncated ? ' · '+t('pr_truncated') : ''}`;
+  if (!BOOT.static) $('pr-fresh').textContent= !d.ok ? '' : `${d.stale || d.error ? '⚠ '+t('pr_stale')+' · ' : ''}${d.updated_at ? new Date(d.updated_at*1000).toLocaleString() : ''}${d.truncated ? ' · '+t('pr_truncated') : ''}`;
   if(!d.ok){list.innerHTML=`<div class="gempty">${escHtml(t('pr_unavailable'))}</div>`;return;}
   const visible=items.filter(p=>matches(p,state.category));
   const groups=['action','review','ready','draft','merged','closed'];
@@ -9418,12 +9408,12 @@ function renderPullRequests() {
 }
 
 async function refreshGithubHeatmap(force = false) {
-  if (BOOT.publicOnly) return;
+  if (BOOT.static) return;
   refreshHomePr(force);
-  const host=$("hp-github-chart");if(!host || githubHeatmapBusy || (!force && Date.now()-githubHeatmapAt<(BOOT.static?120000:60000)))return;
+  const host=$("hp-github-chart");if(!host || githubHeatmapBusy || (!force && Date.now()-githubHeatmapAt<60000))return;
   githubHeatmapBusy=true;
   try {
-    const d=BOOT.static?(await loadStaticGithubSnapshot(force)).githubContributions:await tlGet('/api/github/contributions');
+    const d=await tlGet('/api/github/contributions');
     githubHeatmapAt=Date.now();
     if(!d?.ok){if(!host.children.length)host.innerHTML=`<div class="gempty">${escHtml(t('a_loading'))}</div>`;if (!githubHeatmapData?.ok) githubHeatmapData = null; renderHomeRepoRanks(); return;}
     githubHeatmapData=d;
@@ -9630,7 +9620,7 @@ function renderGithubHeatmap() {
   const count = Number(selected.totalContributions).toLocaleString(LANG);
   const summary = githubHeatmapYear === "all" ? t("hp_github_count", { n: count }) : t("hp_github_year_count", { n: count, year: githubHeatmapYear });
   host.innerHTML = `<div class="gh-summary">${escHtml(summary)}</div><div class="gh-scroll"><div class="gh-calendar" style="--gh-weeks:${selected.weeks.length}"><div class="gh-months">${months}</div><div class="gh-weeks">${weeks}</div></div></div>` +
-    `<div class="gh-foot"><span>${BOOT.publicOnly ? '' : escHtml(new Date(data.updated_at * 1000).toLocaleString(LANG))}</span><span class="gh-legend">${escHtml(t("hp_less"))}${levels.map((_, i) => `<i class="gh-day gh-level-${i}"></i>`).join("")}${escHtml(t("hp_more"))}</span></div>`;
+    `<div class="gh-foot"><span>${BOOT.static ? '' : escHtml(new Date(data.updated_at * 1000).toLocaleString(LANG))}</span><span class="gh-legend">${escHtml(t("hp_less"))}${levels.map((_, i) => `<i class="gh-day gh-level-${i}"></i>`).join("")}${escHtml(t("hp_more"))}</span></div>`;
   const calendar = host.querySelector(".gh-calendar");
   if (calendar) {
     calendar.classList.add("gh-ready");
