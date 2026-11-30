@@ -2358,6 +2358,7 @@ a.btn-agent-top {
 
 #mp-quota-grid { margin-bottom: 14px; }
 
+.mp-chart-card {
   background: var(--bg-card, rgba(255,255,255,.025));
   border: 1px solid var(--border-faint);
   border-radius: 10px;
