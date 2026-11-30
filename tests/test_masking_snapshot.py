@@ -52,6 +52,32 @@ class MaskingSnapshotTest(unittest.TestCase):
         self.assertEqual(list(snapshot['periods']), ['7'])
         self.assertTrue(masking.valid_snapshot(snapshot))
 
+    def test_recent_uses_only_completed_masked_trace_metadata(self):
+        source = {'time': '2026-11-30T23:38:42+09:00', 'done': True,
+                  'agent': 'pi', 'provider': 'opencode-go', 'model': 'private model alias',
+                  'id': 'private-request-id', 'body': 'private narrative',
+                  'masked': {'n': 4, 'distinct': 2, 'key': 'private-lookup-key',
+                             'kinds': {'API_KEY': 1, 'EMAIL': 1}}}
+        rows = masking.project_recent([source, dict(source, done=False),
+                                      dict(source, time='broken'),
+                                      dict(source, masked={'n': 0, 'warned': 4}),
+                                      dict(source, agent='private account', provider='private relay',
+                                           time='2026-11-30T23:39:12+09:00',
+                                           masked={'n': 3, 'kinds': {'private rule name': 1}})])
+        self.assertEqual(rows, [
+            {'minute': 1796049540, 'agent': 'other', 'provider': 'other', 'count': 3, 'kinds': ['other']},
+            {'minute': 1796049480, 'agent': 'pi', 'provider': 'opencode-go', 'count': 4, 'kinds': ['api_key', 'email']},
+        ])
+        aggregate = {'sampledAt': 1796050000, 'periods': {}, 'recent': rows}
+        self.assertTrue(masking.valid_snapshot(aggregate))
+        for field, value in [('snips', 'private text'), ('minute', 1796049541), ('count', True),
+                             ('kinds', ['custom private rule']), ('provider', 'private relay')]:
+            with self.subTest(field=field):
+                leaked = dict(aggregate, recent=[dict(rows[0], **{field: value})])
+                self.assertFalse(masking.valid_snapshot(leaked))
+        self.assertFalse(masking.valid_snapshot(dict(aggregate, recent=list(reversed(rows)))))
+        self.assertEqual(len(masking.project_recent([source] * 100)), masking.MAX_RECENT)
+
     def test_missing_counts_are_not_reported_as_zero(self):
         self.assertIsNone(masking.project_summary({'n': 0, 'days': []}, 7))
         self.assertIsNone(masking.project_summary(dict(self.source(), days=[{'day': 'odd', 'n': 0}]), 7))

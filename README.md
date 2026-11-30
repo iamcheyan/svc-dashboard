@@ -64,7 +64,7 @@ GitHub Actions 是 GitHub 活动快照的唯一采集和发布入口。Debian �
 
 公网 `https://svc.${GITHUB_REPOSITORY_OWNER}.com` 的 `gh-pages` 由 `.github/workflows/pages.yml` 构建三语 HTML 壳与静态资源；页面读取 GitHub Actions 生成的 `github-snapshots.json`，以及本机定时生成的脱敏 `machine.json` / `magpie.json`。页面不请求本机 API。
 
-机器快照展示 CPU、内存、磁盘、服务、Agent、模型用量、额度和路由状态；用量页的「脱敏」只发布按日/按来源的汇总计数（闭集枚举），不含原值、占位符、请求正文或明细入口，但经过字段级脱敏、秘密扫描和静态页马赛克处理：账号只保留脱敏标识，Token 只显示掩码/状态，命令、路径、终端正文和私密对话不发布。快照由本机受限 oneshot 每天三次推送到 `github-data`，不运行常驻看门狗，也不改写 `gh-pages`。
+机器快照展示 CPU、内存、磁盘、服务、Agent、模型用量、额度和路由状态，经过字段级脱敏、秘密扫描和静态页马赛克处理：账号只保留脱敏标识，Token 只显示掩码/状态，命令、路径、终端正文和私密对话不发布。用量页的「脱敏」发布汇总计数及最近采样中最多 40 条只读请求摘要，仅含分钟级时间、固定来源和类别及脱敏次数，不含模型别名、原值、占位符、请求正文或详情入口。快照由本机受限 oneshot 每天三次推送到 `github-data`，不运行常驻看门狗，也不改写 `gh-pages`。
 
 ### GitHub 贡献热力图
 

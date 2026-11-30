@@ -516,14 +516,20 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
                 masking = _wait_bounded_call(masking_job, max(3, 98 - (time.monotonic() - collection_started)))
             except Exception:
                 _snapshot_progress("masking summary collection failed; no masking data published")
+            # The native collector projects only allowlisted route metadata.
+            # Keep the handoff field out of the published snapshot itself.
+            recent = native_magpie.pop("maskingRecent", None)
+            native_magpie.pop("masking", None)
             magpie_json = deep_sanitize(magpie_json)
             native_magpie = magpie_json["snapshot"]
-            if isinstance(masking, dict) and valid_snapshot(masking):
-                # The UI reads this beside the other snapshot sections.
-                native_magpie["masking"] = masking
-                if not valid_snapshot(native_magpie["masking"]):
-                    native_magpie.pop("masking", None)
-                    _snapshot_progress("masking summary changed during sanitizing; not published")
+            if valid_snapshot(masking):
+                report = dict(masking)
+                if recent is not None and not native_magpie.get("stale"):
+                    report["recent"] = recent
+                if valid_snapshot(report):
+                    native_magpie["masking"] = report
+                else:
+                    _snapshot_progress("masking report failed the closed-schema gate; not published")
             elif masking is not None:
                 _snapshot_progress("masking summary failed the closed-schema gate; not published")
             magpie_text = json.dumps(magpie_json, ensure_ascii=False, separators=(",", ":"))

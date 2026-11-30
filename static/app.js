@@ -7049,6 +7049,32 @@ function maskingCard(key, iconName, content) {
     <h3 id="masking-${key}-title" class="title-with-icon">${icon(iconName, 15)} ${maskingText(key)}</h3>${content}</section>`;
 }
 
+const maskingRecentKinds = new Set(['api_key', 'private_key', 'token', 'password', 'secret', 'email', 'phone', 'ip', 'address', 'name', 'person', 'other']);
+
+function renderMaskingRecent(rows) {
+  if (!Array.isArray(rows)) return maskingCard('recent', 'clock', maskingEmpty('recent_unavailable'));
+  const entries = rows.slice(0, 40).flatMap(row => {
+    const {minute, agent, provider, count, kinds} = row || {};
+    if (!Number.isSafeInteger(minute) || minute < 946684800 || minute >= 4102444800 || minute % 60 ||
+        typeof agent !== 'string' || !Object.hasOwn(maskingAgentLabels, agent) ||
+        typeof provider !== 'string' || !Object.hasOwn(maskingProviderLabels, provider) ||
+        !maskingCount(count) || !count || !Array.isArray(kinds) || !kinds.length ||
+        kinds.length > maskingRecentKinds.size || !kinds.every(kind => maskingRecentKinds.has(kind))) return [];
+    const date = new Date(minute * 1000);
+    const label = date.toLocaleString(LOCALE_TAG, {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'});
+    const who = (id, labels, icons) => `<span class="masking-recent-who">${maskingBadge(id, icons)}<span>${maskingLabel(labels, id)}</span></span>`;
+    return `<li class="masking-recent-row">
+      <time datetime="${date.toISOString()}">${escHtml(label)}</time>
+      <span class="masking-recent-route">${who(agent, maskingAgentLabels, maskingAgentIcons)}<span>→</span>${who(provider, maskingProviderLabels, maskingProviderIcons)}</span>
+      <span class="masking-recent-kinds">${[...new Set(kinds)].map(kind => `<span>${maskingText(kind === 'other' ? 'cat_other' : 'kind_' + kind)}</span>`).join('')}</span>
+      <b class="masking-recent-count">${escHtml(t('masking_recent_count', {n:maskingNumber(count)}))}</b>
+    </li>`;
+  });
+  return maskingCard('recent', 'clock', `<p class="masking-recent-note">${maskingText('recent_hint')}</p>${entries.length
+    ? `<ul class="masking-recent-list">${entries.join('')}</ul>`
+    : maskingEmpty(rows.length ? 'recent_unavailable' : 'recent_empty')}`);
+}
+
 function maskingTimeline(days) {
   if (!days.length) return maskingEmpty('no_days');
   const span = 86400000;
@@ -7080,7 +7106,7 @@ function renderMasking() {
   const summary = state.data?.periods?.[state.period];
   if (sampled.hidden || !summary || !['masked', 'distinct', 'requests'].every(key => maskingCount(summary[key]))) {
     delete body.dataset.maskingDrawn;
-    body.innerHTML = `<div class="masking-hero">${maskingEmpty(!state.loaded ? 'loading' : sampled.hidden ? 'unavailable' : 'no_period')}</div>`;
+    body.innerHTML = `<div class="masking-hero">${maskingEmpty(!state.loaded ? 'loading' : sampled.hidden ? 'unavailable' : 'no_period')}</div>${sampled.hidden ? '' : renderMaskingRecent(state.data?.recent)}`;
     return;
   }
   const knownCategory = id => maskingCategories.has(id);
@@ -7118,6 +7144,7 @@ function renderMasking() {
     <li>${maskingBadge(id, maskingAgentIcons)}<span><b>${maskingLabel(maskingAgentLabels, id)}</b>
     <small>${maskingText('looked')} ${maskingNumber(looked)} · ${maskingText('masked')} ${maskingNumber(masked)}</small></span></li>`).join('')}</ul>` : '';
   body.innerHTML = `<div class="masking-hero"><div class="masking-band"><div class="masking-readings">${metrics}${maskingTimeline(days)}</div>${flow}</div>${checks}</div>
+    ${renderMaskingRecent(state.data.recent)}
     <div class="masking-columns">${maskingCard('categories', 'spark', breakdowns)}${maskingCard('daily', 'clock', list)}</div>`;
   if (animate) maskingCountUp(body, summary.masked);
 }

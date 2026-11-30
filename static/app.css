@@ -11794,6 +11794,29 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
 .masking-checks b { font-size: 13px; font-weight: 550; }
 .masking-category-list li { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-top: 1px solid var(--border-soft); }
 .masking-category-list b { color: var(--text-title); font-variant-numeric: tabular-nums; }
+.masking-recent-note { margin: 0 0 10px; color: var(--masking-muted); font-size: 12px; }
+.masking-recent-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--masking-line); }
+.masking-recent-row {
+  display: grid; grid-template-columns: 8.5em minmax(0, 1fr) minmax(0, .75fr) max-content;
+  gap: 6px 14px; align-items: center; padding: 10px 0;
+  color: var(--masking-ink); border-bottom: 1px solid var(--masking-line);
+  font-size: 13px;
+}
+.masking-recent-row:last-child { border-bottom: 0; }
+.masking-recent-row time { color: var(--masking-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.masking-recent-route, .masking-recent-who, .masking-recent-kinds { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 7px; min-width: 0; }
+.masking-recent-who { overflow-wrap: anywhere; }
+.masking-recent-who .masking-badge { width: 25px; height: 25px; }
+.masking-recent-who .masking-badge > :is(img, svg) { width: 14px; height: 14px; }
+.masking-recent-kinds > span { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border: 1px solid var(--masking-line); border-radius: 999px; font-size: 11px; }
+.masking-recent-kinds > span::before { content: ''; width: 5px; height: 5px; flex: none; border-radius: 50%; background: var(--masking-tone); }
+.masking-recent-count { font-size: 12px; font-variant-numeric: tabular-nums; text-align: end; }
+@media (max-width: 768px) {
+  .masking-recent-row { grid-template-columns: minmax(0, 1fr) max-content; gap: 5px 8px; }
+  .masking-recent-route { grid-column: 1 / -1; }
+  .masking-recent-count { grid-column: 2; grid-row: 1; }
+  .masking-recent-kinds { grid-column: 1 / -1; }
+}
 .masking-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums; }
 .masking-table :is(th, td) {
   padding: 7px 6px; border-bottom: 1px solid var(--border-soft); text-align: end; overflow-wrap: anywhere;

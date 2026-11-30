@@ -63,7 +63,10 @@ const clockAndSnapshots = `(() => {
     providers:[{id:'codex',count:42000}], categories:[{id:'secret',count:42000}],
     checked:[{id:'pi',looked:49,masked:47}]};
   const magpie = {ok:true, generated_at:stamp, snapshot:{usage:{today:{...usage, cache_read:0, reasoning:0}}, state:{settings:{}},
-    masking:{sampledAt:stamp,periods:{'7':report,'30':{...report,masked:2752481}}}}};
+    masking:{sampledAt:stamp,periods:{'7':report,'30':{...report,masked:2752481}},recent:[
+      {minute:Math.floor(stamp/60)*60,agent:'pi',provider:'opencode-go',count:4,kinds:['api_key','email'],model:'DO NOT RENDER'},
+      {minute:Math.floor(stamp/60)*60,agent:'pi',provider:'PRIVATE ALIAS',count:5,kinds:['password']},
+    ]}}};
   const fx = window.fx = {build, machine, machinePayload:machine(1), payload:build(1), refs:0, reads:0, calls:[], errors:[], rateLimit:false,
     advance(ms) {
       now += ms;
@@ -343,10 +346,17 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
       assert.equal(await fits(), true);
       assert.equal(await evaluate(`document.querySelectorAll('.masking-wire').length > 2 && !!document.querySelector('.masking-particle animateMotion')`), true);
       assert.equal(await evaluate(`!document.querySelector('#masking-view').textContent.includes('DO NOT RENDER') && !document.querySelector('#masking-view a, #masking-view input, #masking-view details, #masking-summary button')`), true);
+      const recent = () => evaluate(`Array.from(document.querySelectorAll('.masking-recent-row'), row => row.innerText)`);
+      const recentRows = await recent();
+      assert.equal(recentRows.length, 1);
+      assert.match(recentRows[0], /Pi.*OpenCode Go/s);
+      assert.match(recentRows[0], /API key.*Email.*4 masked/s);
+      assert.equal(await evaluate(`!!document.querySelector('.masking-recent-list [tabindex], .masking-recent-list [role="button"]')`), false);
       await send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
       await clickVisible('[data-masking-period="30"]');
       assert.equal(await evaluate(`document.querySelector('[data-masking-count]').textContent`), '2,752,481');
       assert.equal(await evaluate(`!!document.querySelector('.masking-particle')`), false);
+      assert.deepEqual(await recent(), recentRows);
       assert.equal(await fits(), true);
       // An explicit dashboard theme wins even when the OS prefers light.
       await send('Emulation.setEmulatedMedia', {features:[{name:'prefers-color-scheme',value:'light'}, {name:'prefers-reduced-motion',value:'reduce'}]});

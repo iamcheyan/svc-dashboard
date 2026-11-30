@@ -354,16 +354,20 @@ def public_snapshot():
             sanitized=remove_private(previous)
             if sanitized != previous:
                 magpie.write_public_cache('native',sanitized)
-            return sanitized
+            return dict(sanitized, stale=True)
         routing=magpie.read_public_cache('routing') or {}
         usages={period:magpie.read_public_cache('usage-'+period) or {}
                 for period in ('today','7d','30d','all')}
-        return {'trace':{'mine':True,'seq':routing.get('seq',0),'routes':routing.get('routes',[]),
+        return {'stale':True,'trace':{'mine':True,'seq':routing.get('seq',0),'routes':routing.get('routes',[]),
                          'totals':routing.get('totals',{})},'days':routing.get('days',[]),
                 'groups':{field:routing.get(field,[]) for field in ('groups','pools','models','deciders')},
                 'providers':magpie.read_public_cache('providers') or {'providers':[]},
                 'usage':usages,'ledgers':{},'state':{'agents':[],'clients':[],'settings':{}},
                 'settings':{},'quotas':[],'ranges':{}}
+    # Project only fixed trace metadata before generic sanitization erases
+    # category keys such as SECRET and PASSWORD. Never read masking records.
+    from .masking_snapshot import project_recent
+    masking_recent = project_recent(trace['routes']) if isinstance(trace.get('routes'), list) else None
     trace['routes']=[route(r) for r in trace.get('routes') or []]
     snapshot_paths=['gateway/history','groups','state','providers','usage/quotas','usage/quotas/history?days=45',
                     'sessions?limit=500','usage/traffic','usage/heatmap?period=30d']
@@ -468,4 +472,6 @@ def public_snapshot():
            for row in result['usage'].values()) or result['trace'].get('routes'):
         magpie.write_public_cache('native',result)
     timing('snapshot cache write')
+    if masking_recent is not None:
+        result['maskingRecent'] = masking_recent  # consumed by the exporter, not cached here
     return result

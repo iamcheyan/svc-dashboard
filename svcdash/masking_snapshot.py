@@ -1,11 +1,9 @@
-"""Publish only closed-schema aggregates of local request masking.
+"""Project masking summaries and recent safe metadata into a closed schema.
 
-Nothing here reads request text, masked placeholders, original values, account
-names or record identifiers. The one local source is Magpie's own masking
-summary; every name is folded into a fixed vocabulary and every other field is
-dropped before the snapshot is written.
+Recent rows come from the existing sanitized gateway trace, not the masking
+records or detail APIs. Only fixed labels, minute buckets and counts are kept.
 """
-from datetime import date
+from datetime import date, datetime
 import json
 import re
 import time
@@ -29,6 +27,10 @@ SECRET_KINDS = frozenset({'API_KEY', 'PRIVATE_KEY', 'TOKEN', 'PASSWORD', 'SECRET
 PERSONAL_KINDS = frozenset({'EMAIL', 'PHONE', 'IP', 'ADDRESS', 'NAME', 'PERSON'})
 MAX_ROWS = 64
 MAX_DAYS = 31
+MAX_RECENT = 40
+RECENT_KINDS = frozenset(kind.lower() for kind in SECRET_KINDS | PERSONAL_KINDS) | {'other'}
+_RECENT_KEYS = frozenset({'minute', 'agent', 'provider', 'count', 'kinds'})
+_TRACE_TIME = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})')
 _DAY = re.compile(r'\d{4}-\d{2}-\d{2}')
 _TOP_KEYS = frozenset({'masked', 'distinct', 'requests', 'days', 'agents', 'providers', 'categories', 'methods', 'checked'})
 _ROW_KEYS = frozenset({'day', 'count', 'requests'})
@@ -129,6 +131,58 @@ def project_summary(summary, days):
     return result
 
 
+def _valid_minute(value):
+    return type(value) is int and 946684800 <= value < 4102444800 and value % 60 == 0
+
+
+def project_recent(routes):
+    """Keep only completed trace rows with a recorded positive masking count."""
+    rows = []
+    for route in routes if isinstance(routes, list) else []:
+        if not isinstance(route, dict) or route.get('done') is not True:
+            continue
+        masked = route.get('masked')
+        count = _count(masked.get('n')) if isinstance(masked, dict) else None
+        when = route.get('time')
+        if not count or not isinstance(when, str) or not _TRACE_TIME.fullmatch(when):
+            continue
+        try:
+            minute = int(datetime.fromisoformat(when.replace('Z', '+00:00')).timestamp()) // 60 * 60
+        except (ValueError, OverflowError, OSError):
+            continue
+        if not _valid_minute(minute):
+            continue
+        # Magpie's per-kind trace counts are not occurrence counts. Only show
+        # the reported kinds, plus the separate true total from masked.n.
+        kinds = masked.get('kinds')
+        labels = {kind.lower() if kind in SECRET_KINDS or kind in PERSONAL_KINDS else 'other'
+                  for kind, n in kinds.items() if _count(n)} if isinstance(kinds, dict) else set()
+        rows.append({'minute': minute, 'agent': _known(route.get('agent'), AGENTS),
+                     'provider': _known(route.get('provider'), PROVIDERS), 'count': count,
+                     'kinds': sorted(labels or {'other'})})
+    return sorted(rows, key=lambda row: row['minute'], reverse=True)[:MAX_RECENT]
+
+
+def _valid_recent(rows):
+    if not isinstance(rows, list) or len(rows) > MAX_RECENT:
+        return False
+    previous = float('inf')
+    for row in rows:
+        if not _exact_keys(row, _RECENT_KEYS):
+            return False
+        minute, agent, provider, kinds = (row[key] for key in ('minute', 'agent', 'provider', 'kinds'))
+        if (not _valid_minute(minute) or minute > previous
+                or not isinstance(agent, str) or agent not in AGENTS
+                or not isinstance(provider, str) or provider not in PROVIDERS
+                or not _count(row['count']) or not isinstance(kinds, list) or not kinds
+                or len(kinds) > len(RECENT_KINDS)
+                or any(not isinstance(kind, str) or kind not in RECENT_KINDS for kind in kinds)
+                or kinds != sorted(set(kinds))):
+            return False
+        previous = minute
+    return True
+
+
 def _read_summary(days):
     key = _discover_magpie_key()
     if not key:
@@ -181,7 +235,9 @@ def _item_ok(row, vocabulary):
 
 def valid_snapshot(value):
     """Final fail-closed check: only these keys, identifiers and numbers."""
-    if not isinstance(value, dict) or set(value) - {'sampledAt', 'periods'}:
+    if not isinstance(value, dict) or set(value) - {'sampledAt', 'periods', 'recent'}:
+        return False
+    if 'recent' in value and not _valid_recent(value['recent']):
         return False
     sampled = value.get('sampledAt')
     if _count(sampled) in (None, 0) or not isinstance(value.get('periods'), dict):

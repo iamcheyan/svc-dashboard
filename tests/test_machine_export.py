@@ -60,6 +60,24 @@ class MachineExportTest(unittest.TestCase):
         stack.enter_context(patch.object(export, '_start_native_magpie_process', return_value=object()))
         stack.enter_context(patch.object(export, '_wait_native_magpie_process', side_effect=lambda job, timeout: self.native()))
         stack.enter_context(patch('svcdash.magpie_native.public_home_quotas', return_value=[{'label': 'test'}]))
+        stack.enter_context(patch('svcdash.masking_snapshot.collect', return_value={'sampledAt': 1796050000, 'periods': {}}))
+
+    def test_recent_masking_rows_are_exported_only_from_fresh_projected_trace(self):
+        snapshot = self.native.return_value
+        rows = [{'minute': 1796049480, 'agent': 'pi', 'provider': 'opencode-go', 'count': 4, 'kinds': ['secret']}]
+        snapshot['maskingRecent'] = rows
+        export.export_machine_snapshot(self.dest)
+        published = self.read('magpie.json')['snapshot']
+        self.assertEqual(published['masking']['recent'], rows)
+        self.assertNotIn('maskingRecent', published)
+        snapshot.update(stale=True, maskingRecent=rows)
+        export.export_machine_snapshot(self.dest)
+        self.assertNotIn('recent', self.read('magpie.json')['snapshot']['masking'])
+        snapshot.update(stale=False, maskingRecent=[dict(rows[0], key='not-for-publication')])
+        export.export_machine_snapshot(self.dest)
+        published = self.read('magpie.json')['snapshot']
+        self.assertNotIn('maskingRecent', published)
+        self.assertNotIn('masking', published)
 
     def read(self, name):
         return json.loads((self.dest / name).read_bytes())

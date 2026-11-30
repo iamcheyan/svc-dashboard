@@ -61,7 +61,9 @@ class NativeReadOnlyTest(unittest.TestCase):
 
         def data(path):
             if path.startswith('gateway/trace'):
-                return {'mine':True,'seq':7,'routes':[{'id':7,'tokens':500,'sessionTitle':'private-title','folder':'private-folder','session':'private-session','prompt':{'tokens':500,'parts':[{'kind':'files','items':[{'name':'private-file','tokens':20}]}]},'order':[{'id':'private-account','who':'private-user','used':25}]}]}
+                return {'mine':True,'seq':7,'routes':[{'id':7,'tokens':500,'sessionTitle':'private-title','folder':'private-folder','session':'private-session','prompt':{'tokens':500,'parts':[{'kind':'files','items':[{'name':'private-file','tokens':20}]}]},'order':[{'id':'private-account','who':'private-user','used':25}],
+                    'done':True, 'time':'2026-11-30T23:38:42+09:00', 'agent':'pi', 'provider':'opencode-go',
+                    'masked':{'n':4, 'key':'private-mask-key', 'kinds':{'SECRET':1, 'API_KEY':1}}}]}
             if path == 'providers':
                 return {'providers':[{'name':'Provider','key':{'set':True,'raw':'fixture-raw-key'},
                     'account':{'user':'private-user'},'routing':{'baseUrl':'https://internal.example.invalid',
@@ -78,5 +80,9 @@ class NativeReadOnlyTest(unittest.TestCase):
         self.assertEqual(out['ranges']['sessions/stats?days=7']['keys'][0],'codex:'+out['sessions']['sessions'][0]['id'])
         self.assertEqual(out['trace']['routes'][0]['tokens'],500)
         self.assertEqual(out['trace']['routes'][0]['order'][0]['used'],25)
+        self.assertEqual(out['maskingRecent'], [
+            {'minute':1796049480, 'agent':'pi', 'provider':'opencode-go', 'count':4, 'kinds':['api_key','secret']},
+        ])
+        self.assertNotIn('private-mask-key', text)
 
 if __name__=='__main__':unittest.main()
