@@ -191,7 +191,7 @@
     const timers=new Set(),intervals=new Set(),rafs=new Set(),requests=new Set(),listeners=[];
     const eventWindow=new EventTarget();
     const own={};
-    const url=new URL('index.html',base);url.searchParams.set('view',options.view);url.searchParams.set('locale',options.lang);url.searchParams.set('theme',options.theme);
+    const url=new URL('index.html',base);url.searchParams.set('view',options.view==='sessions' ? 'usage' : options.view);url.searchParams.set('locale',options.lang);url.searchParams.set('theme',options.theme);
     if(options.view==='usage' || options.view==='sessions')url.searchParams.set('tab', options.view==='sessions' ? 'sessions' : 'usage');
     if(options.groupEditor)url.searchParams.set('groupEditor','1');
     const locationProxy=new Proxy(url,{get(target,key){if(key==='reload')return ()=>host.magpieReload();const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;},set(target,key,value){return Reflect.set(target,key,value,target);}});

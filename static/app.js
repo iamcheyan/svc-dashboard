@@ -7181,7 +7181,8 @@ function initUsagePage() {
     });
     $('agent-view-usage').hidden = tab !== 'usage';
     $('agent-view-magpie-usage').hidden = tab !== 'magpie-usage';
-    $('agent-view-sessions').hidden = tab !== 'sessions';
+    const sessionsView = $('agent-view-sessions');
+    if (sessionsView) sessionsView.hidden = tab !== 'sessions';
     const maskingView = $('masking-view');
     if (maskingView) maskingView.hidden = tab !== 'masking';
   };
