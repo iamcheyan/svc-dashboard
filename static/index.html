@@ -330,34 +330,9 @@ try{var _tm=localStorage.getItem("svc-theme");if(_tm==="dark"||_tm==="light")doc
     <button class="agent-subnav-btn" id="btn-atab-groups" data-atab="groups" type="button">
       {{ICO:branch:13}} <span>{{T:agent_sub_groups}}</span>
     </button>
-    <button class="agent-subnav-btn" id="btn-atab-providers" data-atab="providers" type="button">
-      {{ICO:box:13}} <span>{{T:agent_sub_providers}}</span>
-    </button>
-    <button class="agent-subnav-btn" id="btn-atab-runtimes" data-atab="runtimes" type="button">
-      {{ICO:bolt:13}} <span>{{T:agent_sub_runtimes}}</span>
-    </button>
   </div>
   <div id="agent-view-routing"></div>
   <div id="agent-view-groups" hidden></div>
-  <div id="agent-view-providers" hidden>
-    <div class="mp-pv-card-panel">
-      <div class="mp-pv-table" id="mp-providers-list"></div>
-    </div>
-  </div>
-  <div id="agent-view-runtimes" hidden>
-    <div class="agent-kpi-grid" id="agent-kpis"></div>
-    <div id="agent-low-quota-wrap" hidden></div>
-    <div class="filters agent-filters" id="agent-filters">
-      <span class="chip active" data-rtf="all" role="button" tabindex="0">{{T:rt_f_all}} <span id="n-rtf-all"></span></span>
-      <span class="chip" data-rtf="run" role="button" tabindex="0"><span class="agent-status-dot on"></span> {{T:rt_f_run}} <span id="n-rtf-run"></span></span>
-      <span class="chip" data-rtf="tasks" role="button" tabindex="0">{{ICO:terminal:13}} {{T:rt_f_tasks}} <span id="n-rtf-tasks"></span></span>
-      <span class="chip" data-rtf="quota" role="button" tabindex="0">{{ICO:gauge:13}} {{T:rt_f_quota}} <span id="n-rtf-quota"></span></span>
-      <span class="chip" data-rtf="none" role="button" tabindex="0">{{T:rt_f_none}} <span id="n-rtf-none"></span></span>
-    </div>
-    <div id="agent-cards-container"><div class="gempty">{{T:a_loading}}</div></div>
-    <div id="agent-models-section"></div>
-    <div id="agent-env-section"></div>
-  </div>
 </div>
 <section class="gpanel" id="usage-page" hidden>
   <div class="page-head"><div><h2 class="title-with-icon">{{ICO:chart:16}} {{T:tab_usage}}</h2><span class="page-hint">{{T:usage_hint}}</span></div><div class="page-head-actions"><button class="btn-agent-top" id="btn-refresh-usage" type="button">{{ICO:retry:13}} {{T:refresh}}</button></div></div>
