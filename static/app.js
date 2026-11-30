@@ -5924,78 +5924,333 @@ function bindTrendInteraction() {
     if (trendGeom && trendIndex < 0) trendShow(trendGeom.series.length - 1);
   });
 }
-function spendQuotaAccount(account) {
-  const localeMap = {zh:'zh-CN', en:'en-US', ja:'ja-JP'};
-  const locale = localeMap[BOOT.lang] || 'zh-CN';
-  const windows = (account.windows || []).map(window => {
-    const remaining = typeof window.remaining === 'number' ? window.remaining
-      : typeof window.used === 'number' ? 100 - window.used : null;
-    if (!Number.isFinite(remaining) || window.display === 'Unknown') return '';
-    const percent = Math.max(0, Math.min(100, remaining));
-    const label = window.name === '5 hours' ? t('mp_win_5h') : window.name === '7 days' ? t('mp_win_7d') : window.name;
-    const reset = Date.parse(window.resetsAt);
-    const resetLabel = Number.isFinite(reset) ? t('hp_quota_reset', {time:new Date(reset).toLocaleString(locale)}) : '';
-    return `<li><div class="hp-quota-row"><span>${escHtml(label || '\u2014')}</span><b>${escHtml(t('hp_quota_remaining',{n:percent.toLocaleString(locale,{maximumFractionDigits:1})}))}</b></div>
-      <div class="hp-quota-meter" aria-hidden="true"><i style="width:${percent}%" data-left="${percent <= 10 ? 'low' : percent <= 25 ? 'watch' : 'ok'}"></i></div>
-      <small>${[window.display, resetLabel].filter(Boolean).map(escHtml).join(' \u00b7 ')}</small></li>`;
-  }).join('');
-  const user = account.user ? (BOOT.static ? '\u2022\u2022\u2022\u2022\u2022\u2022' : account.user) : '';
-  const resetCount = account.resets?.count;
-  const resetExpiry = Date.parse(account.resets?.nextExpiry || account.resets?.until);
-  const resets = Number.isSafeInteger(resetCount) && resetCount > 0
-    ? `<p>${escHtml(t('hp_reset_cards',{n:resetCount}))}${Number.isFinite(resetExpiry) ? ' \u00b7 ' + escHtml(t('hp_reset_next_expiry',{time:new Date(resetExpiry).toLocaleString(locale)})) : ''}</p>` : '';
-  const balance = account.balance == null || account.balance === '' ? ''
-    : `<div class="hp-quota-hero"><span>${escHtml(t('mp_balance'))}</span><strong>${escHtml(account.balance)}</strong></div>`;
-  return `<div class="mp-spend-account">
-    ${user || account.plan ? `<div class="mp-spend-account-name">${user ? `<span class="pii">${escHtml(user)}</span>` : ''}${account.plan ? `<small>${escHtml(account.plan)}</small>` : ''}</div>` : ''}
-    ${balance}${windows ? `<ul class="hp-quota-windows">${windows}</ul>` : ''}${resets}
-    ${!balance && !windows && !resets ? `<p class="page-hint">${escHtml(t('hp_quota_unavailable'))}</p>` : ''}</div>`;
+function renderAccountRow(acc, provider, isSec = false) {
+  const isMaskedCls = curAccountMasked ? "is-masked" : "";
+  const userDisp = acc.user || (acc.balance ? "" : "API key");
+  const planDisp = acc.plan || "";
+
+  let windowsHtml = "";
+  if (acc.windows && acc.windows.length > 0) {
+    const isMultiWin = acc.windows.length > 1;
+    windowsHtml = `
+      <div class="mp-win-container" style="${isMultiWin ? '' : 'flex-direction:column;'}">
+        ${acc.windows.map(w => {
+          const usedPct = Number(w.used) || 0;
+          const remainPct = Math.max(0, Math.min(100, 100 - usedPct));
+          let valText = "";
+          let barPct = 0;
+
+          if (w.name === "Credits" || (w.display && w.display.includes("/"))) {
+            const parts = (w.display || "").split("/").map(s => parseFloat(s.trim()));
+            const fmtNum = (n) => {
+              if (n == null || isNaN(n)) return "0";
+              const num = Number(n);
+              return Number.isInteger(num) ? num.toLocaleString() : num.toFixed(2);
+            };
+            const totalLimit = fmtNum(w.limit || parts[1] || 50);
+            if (curQuotaMode === "remain") {
+              const remRaw = (w.runsOut != null) ? Number(w.runsOut) : ((parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1])) ? Math.max(0, parts[1] - parts[0]) : (w.limit && w.amount != null ? Math.max(0, w.limit - w.amount) : null));
+              const rem = remRaw != null ? fmtNum(remRaw) : remainPct.toFixed(1);
+              valText = `${rem} / ${totalLimit} ${t("mp_credits")} · ${t("mp_view_mode_remain")} ${remainPct.toFixed(1)}%`;
+              barPct = remainPct;
+            } else {
+              valText = `${w.display || `${fmtNum(w.amount || parts[0] || 0)} / ${totalLimit}`} ${t("mp_credits")} · ${t("mp_view_mode_used")} ${usedPct.toFixed(1)}%`;
+              barPct = usedPct;
+            }
+          } else {
+            if (curQuotaMode === "remain") {
+              valText = `${t("mp_view_mode_remain")} ${remainPct >= 10 ? remainPct.toFixed(0) : remainPct.toFixed(1)}%`;
+              barPct = remainPct;
+            } else {
+              valText = `${t("mp_view_mode_used")} ${usedPct >= 10 ? usedPct.toFixed(0) : usedPct.toFixed(1)}%`;
+              barPct = usedPct;
+            }
+          }
+
+          let metaHtml = "";
+          if (w.resetsAt) {
+            const dateStr = fmtResetDate(w.resetsAt);
+            const relStr = fmtRelTime(w.resetsAt);
+            let paceStr = "";
+            if (w.holds && w.holds.since) {
+              const s = new Date(w.holds.since).getTime();
+              const e = new Date(w.resetsAt).getTime();
+              const n = Date.now();
+              if (e > s && n >= s) {
+                const elRatio = (n - s) / (e - s);
+                const pace = Math.round((usedPct / 100 - elRatio) * 100);
+                paceStr = ` · ${t("mp_pace", { n: (pace >= 0 ? "+" : "") + pace })}`;
+              }
+            }
+            metaHtml += `<span>重置于 ${dateStr} · ${relStr}${paceStr}</span>`;
+          }
+          if (w.holds && w.holds.tokens) {
+            const tokStr = t("mp_window_tokens", { n: fmtTokens(w.holds.tokens) });
+            const costStr = w.holds.cost ? ` · ${t("mp_window_cost", { n: w.holds.cost.toFixed(2) })}` : "";
+            metaHtml += `<span>${tokStr}${costStr}</span>`;
+          }
+          if (w.runsOutAt) {
+            const daysLeft = Math.max(1, Math.round((new Date(w.runsOutAt).getTime() - Date.now()) / (86400 * 1000)));
+            const roStr = (w.runsOut != null) ? (Number.isInteger(Number(w.runsOut)) ? Number(w.runsOut).toLocaleString() : Number(w.runsOut).toFixed(2)) : "";
+            metaHtml += `<span>${roStr ? `${roStr} 积分 将于 ` : ""}${fmtMonthDayTime(w.runsOutAt)} 过期 · ${daysLeft} 天后</span>`;
+          }
+
+          // 与 Agent 概览额度条(hp-bucket)统一: 健康=绿, 警戒=橙, 危险=红
+          const fillCls = (curQuotaMode === "remain")
+            ? ((barPct <= 15) ? "low" : (barPct <= 50) ? "warn" : "")
+            : ((barPct >= 85) ? "low" : (barPct >= 50) ? "warn" : "");
+          const winNameDisp = (w.name === "5 hours" ? t("mp_win_5h") : w.name === "7 days" ? t("mp_win_7d") : w.name === "Credits" ? t("mp_credits") : w.name);
+
+          return `
+            <div class="mp-win-col">
+              <div class="mp-win-top">
+                <span class="mp-win-name">${escHtml(winNameDisp)}</span>
+                <span class="mp-win-val ${fillCls}">${escHtml(valText)}</span>
+              </div>
+              <div class="mp-win-track">
+                <div class="mp-win-fill ${fillCls}" style="width:${Math.max(2, Math.min(100, barPct))}%;"></div>
+              </div>
+              ${metaHtml ? `<div class="mp-win-meta">${metaHtml}</div>` : ""}
+            </div>
+          `;
+        }).join("")}
+      </div>
+    `;
+  }
+
+  let dailyHtml = "";
+  if (acc.daily && acc.daily.days && acc.daily.days.length > 0) {
+    const dUsed = acc.daily.days[0].used;
+    dailyHtml = `
+      <div class="mp-daily-burn">
+        <span>${t("mp_daily_used", { n: dUsed })}</span>
+        <span style="color:var(--text-dim);font-size:10px;">刚刚更新</span>
+      </div>
+    `;
+  }
+
+  let balanceHtml = "";
+  if (acc.balance != null) {
+    let statHtml = "";
+    if (acc.balanceTrend && acc.balanceTrend.runsOut) {
+      const daysLeft = Math.max(1, Math.round((new Date(acc.balanceTrend.runsOut).getTime() - Date.now()) / (86400 * 1000)));
+      statHtml = `按此速度，预计 ${daysLeft} 天后用完`;
+    }
+    balanceHtml = `
+      <div class="mp-balance-box">
+        <span class="mp-balance-lbl">${t("mp_balance")}</span>
+        <span class="mp-balance-val">${escHtml(acc.balance)}</span>
+      </div>
+      <div class="mp-trend-stat">
+        <span>${statHtml}</span>
+        <span style="color:var(--text-dim);font-size:10.5px;">刚刚更新</span>
+      </div>
+      ${renderSparkline(acc.balanceTrend ? acc.balanceTrend.points : null)}
+      <div class="mp-trend-stat" style="font-size:10.5px;color:var(--text-soft);">
+        <span><span class="mp-trend-dot"></span>${t("mp_balance")} ${escHtml(acc.balance)} ${(acc.balanceTrend && acc.balanceTrend.perDay != null && !isNaN(acc.balanceTrend.perDay)) ? `· 约每天 $${Number(acc.balanceTrend.perDay).toFixed(2)}` : ""}</span>
+      </div>
+    `;
+  }
+
+  let resetsHtml = "";
+  if (acc.resets && acc.resets.count > 0) {
+    const untilStr = acc.resets.until ? fmtMonthDayTime(acc.resets.until) : "";
+    resetsHtml = `
+      <div class="mp-reset-card-badge">
+        ${icon("retry", 12)}
+        <span>${t("mp_resets_card", { n: acc.resets.count })} ${untilStr ? `· ${untilStr}前有效` : ""}</span>
+      </div>
+    `;
+  }
+
+  let errorHtml = "";
+  if (acc.error) {
+    errorHtml = `<div class="mp-acc-error">${escHtml(acc.error)}</div>`;
+  }
+
+  return `
+    <div class="mp-account-row">
+      ${userDisp || planDisp ? `
+        <div class="mp-acc-head">
+          <span class="mp-acc-email ${isMaskedCls}" title="${escAttr(userDisp)}">${escHtml(userDisp)}</span>
+          ${planDisp ? `<span class="mp-acc-plan">${escHtml(planDisp)}</span>` : ""}
+        </div>
+      ` : ""}
+      ${windowsHtml}
+      ${balanceHtml}
+      ${dailyHtml}
+      ${resetsHtml}
+      ${errorHtml}
+    </div>
+  `;
 }
 
-function renderSpendQuotas(accounts) {
-  const localeMap = {zh:'zh-CN', en:'en-US', ja:'ja-JP'};
-  const locale = localeMap[BOOT.lang] || 'zh-CN';
-  const grid = $("mp-quota-grid");
-  if (!grid) return;
-  const groups = new Map();
-  for (const row of accounts) {
-    if (!row?.provider) continue;
-    if (!groups.has(row.provider)) groups.set(row.provider, []);
-    groups.get(row.provider).push(row);
+function renderMagpieQuotas(quotas, container) {
+  if (!container) return;
+  if (!quotas || !quotas.length) {
+    container.innerHTML = `<div class="gempty" style="grid-column:1/-1;">${escHtml(t("mp_empty"))}</div>`;
+    return;
   }
-  grid.innerHTML = groups.size ? [...groups].map(([provider, rows]) => {
-    const [primary, ...others] = rows;
-    const read = Date.parse(primary.readAt);
-    const readLabel = Number.isFinite(read) ? t('hp_quota_live',{time:new Date(read).toLocaleString(locale)}) : '';
-    return `<article class="mp-spend-quota-card"><div class="mp-spend-quota-head"><strong>${escHtml(primary.name || provider)}</strong>${readLabel ? `<small>${escHtml(readLabel)}</small>` : ''}</div>
-      ${spendQuotaAccount(primary)}${others.length ? `<details>${others.map(spendQuotaAccount).join('')}<summary>${escHtml(t('mp_expand_accounts',{n:others.length}))}</summary></details>` : ''}</article>`;
-  }).join('') : `<p class="gempty">${escHtml(t('hp_quota_unavailable'))}</p>`;
+  const groups = {};
+  quotas.forEach(q => {
+    const p = q.provider || "other";
+    if (!groups[p]) {
+      groups[p] = {
+        provider: p,
+        name: q.name || p,
+        items: []
+      };
+    }
+    groups[p].items.push(q);
+  });
+
+  const PROV_ORDER = ["antigravity", "agy", "dim", "codex", "grok", "kiro", "workbuddy-ai", "our-free-model", "openrouter", "deepseek"];
+  const sortedKeys = Object.keys(groups).sort((a, b) => {
+    const ia = PROV_ORDER.indexOf(a) !== -1 ? PROV_ORDER.indexOf(a) : 99;
+    const ib = PROV_ORDER.indexOf(b) !== -1 ? PROV_ORDER.indexOf(b) : 99;
+    return ia - ib;
+  });
+
+  const cardsHtml = sortedKeys.map(p => {
+    const g = groups[p];
+    const primary = g.items[0];
+    const secondaries = g.items.slice(1);
+    const hasSec = secondaries.length > 0;
+    const provIcon = (p === "antigravity" || p === "agy" ? "spark" : p === "dim" ? "cpu" : p === "codex" ? "bolt" : p === "workbuddy-ai" ? "cpu" : p === "deepseek" ? "spark" : p === "kiro" ? "spark" : p === "grok" ? "bolt" : p === "openrouter" ? "network" : "box");
+    const provCol = (p === "antigravity" || p === "agy" ? "#c084fc" : p === "dim" ? "#10b981" : p === "codex" ? "#10b981" : p === "workbuddy-ai" ? "#06b6d4" : p === "deepseek" ? "#3b82f6" : p === "kiro" ? "#8b5cf6" : p === "grok" ? "#e2e8f0" : p === "openrouter" ? "#f59e0b" : "#64748b");
+    const pDisplayName = (p === "antigravity" || p === "agy" ? "Antigravity (Gemini & Claude)" : p === "dim" ? "dim" : p === "grok" ? "Grok (SuperGrok)" : g.name);
+
+    return `
+      <div class="mp-quota-card" data-provider="${escAttr(p)}">
+        <div class="mp-quota-head">
+          <div class="mp-quota-provider" style="color:${provCol};">
+            ${quotaProvIcon(primary.icon, provIcon)} <span>${escHtml(pDisplayName)}</span>
+          </div>
+          ${hasSec ? `
+            <button class="mp-expand-btn" data-target="mp-sec-${escAttr(p)}" type="button">
+              ${escHtml(t("mp_expand_accounts", { n: secondaries.length }))}
+            </button>
+          ` : ""}
+        </div>
+        <div class="mp-primary-account">
+          ${renderAccountRow(primary, p)}
+        </div>
+        ${hasSec ? `
+          <div class="mp-secondary-accounts" id="mp-sec-${escAttr(p)}" hidden>
+            ${secondaries.map(sec => renderAccountRow(sec, p, true)).join("")}
+          </div>
+        ` : ""}
+      </div>
+    `;
+  }).join("");
+
+  container.innerHTML = cardsHtml;
+}
+
+async function loadMagpieUsage(period = "today", force = false) {
+  if (BOOT.static && BOOT.magpieUsage) {
+    if (period === "today") return BOOT.magpieUsage;
+    return { ok: false, static: true, calls: 0, cost: 0, agents: [], models: [], series: [] };
+  }
+  if (!force && magpieUsageCache[period]) {
+    return magpieUsageCache[period];
+  }
+  try {
+    const r = await tlGet(`/api/magpie/usage?period=${encodeURIComponent(period)}`);
+    if (r) {
+      magpieUsageCache[period] = r;
+      return r;
+    }
+  } catch (e) {
+    console.warn("loadMagpieUsage error:", e);
+  }
+  return magpieUsageCache[period] || { ok: false, calls: 0, cost: 0, agents: [], models: [], series: [] };
 }
 
 function renderMagpieUsage(d) {
   const el = $("agent-view-usage");
   if (!el || !d) return;
   curMagpieData = d;
-  if (!d.ok) {
-    for (const id of ["mp-kpis", "mp-timeline-chart", "mp-agents-list", "mp-models-list", "mp-accounts-grid"]) {
-      const target = $(id);
-      if (target) target.innerHTML = `<div class="gempty">${escHtml(t("a_fail", { e: "Magpie" }))}</div>`;
-    }
-    const fresh = $("mp-fresh-time");
-    if (fresh) fresh.textContent = "—";
-    return;
+
+  const kpisEl = $("mp-kpis");
+  if (kpisEl) {
+    const totalCalls = d.calls || 0;
+    const estCost = fmtCost(d.cost);
+    const totalTokens = (d.input || 0) + (d.output || 0) + (d.reasoning || 0) + (d.cache_read || 0);
+    const inTokens = d.input || 0;
+    const cacheTokens = d.cache_read || 0;
+    const cacheHit = (inTokens + cacheTokens > 0)
+      ? ((cacheTokens / (inTokens + cacheTokens)) * 100).toFixed(1) + "%"
+      : "—";
+    const avgTtft = (d.timed && d.timed > 0)
+      ? fmtLatency(d.ttft_ms / d.timed)
+      : "—";
+
+    kpisEl.innerHTML = `
+      <div class="agent-kpi-card mp-kpi-card">
+        <div class="agent-kpi-val mp-kpi-val" style="color:var(--c-blue);">${totalCalls.toLocaleString()}</div>
+        <div class="agent-kpi-lbl">${escHtml(t("mp_kpi_calls"))}</div>
+        <div class="mp-kpi-sub">${d.errors ? `<span style="color:var(--c-red);">${d.errors} ${escHtml(t("mp_errors"))}</span>` : `<span style="color:var(--c-green);">100% OK</span>`}</div>
+      </div>
+      <div class="agent-kpi-card mp-kpi-card">
+        <div class="agent-kpi-val mp-kpi-val" style="color:var(--c-green);">${estCost}</div>
+        <div class="agent-kpi-lbl">${escHtml(t("mp_kpi_cost"))}</div>
+        <div class="mp-kpi-sub">${d.unpriced ? `${d.unpriced} unpriced` : "USD"}</div>
+      </div>
+      <div class="agent-kpi-card mp-kpi-card">
+        <div class="agent-kpi-val mp-kpi-val">${fmtTokens(totalTokens)}</div>
+        <div class="agent-kpi-lbl">${escHtml(t("mp_kpi_tokens"))}</div>
+        <div class="mp-kpi-sub" title="${escAttr(t("mp_tokens_sub", { inp: fmtTokens(d.input), out: fmtTokens(d.output), rea: fmtTokens(d.reasoning), cac: fmtTokens(d.cache_read) }))}">
+          ↓${fmtTokens(d.input)} · ↑${fmtTokens(d.output)} · ⚡${fmtTokens(d.reasoning)}
+        </div>
+      </div>
+      <div class="agent-kpi-card mp-kpi-card">
+        <div class="agent-kpi-val mp-kpi-val" style="color:var(--c-violet);">${cacheHit}</div>
+        <div class="agent-kpi-lbl">${escHtml(t("mp_kpi_cache_hit"))}</div>
+        <div class="mp-kpi-sub">Hit ${fmtTokens(cacheTokens)}</div>
+      </div>
+      <div class="agent-kpi-card mp-kpi-card">
+        <div class="agent-kpi-val mp-kpi-val" style="color:var(--c-orange);">${avgTtft}</div>
+        <div class="agent-kpi-lbl">${escHtml(t("mp_kpi_ttft"))}</div>
+        <div class="mp-kpi-sub">${d.timed || 0} samples</div>
+      </div>
+    `;
   }
 
-  const kpisEl=$("mp-kpis");if(kpisEl)kpisEl.innerHTML=magpieKpisHtml(d);
-
+  const quotaGrid = $("mp-quota-grid");
+  if (quotaGrid) {
+    renderMagpieQuotas(d.quotas || [], quotaGrid);
+  }
 
   const trendTitle = $("mp-trend-title");
-  if (trendTitle) trendTitle.textContent = t("mp_spend_trend");
+  if (trendTitle) {
+    trendTitle.textContent = (d.period === "today") ? t("mp_trend_title") : t("mp_trend_title_days");
+  }
   const trendSub = $("mp-chart-summary");
   if (trendSub) {
     trendSub.textContent = `${(d.calls || 0).toLocaleString()} reqs · ${fmtCost(d.cost)}`;
   }
-  renderUsageTrend(d);
+  const chartEl = $("mp-timeline-chart");
+  if (chartEl) {
+    const series = d.series || [];
+    if (!series.length) {
+      chartEl.innerHTML = `<div class="gempty" style="width:100%;">${escHtml(t("mp_empty"))}</div>`;
+    } else {
+      const maxCalls = Math.max(1, ...series.map(s => s.calls || 0));
+      chartEl.innerHTML = series.map(s => {
+        const calls = s.calls || 0;
+        const pct = Math.max(calls > 0 ? 6 : 2, Math.round((calls / maxCalls) * 100));
+        const tip = `${s.label}: ${calls} calls · ${fmtCost(s.cost)} · ${fmtTokens((s.input||0) + (s.output||0))} tokens`;
+        const activeColor = calls > 0 ? "var(--ch-cpu)" : "rgba(128,128,128,.2)";
+        return `
+          <div class="mp-bar-col" title="${escHtml(tip)}">
+            <div class="mp-bar-fill" style="height:${pct}%;background:${activeColor};"></div>
+            <span class="mp-bar-label">${escHtml(s.label)}</span>
+          </div>
+        `;
+      }).join("");
+    }
+  }
 
   const agentsList = $("mp-agents-list");
   if (agentsList) {
@@ -6019,7 +6274,7 @@ function renderMagpieUsage(d) {
             <div class="mp-track">
               <div class="mp-track-fill" style="width:${pct}%;"></div>
             </div>
-            <div class="mp-item-header" style="font-size:var(--agent-font-meta);color:var(--text-dim);">
+            <div class="mp-item-header" style="font-size:11px;color:var(--text-dim);">
               <span>${fmtTokens(totalTokens)} tk (${fmtTokens(a.input)} in / ${fmtTokens(a.output)} out)</span>
               <span>${a.timed ? `TTFT ${fmtLatency(a.ttft_ms / a.timed)}` : ""} ${a.errors ? `· <span style="color:var(--c-red);">${a.errors} err</span>` : ""}</span>
             </div>
@@ -6052,7 +6307,7 @@ function renderMagpieUsage(d) {
             <div class="mp-track">
               <div class="mp-track-fill" style="width:${pct}%;background:var(--c-violet);"></div>
             </div>
-            <div class="mp-item-header" style="font-size:var(--agent-font-meta);color:var(--text-dim);">
+            <div class="mp-item-header" style="font-size:11px;color:var(--text-dim);">
               <span>${escHtml(m.sub || m.provider || "")}</span>
               <span>${fmtTokens(totalTokens)} tk · ${spd !== "—" ? spd : `TTFT ${fmtLatency(m.ttft_ms / (m.timed || 1))}`}</span>
             </div>
@@ -6091,7 +6346,7 @@ function renderMagpieUsage(d) {
   const freshEl = $("mp-fresh-time");
   if (freshEl && d.fetched_at) {
     const dateStr = new Date(d.fetched_at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    freshEl.textContent = `${d.stale ? "⚠ " : ""}Updated ${dateStr}`;
+    freshEl.textContent = `Updated ${dateStr}`;
   }
 }
 
@@ -6107,7 +6362,7 @@ async function refreshMagpieUsage(force = false) {
   if(curMagpiePeriod === requestedPeriod) renderMagpieUsage(d);
   if(curMagpiePeriod === requestedPeriod) {
     const quotas = BOOT.static ? (snapshot?.quotas || BOOT.homeQuotas || []) : (d?.quotas || []);
-    renderSpendQuotas(Array.isArray(quotas) ? quotas : []);
+    renderMagpieQuotas(Array.isArray(quotas) ? quotas : [], $("mp-quota-grid"));
   }
 }
 
