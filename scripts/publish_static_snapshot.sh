@@ -73,6 +73,13 @@ for name in sys.argv[3:]:
         text = json.dumps(redact(json.load(source)), ensure_ascii=False, separators=(',', ':'), allow_nan=False)
     if scan_for_secrets(text):
         raise SystemExit(f'[machine-publish] secret scan blocked {name}')
+    if name == 'machine.json':
+        # The public MCP/Skill catalog is closed-schema too: display names,
+        # short descriptions and counts only.
+        from svcdash.extension_snapshot import valid_snapshot as valid_extensions
+        catalog = json.loads(text).get('extensionCatalog')
+        if catalog is not None and not valid_extensions(catalog):
+            raise SystemExit('[machine-publish] extension catalog failed the closed-schema gate')
     if name == 'magpie.json':
         # Masking publishes aggregates only. Refuse the whole file unless every
         # masking key, identifier and value passes the closed-schema gate.

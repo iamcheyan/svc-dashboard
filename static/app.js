@@ -108,6 +108,7 @@ async function loadStaticMachineSnapshot(force = false) {
   if (!page || typeof page !== 'object') return null;
   Object.assign(BOOT, page);
   BOOT.chartData = Array.isArray(value.chartData) ? value.chartData : [];
+  BOOT.extensionCatalog = value.extensionCatalog && typeof value.extensionCatalog === 'object' ? value.extensionCatalog : null;
   BOOT.generatedAt = Number(value.generated_at) || 0;
   lastUpdatedTs = BOOT.generatedAt * 1000;
   const updated = $('updated');
@@ -9192,7 +9193,24 @@ function loadExtensions() {
 }
 
 let extensionSkillAgent = 'all';
-let extensionLibraryData = null;
+let extensionUsageWindow = '7';
+const extensionCatalogQuery = {mcp: '', skills: ''};
+let extensionUsageData = null;
+
+// Public catalog + real skill usage, read-only. The snapshot carries only
+// display names, short descriptions and aggregate counts; nothing here can
+// open a skill body, an MCP command or a project path.
+async function loadExtensionUsage(days) {
+  if (BOOT.static) {
+    const catalog = BOOT.extensionCatalog;
+    return catalog?.ok ? (catalog.skillUsage || {}) : {};
+  }
+  try {
+    const data = await tlGet('/api/magpie/native/sessions/overview?days=' + encodeURIComponent(days));
+    return data && typeof data === 'object' ? { [days]: { calls: data?.skills?.calls, count: data?.skills?.count, top: data?.skills?.top } } : {};
+  } catch (_) { return {}; }
+}
+
 async function loadExtensionLibrary(tab) {
   const view = $('extensions-view-' + tab);
   if (!view) return;
@@ -9200,7 +9218,8 @@ async function loadExtensionLibrary(tab) {
     const catalog = BOOT.extensionCatalog;
     const rows = catalog?.ok && Array.isArray(catalog[tab]) ? catalog[tab] : null;
     if (!rows) { view.innerHTML = `<p class="gempty">${escHtml(t('extensions_library_unavailable'))}</p>`; return; }
-    renderExtensionCatalog(view, tab, {rows, agents: catalog.agents || [], static: true});
+    extensionUsageData = catalog.skillUsage || {};
+    renderExtensionCatalog(view, tab, {rows, agents: catalog.agents || [], static: true, sampledAt: catalog.sampledAt, hidden: catalog.hidden?.[tab]});
     return;
   }
   view.innerHTML = `<p class="page-hint" role="status">${escHtml(t('a_loading'))}</p>`;
@@ -9213,18 +9232,54 @@ async function loadExtensionLibrary(tab) {
     }).finally(() => { extensionLibraryRequest = null; });
     const data = await extensionLibraryRequest;
     if (!data?.ok || !Array.isArray(data[tab])) throw new Error('Invalid library catalog');
-    extensionLibraryData = data;
-    renderExtensionCatalog(view, tab, {rows: data[tab], agents: data.agents || [], static: false});
+    if (tab === 'skills' && !extensionUsageData?.[extensionUsageWindow]) {
+      const usage = await loadExtensionUsage(extensionUsageWindow);
+      extensionUsageData = { ...(extensionUsageData || {}), ...usage };
+    }
+    renderExtensionCatalog(view, tab, {rows: data[tab], agents: data.agents || [], static: false, sampledAt: Math.floor(Date.now() / 1000)});
   } catch (_) {
     view.innerHTML = `<p class="gempty">${escHtml(t('extensions_library_unavailable'))}</p>`;
   }
 }
 
+function extensionUsageCard(tab, mode) {
+  if (tab !== 'skills') return '';
+  const usage = extensionUsageData || {};
+  const window = usage[extensionUsageWindow];
+  const names = new Set(mode.rows.map(row => row.name));
+  const calls = Number.isSafeInteger(window?.calls) && window.calls >= 0 ? window.calls : null;
+  const rows = (Array.isArray(window?.top) ? window.top : []).filter(row => names.has(row?.name) &&
+    Number.isSafeInteger(row.calls) && row.calls > 0 && row.calls <= calls &&
+    Number.isSafeInteger(row.sessions) && row.sessions >= 0 && row.sessions <= row.calls);
+  const head = `<div class="ext-usage-head"><div><h3 class="title-with-icon">${icon('spark', 15)} ${escHtml(t('extensions_usage_title'))}</h3>
+    <p class="page-hint">${escHtml(t('extensions_usage_hint'))}</p></div>
+    <div class="page-subnav ext-usage-window" role="group" aria-label="${escAttr(t('extensions_usage_window'))}">
+      ${['7', '30'].map(day => `<button type="button" class="page-subnav-btn${extensionUsageWindow === day ? ' active' : ''}" data-ext-window="${day}" aria-pressed="${extensionUsageWindow === day}">${escHtml(t(day === '7' ? 'mp_period_7d' : 'mp_period_30d'))}</button>`).join('')}
+    </div></div>`;
+  const total = calls === null ? '' : `<p class="page-hint">${escHtml(t('extensions_usage_total', {n: calls.toLocaleString(LOCALE_TAG)}))}</p>`;
+  if (!rows.length) return `<section class="ext-usage" data-ext-usage>${head}${total}<p class="page-hint">${escHtml(t(calls === null ? 'extensions_usage_unavailable' : 'extensions_usage_no_rank'))}</p></section>`;
+  const peak = Math.max(1, ...rows.map(row => Number(row.calls) || 0));
+  const list = rows.map(row => {
+    const share = Math.max(2, Math.round(100 * (Number(row.calls) || 0) / peak));
+    return `<li><span class="ext-usage-name" title="${escAttr(row.name)}">${escHtml(row.name)}</span>
+      <span class="ext-usage-track" aria-hidden="true"><i style="width:${share}%"></i></span>
+      <span class="ext-usage-num">${escHtml(t('extensions_usage_calls', {n: Number(row.calls).toLocaleString(LOCALE_TAG)}))}</span>
+      <span class="ext-usage-sess">${escHtml(t('extensions_usage_sessions', {n: Number(row.sessions).toLocaleString(LOCALE_TAG)}))}</span></li>`;
+  }).join('');
+  return `<section class="ext-usage" data-ext-usage>${head}<ol class="ext-usage-list">${list}</ol>${total}</section>`;
+}
+
 function renderExtensionCatalog(view, tab, mode) {
   const agentNames = new Map((mode.agents || []).map(agent => [agent.id, agent.name]));
   const agentChip = (id, label, count, active) =>
-    `<span class="chip${active ? ' active' : ''}" role="button" tabindex="0" data-ext-agent="${escAttr(id)}">${escHtml(label)} <span>${count}</span></span>`;
-  const visible = () => mode.rows.filter(row => tab !== 'skills' || extensionSkillAgent === 'all' || (row.agents || []).includes(extensionSkillAgent));
+    `<button type="button" class="chip${active ? ' active' : ''}" aria-pressed="${active}" data-ext-agent="${escAttr(id)}">${escHtml(label)} <span>${count}</span></button>`;
+  if (tab === 'skills' && !mode.rows.some(row => (row.agents || []).includes(extensionSkillAgent))) extensionSkillAgent = 'all';
+  const visible = () => {
+    const query = extensionCatalogQuery[tab].trim().toLocaleLowerCase(LOCALE_TAG);
+    return mode.rows.filter(row =>
+      (tab !== 'skills' || extensionSkillAgent === 'all' || (row.agents || []).includes(extensionSkillAgent)) &&
+      (!query || [row.name, row.description || ''].join(' ').toLocaleLowerCase(LOCALE_TAG).includes(query)));
+  };
   const chips = () => {
     if (tab !== 'skills' || !mode.agents.length) return '';
     const counts = new Map();
@@ -9232,28 +9287,66 @@ function renderExtensionCatalog(view, tab, mode) {
     const order = [...mode.agents].filter(agent => counts.has(agent.id)).sort((a, b) => (counts.get(b.id) - counts.get(a.id)) || a.name.localeCompare(b.name));
     return `<div class="filters ext-library-cats" role="group" aria-label="${escAttr(t('extensions_skill_category'))}">${agentChip('all', t('extensions_library_all'), mode.rows.length, extensionSkillAgent === 'all')}${order.map(agent => agentChip(agent.id, agent.name, counts.get(agent.id), extensionSkillAgent === agent.id)).join('')}</div>`;
   };
-  const body = () => {
-    const rows = visible();
-    const meta = !mode.static && tab === 'skills';
-    const list = rows.map(row => `<li class="ext-library-entry${mode.static ? ' ext-library-masked' : ''}"><div class="ext-library-title">
-      <strong>${escHtml(row.name)}</strong>${mode.static ? '' : `<span>${escHtml(t(row.managed ? 'extensions_library_managed' : 'extensions_library_found'))}</span>`}</div>
-      ${mode.static ? `<span class="ext-masked-line" aria-hidden="true"></span><span class="ext-masked-line short" aria-hidden="true"></span>` : ''}
-      ${!mode.static && row.description ? `<p>${escHtml(row.description)}</p>` : ''}
-      ${meta && (row.agents || []).length ? `<small>${(row.agents || []).slice(0, 6).map(agent => escHtml(agentNames.get(agent) || agent)).join(' · ')}${row.agents.length > 6 ? ` +${row.agents.length - 6}` : ''}</small>` : ''}
-      ${!mode.static && tab === 'mcp' ? `<small>${[row.transport?.toUpperCase(), t('extensions_library_agents', {n: row.agentCount}), row.missing && t('extensions_library_missing')].filter(Boolean).map(escHtml).join(' · ')}</small>` : ''}
-      ${!mode.static && tab === 'skills' && !(row.agents || []).length ? `<small>${escHtml(t('extensions_library_agents', {n: 0}))}</small>` : ''}
-    </li>`).join('') || `<li class="gempty">${escHtml(t('extensions_library_empty'))}</li>`;
-    return list;
+  const rowHtml = row => {
+    const agents = (row.agents || []).slice(0, 6).map(agent => agentNames.get(agent) || agent);
+    const extra = (row.agents || []).length - agents.length;
+    const meta = [
+      tab === 'mcp' && Number.isSafeInteger(row.agentCount) ? t('extensions_library_agents', {n: row.agentCount}) : '',
+      tab === 'skills' && agents.length ? agents.join(' · ') + (extra > 0 ? ` +${extra}` : '') : '',
+      tab === 'skills' && !agents.length ? t('extensions_library_agents', {n: 0}) : '',
+      !mode.static ? t(row.managed ? 'extensions_library_managed' : 'extensions_library_found') : '',
+    ].filter(Boolean);
+    return `<li class="ext-library-entry"><div class="ext-library-title"><strong>${escHtml(row.name)}</strong>${tab === 'mcp' && row.transport ? `<span class="ext-transport">${escHtml((row.transport || '').toUpperCase())}</span>` : ''}</div>
+      ${row.description ? `<p>${escHtml(row.description)}</p>` : ''}
+      ${meta.length ? `<small>${escHtml(meta.join(' · '))}</small>` : ''}</li>`;
   };
+  const stamp = Number.isSafeInteger(mode.sampledAt) && mode.sampledAt > 0
+    ? new Date(mode.sampledAt * 1000).toLocaleString(LOCALE_TAG) : '';
+  view.innerHTML = `${tab === 'skills' ? '<div data-ext-ranking></div>' : ''}
+    <div class="ext-catalog-tools">
+      <label class="ext-catalog-search"><input type="search" value="${escAttr(extensionCatalogQuery[tab])}" placeholder="${escAttr(t('extensions_library_search'))}" aria-label="${escAttr(t('extensions_library_search'))}" data-ext-search></label>
+      <p class="page-hint" role="status" data-ext-count></p>
+    </div>
+    ${mode.static && Number.isSafeInteger(mode.hidden) && mode.hidden > 0 ? `<p class="page-hint">${escHtml(t('extensions_catalog_hidden', {n:mode.hidden}))}</p>` : ''}
+    ${tab === 'mcp' ? `<p class="page-hint ext-catalog-note">${escHtml(t('extensions_mcp_note'))}</p>` : ''}
+    ${chips()}<ul class="ext-library-list"></ul>`;
+  const list = view.querySelector('.ext-library-list'), status = view.querySelector('[data-ext-count]');
   const draw = () => {
-    const count = visible().length;
-    view.innerHTML = `<p class="page-hint" role="status">${escHtml(t('extensions_library_count', {n: count}))}${mode.static ? ' · ' + escHtml(t('extensions_library_masked')) : ''}</p>${chips()}<ul class="ext-library-list">${body()}</ul>`;
-    view.querySelectorAll('[data-ext-agent]').forEach(chip => {
-      const pick = () => { extensionSkillAgent = chip.dataset.extAgent || 'all'; draw(); };
-      chip.addEventListener('click', pick);
-      chip.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
-    });
+    const rows = visible();
+    status.textContent = t('extensions_library_count', {n:rows.length}) + (stamp
+      ? ' · ' + t(mode.static ? 'extensions_catalog_static' : 'extensions_catalog_live', {time:stamp}) : '');
+    list.innerHTML = rows.map(rowHtml).join('') || `<li class="gempty">${escHtml(t('extensions_library_empty'))}</li>`;
   };
+  view.querySelector('[data-ext-search]').addEventListener('input', event => {
+    extensionCatalogQuery[tab] = event.target.value;
+    draw();
+  });
+  const filters = [...view.querySelectorAll('[data-ext-agent]')];
+  for (const chip of filters) chip.addEventListener('click', () => {
+    extensionSkillAgent = chip.dataset.extAgent;
+    for (const button of filters) {
+      button.classList.toggle('active', button === chip);
+      button.setAttribute('aria-pressed', String(button === chip));
+    }
+    draw();
+  });
+  const rank = view.querySelector('[data-ext-ranking]');
+  if (rank) {
+    const drawRank = () => { rank.innerHTML = extensionUsageCard(tab, mode); };
+    drawRank();
+    rank.addEventListener('click', async event => {
+      const next = event.target.closest('[data-ext-window]')?.dataset.extWindow;
+      if (!['7', '30'].includes(next)) return;
+      extensionUsageWindow = next;
+      if (!BOOT.static && !extensionUsageData?.[next]) {
+        const usage = await loadExtensionUsage(next);
+        extensionUsageData = {...extensionUsageData, ...usage};
+      }
+      const focused = rank.contains(document.activeElement);
+      drawRank();
+      if (focused) rank.querySelector(`[data-ext-window="${next}"]`)?.focus({preventScroll:true});
+    });
+  }
   draw();
 }
 

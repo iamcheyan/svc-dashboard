@@ -61,6 +61,10 @@ class MachineExportTest(unittest.TestCase):
         stack.enter_context(patch.object(export, '_wait_native_magpie_process', side_effect=lambda job, timeout: self.native()))
         stack.enter_context(patch('svcdash.magpie_native.public_home_quotas', return_value=[{'label': 'test'}]))
         stack.enter_context(patch('svcdash.masking_snapshot.collect', return_value={'sampledAt': 1796050000, 'periods': {}}))
+        self.catalog = stack.enter_context(patch('svcdash.extension_snapshot.collect', return_value={
+            'ok': True, 'sampledAt': 1796033821, 'agents': [], 'mcp': [], 'skills': [],
+            'hidden': {'mcp': 0, 'skills': 0}, 'skillUsage': {},
+        }))
 
     def test_recent_masking_rows_are_exported_only_from_fresh_projected_trace(self):
         snapshot = self.native.return_value
@@ -88,7 +92,11 @@ class MachineExportTest(unittest.TestCase):
         self.assertTrue(result['ok'])
         self.assertIsInstance(result['generated_at'], int)
         self.assertEqual(set(result['pages']), {'zh', 'en', 'ja'})
-        self.assertEqual(set(result), {'ok', 'generated_at', 'pages', 'chartData'})
+        self.assertEqual(set(result), {'ok', 'generated_at', 'pages', 'chartData', 'extensionCatalog'})
+        catalog = result['extensionCatalog']
+        self.assertTrue(catalog['ok'])
+        self.assertEqual(catalog, self.catalog.return_value)
+        self.assertNotIn('/home/', json.dumps(catalog))
         self.services.assert_called_once()
         self.repo_stats.assert_called_once_with(cached_only=True)
         for lang, page in result['pages'].items():

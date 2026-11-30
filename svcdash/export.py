@@ -15,6 +15,7 @@ from svcdash.config import DEFAULT_LANG
 from svcdash.i18n import LANG_KEYS
 from svcdash.tools import tools_conf
 from svcdash.extensions import public_inventory
+from svcdash import extension_snapshot
 from svcdash.pve import sanitize_pve_vms_for_public, sanitize_pve_vm_detail_for_public
 from svcdash import pve
 
@@ -277,6 +278,7 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
     except Exception:
         native_magpie_job = None
     masking_job = _start_bounded_call(__import__('svcdash.masking_snapshot', fromlist=['collect']).collect)
+    extension_job = _start_bounded_call(extension_snapshot.collect)
     _snapshot_progress("system and service collection")
     if sysdata is None:
         sysdata = {"cpu_usage": None}
@@ -475,6 +477,14 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
         "pages": machine_pages,
         "chartData": chart_data,
     }
+    try:
+        catalog = _wait_bounded_call(extension_job, max(0, 85 - (time.monotonic() - collection_started)))
+    except Exception:
+        catalog = None
+    if not extension_snapshot.valid_snapshot(catalog):
+        catalog = (previous_machine or {}).get('extensionCatalog')
+    if extension_snapshot.valid_snapshot(catalog):
+        machine_json['extensionCatalog'] = catalog
     machine_text = json.dumps(machine_json, ensure_ascii=False, separators=(",", ":"))
     # Mask personal identifiers that the privacy hook would flag
     user = os.environ.get("USER", "")
