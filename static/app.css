@@ -2239,7 +2239,10 @@ a.btn-agent-top {
 }
 
 .mp-quota-head { justify-content: space-between; }
-.mp-quota-provider { min-width: 0; font-size: 14px; font-weight: 600; color: var(--text-title); }
+.mp-quota-provider { min-width: 0; max-width: 100%; font-size: 14px; font-weight: 600; color: var(--text-title); }
+.mp-quota-provider > img,
+.mp-quota-provider > .mp-icon-generic { width: 17px; height: 17px; min-width: 17px; max-width: 17px; flex: 0 0 17px; object-fit: contain; }
+.mp-quota-provider-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mp-primary-account { min-width: 0; }
 .mp-account-row { display: flex; flex-direction: column; gap: 8px; }
 .mp-acc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
