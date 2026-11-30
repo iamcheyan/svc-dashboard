@@ -178,7 +178,7 @@ def _collect_pve_snapshot(now):
 
 
 def _machine_chart_history(limit=48):
-    """Append one new sample to cached chart; dedupe, sort, keep last 48 points."""
+    """Capture a contiguous run of real one-second samples for public replay."""
     state_dir = os.environ.get(
         "SVC_DASHBOARD_STATIC_STATE",
         os.path.expanduser("~/.cache/svc-dashboard-static"),
@@ -193,30 +193,28 @@ def _machine_chart_history(limit=48):
     except (OSError, ValueError):
         pass
 
-    # The first CPU delta may be unavailable; wait once and retry.
-    for attempt in range(2):
+    samples = []
+    # The first CPU reading may need a second sample to compute a delta.
+    for attempt in range(limit + 1):
         try:
             sample = sysinfo.sys_chart_info()
         except Exception:
             sample = None
         if sample and sample.get("cpu_usage") is not None:
             mem = sample.get("mem") or {}
-            history.append({
+            samples.append({
                 "t": int(time.time() * 1000), "load": (sample.get("loadavg") or [None])[0],
                 "cpu": sample["cpu_usage"], "mem": mem.get("percent"),
                 "swap": mem.get("swap_percent"),
             })
-            break
-        if attempt == 0:
+            if len(samples) == limit:
+                break
+        if attempt < limit:
             time.sleep(1)
 
-    # Dedupe by time, sort, keep last N
-    seen = {}
-    for row in history:
-        t = row.get("t")
-        if t is not None:
-            seen[t] = row
-    history = sorted(seen.values(), key=lambda r: r.get("t", 0))
+    # Keep the last usable recording if this run cannot fill one replay window.
+    if len(samples) > 24 or len(history) <= 24:
+        history = samples or history
     history = history[-limit:]
 
     # Write back
@@ -281,7 +279,7 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
     _snapshot_progress("system and service collection")
     if sysdata is None:
         sysdata = {"cpu_usage": None}
-    chart_data = _machine_chart_history()
+    chart_job = _start_bounded_call(_machine_chart_history)
     try:
         g_list = goals.scan_goals()
         g_completed = goals.parse_completed_goals(limit=60)
@@ -465,6 +463,11 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
                 for usage in (native_magpie or {}).get("usage", {}).values()
             ),
         }
+    try:
+        chart_data = _wait_bounded_call(chart_job, max(0, 70 - (time.monotonic() - collection_started)))
+    except Exception as exc:
+        _snapshot_progress(f"chart collection failed ({type(exc).__name__}); using previous recording")
+        chart_data = (previous_machine or {}).get("chartData", [])
     machine_json = {
         "ok": True,
         "generated_at": int(now),

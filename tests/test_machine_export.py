@@ -32,7 +32,7 @@ class MachineExportTest(unittest.TestCase):
         self.system = stack.enter_context(patch.object(export.sysinfo, 'sys_info', return_value={
             'cpu_usage': 2, 'test': self.synthetic_secret + ' ' + self.nas_path + ' ' + self.other_private_ip,
         }))
-        stack.enter_context(patch.object(export.sysinfo, 'sys_chart_info', return_value={'cpu_usage': 5}))
+        stack.enter_context(patch.object(export, '_machine_chart_history', return_value=[{'t': 1000, 'cpu': 5}]))
         stack.enter_context(patch.object(export.goals, 'scan_goals', return_value=[]))
         stack.enter_context(patch.object(export.goals, 'parse_completed_goals', return_value=[]))
         stack.enter_context(patch.object(export.goals, 'parse_watchdog_events', return_value=[{
@@ -141,15 +141,18 @@ class RepoCacheTest(unittest.TestCase):
 
 
 class ChartExportTest(unittest.TestCase):
-    def test_existing_cache_is_sorted_deduplicated_and_extended_after_one_sleep(self):
+    def test_captures_a_fresh_one_second_recording_and_retains_it_on_failure(self):
         with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {'SVC_DASHBOARD_STATIC_STATE': root}):
             path = Path(root) / 'chart.json'
-            path.write_text(json.dumps([{'t': n, 'cpu': 2} for n in range(50, 0, -1)] + [{'t': 50, 'cpu': 3}]))
-            with patch.object(export.sysinfo, 'sys_chart_info', side_effect=[{'cpu_usage': None}, {'cpu_usage': 7}]), \
-                 patch.object(export.time, 'time', return_value=1), patch.object(export.time, 'sleep') as sleep:
+            path.write_text(json.dumps([{'t': 1, 'cpu': 2}]))
+            readings = [{'cpu_usage': None}] + [{'cpu_usage': n} for n in range(48)]
+            with patch.object(export.sysinfo, 'sys_chart_info', side_effect=readings), \
+                 patch.object(export.time, 'time', side_effect=range(100, 148)), patch.object(export.time, 'sleep') as sleep:
                 history = export._machine_chart_history()
-            sleep.assert_called_once_with(1)
-            self.assertEqual([row['t'] for row in history], list(range(4, 51)) + [1000])
-            self.assertEqual(history[-2]['cpu'], 3)
-            self.assertEqual(history[-1]['cpu'], 7)
+            self.assertEqual(sleep.call_count, 48)
+            self.assertEqual([row['t'] for row in history], list(range(100000, 148000, 1000)))
+            self.assertEqual([row['cpu'] for row in history], list(range(48)))
             self.assertEqual(json.loads(path.read_text()), history)
+            with patch.object(export.sysinfo, 'sys_chart_info', return_value={'cpu_usage': None}), \
+                 patch.object(export.time, 'sleep'):
+                self.assertEqual(export._machine_chart_history(), history)
