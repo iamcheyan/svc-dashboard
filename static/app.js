@@ -6177,7 +6177,7 @@ function renderMagpieQuotas(quotas, container) {
   container.innerHTML = cardsHtml;
 }
 
-async function loadMagpieUsage(period = "today", force = false) {
+async function loadMagpieUsageLegacy(period = "today", force = false) {
   if (BOOT.static && BOOT.magpieUsage) {
     if (period === "today") return BOOT.magpieUsage;
     return { ok: false, static: true, calls: 0, cost: 0, agents: [], models: [], series: [] };
