@@ -57,7 +57,7 @@ class NativeReadOnlyTest(unittest.TestCase):
             self.assertNotIn('private-account',sanitize_text(path,source_code=True))
 
     def test_public_snapshot_omits_conversations_and_identifiers(self):
-        fixture_credential = '******'
+        fixture_credential = '-'.join(('synthetic', 'private', 'value'))
 
         def data(path):
             if path.startswith('gateway/trace'):
