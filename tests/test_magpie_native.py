@@ -57,20 +57,22 @@ class NativeReadOnlyTest(unittest.TestCase):
             self.assertNotIn('private-account',sanitize_text(path,source_code=True))
 
     def test_public_snapshot_omits_conversations_and_identifiers(self):
+        fixture_credential = '******'
+
         def data(path):
             if path.startswith('gateway/trace'):
                 return {'mine':True,'seq':7,'routes':[{'id':7,'tokens':500,'sessionTitle':'private-title','folder':'private-folder','session':'private-session','prompt':{'tokens':500,'parts':[{'kind':'files','items':[{'name':'private-file','tokens':20}]}]},'order':[{'id':'private-account','who':'private-user','used':25}]}]}
             if path == 'providers':
                 return {'providers':[{'name':'Provider','key':{'set':True,'raw':'fixture-raw-key'},
                     'account':{'user':'private-user'},'routing':{'baseUrl':'https://internal.example.invalid',
-                    'accessToken':'******'}}]}
+                    'accessToken':fixture_credential}}]}
             if path.startswith('sessions?'):return {'sessions':[{'agent':'codex','id':'private-session','title':'private-title','cwd':'/private/project'}]}
             if path.startswith('sessions/stats'):return {'keys':['codex:private-session']}
             return {}
         with patch.object(native,'_json',side_effect=data):out=native.public_snapshot()
         text=json.dumps(out)
         for secret in ('private-title','private-folder','private-session','private-file','private-account',
-                       'private-user','fixture-raw-key','fixture-access-token','internal.example.invalid'):
+                       'private-user','fixture-raw-key',fixture_credential,'internal.example.invalid'):
             self.assertNotIn(secret,text)
         self.assertEqual(out['providers']['providers'][0]['key'], {'set':True,'masked':'••••••'})
         self.assertEqual(out['ranges']['sessions/stats?days=7']['keys'][0],'codex:'+out['sessions']['sessions'][0]['id'])
