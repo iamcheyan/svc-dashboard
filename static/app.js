@@ -5924,6 +5924,54 @@ function bindTrendInteraction() {
     if (trendGeom && trendIndex < 0) trendShow(trendGeom.series.length - 1);
   });
 }
+function spendQuotaAccount(account) {
+  const localeMap = {zh:'zh-CN', en:'en-US', ja:'ja-JP'};
+  const locale = localeMap[BOOT.lang] || 'zh-CN';
+  const windows = (account.windows || []).map(window => {
+    const remaining = typeof window.remaining === 'number' ? window.remaining
+      : typeof window.used === 'number' ? 100 - window.used : null;
+    if (!Number.isFinite(remaining) || window.display === 'Unknown') return '';
+    const percent = Math.max(0, Math.min(100, remaining));
+    const label = window.name === '5 hours' ? t('mp_win_5h') : window.name === '7 days' ? t('mp_win_7d') : window.name;
+    const reset = Date.parse(window.resetsAt);
+    const resetLabel = Number.isFinite(reset) ? t('hp_quota_reset', {time:new Date(reset).toLocaleString(locale)}) : '';
+    return `<li><div class="hp-quota-row"><span>${escHtml(label || '\u2014')}</span><b>${escHtml(t('hp_quota_remaining',{n:percent.toLocaleString(locale,{maximumFractionDigits:1})}))}</b></div>
+      <div class="hp-quota-meter" aria-hidden="true"><i style="width:${percent}%" data-left="${percent <= 10 ? 'low' : percent <= 25 ? 'watch' : 'ok'}"></i></div>
+      <small>${[window.display, resetLabel].filter(Boolean).map(escHtml).join(' \u00b7 ')}</small></li>`;
+  }).join('');
+  const user = account.user ? (BOOT.static ? '\u2022\u2022\u2022\u2022\u2022\u2022' : account.user) : '';
+  const resetCount = account.resets?.count;
+  const resetExpiry = Date.parse(account.resets?.nextExpiry || account.resets?.until);
+  const resets = Number.isSafeInteger(resetCount) && resetCount > 0
+    ? `<p>${escHtml(t('hp_reset_cards',{n:resetCount}))}${Number.isFinite(resetExpiry) ? ' \u00b7 ' + escHtml(t('hp_reset_next_expiry',{time:new Date(resetExpiry).toLocaleString(locale)})) : ''}</p>` : '';
+  const balance = account.balance == null || account.balance === '' ? ''
+    : `<div class="hp-quota-hero"><span>${escHtml(t('mp_balance'))}</span><strong>${escHtml(account.balance)}</strong></div>`;
+  return `<div class="mp-spend-account">
+    ${user || account.plan ? `<div class="mp-spend-account-name">${user ? `<span class="pii">${escHtml(user)}</span>` : ''}${account.plan ? `<small>${escHtml(account.plan)}</small>` : ''}</div>` : ''}
+    ${balance}${windows ? `<ul class="hp-quota-windows">${windows}</ul>` : ''}${resets}
+    ${!balance && !windows && !resets ? `<p class="page-hint">${escHtml(t('hp_quota_unavailable'))}</p>` : ''}</div>`;
+}
+
+function renderSpendQuotas(accounts) {
+  const localeMap = {zh:'zh-CN', en:'en-US', ja:'ja-JP'};
+  const locale = localeMap[BOOT.lang] || 'zh-CN';
+  const grid = $("mp-quota-grid");
+  if (!grid) return;
+  const groups = new Map();
+  for (const row of accounts) {
+    if (!row?.provider) continue;
+    if (!groups.has(row.provider)) groups.set(row.provider, []);
+    groups.get(row.provider).push(row);
+  }
+  grid.innerHTML = groups.size ? [...groups].map(([provider, rows]) => {
+    const [primary, ...others] = rows;
+    const read = Date.parse(primary.readAt);
+    const readLabel = Number.isFinite(read) ? t('hp_quota_live',{time:new Date(read).toLocaleString(locale)}) : '';
+    return `<article class="mp-spend-quota-card"><div class="mp-spend-quota-head"><strong>${escHtml(primary.name || provider)}</strong>${readLabel ? `<small>${escHtml(readLabel)}</small>` : ''}</div>
+      ${spendQuotaAccount(primary)}${others.length ? `<details>${others.map(spendQuotaAccount).join('')}<summary>${escHtml(t('mp_expand_accounts',{n:others.length}))}</summary></details>` : ''}</article>`;
+  }).join('') : `<p class="gempty">${escHtml(t('hp_quota_unavailable'))}</p>`;
+}
+
 function renderMagpieUsage(d) {
   const el = $("agent-view-usage");
   if (!el || !d) return;
@@ -6053,8 +6101,14 @@ async function refreshMagpieUsage(force = false) {
   const kpis = $("mp-kpis");
   if(kpis && !kpis.children.length) kpis.innerHTML=`<div class="gempty mp-loading">${escHtml(t("a_loading"))}</div>`;
   const requestedPeriod = curMagpiePeriod;
-  const d = await loadMagpieUsage(requestedPeriod, force);
+  const dataPromise = loadMagpieUsage(requestedPeriod, force);
+  const snapshotPromise = BOOT.static ? loadStaticMagpieSnapshot(force) : Promise.resolve(null);
+  const [d, snapshot] = await Promise.all([dataPromise, snapshotPromise]);
   if(curMagpiePeriod === requestedPeriod) renderMagpieUsage(d);
+  if(curMagpiePeriod === requestedPeriod) {
+    const quotas = BOOT.static ? (snapshot?.quotas || BOOT.homeQuotas || []) : (d?.quotas || []);
+    renderSpendQuotas(Array.isArray(quotas) ? quotas : []);
+  }
 }
 
 async function loadMagpieRouting(force = false) {
