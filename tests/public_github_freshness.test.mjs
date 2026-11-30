@@ -43,7 +43,12 @@ const clockAndSnapshots = `(() => {
     chezmoiIssues:{ok:true, updated_at:stamp, items:[{title:'Sanitized task', excerpt:'Public summary', state:'OPEN'}]}
   });
   const usage = {ok:true, calls:42, cost:1.5, input:8000, output:1000, errors:2, series:[]};
-  const machine = n => ({ok:true, generated_at:stamp + n, chartData:Array.from({length:48}, (_,i) => ({
+  const machine = n => ({ok:true, generated_at:stamp + n, extensionCatalog:{ok:true, sampledAt:stamp,
+    agents:[{id:'pi',name:'Pi'}], hidden:{mcp:1,skills:2},
+    mcp:[{name:'github',description:'Repository tools',transport:'http',agentCount:3},{name:'playwright',description:'Browser testing',transport:'stdio',agentCount:2}],
+    skills:[{name:'dogfood',description:'Web application QA',agents:['pi']},{name:'magpie-quota',description:'Review allowance',agents:[]}],
+    skillUsage:{'7':{calls:11,top:[{name:'dogfood',calls:7,sessions:3}]},'30':{calls:35,top:[{name:'dogfood',calls:21,sessions:6}]}},
+  }, chartData:Array.from({length:48}, (_,i) => ({
     t:(stamp - 48 + i)*1000, cpu:12 + i, load:(12 + i)/10, mem:37, swap:2
   })), pages:{en:{
     apiData:{ok:true, updated:stamp + n, services:[]},
@@ -326,10 +331,20 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
         assert.deepEqual(await evaluate('fx.errors'), [], route);
         assert.equal(await evaluate(`!!document.querySelector('#btn-refresh-quota, [data-provider-switch], #pr-nudge')`), false, route);
         if (route === 'extensions') {
-          for (const tab of ['mcp', 'skills']) {
-            await evaluate(`document.querySelector('[data-ext-tab=${tab}]').click()`);
-            assert.equal(await evaluate(`document.querySelector('#extensions-view-${tab} .gempty')?.offsetWidth > 0`), true, tab);
-          }
+          await clickVisible('[data-ext-tab=mcp]');
+          assert.equal(await evaluate(`document.querySelectorAll('#extensions-view-mcp .ext-library-entry').length`), 2);
+          assert.match(await evaluate(`document.querySelector('#extensions-view-mcp').innerText`), /Names and details for 1 more/);
+          assert.equal(await evaluate(`document.querySelectorAll('#extensions-view-mcp .ext-usage-list li').length`), 0);
+          assert.equal(await evaluate(`(() => { const input = document.querySelector('#extensions-view-mcp input'); input.focus(); input.value = 'browser'; input.dispatchEvent(new Event('input')); return document.activeElement === input && document.querySelectorAll('#extensions-view-mcp .ext-library-entry').length === 1; })()`), true);
+          assert.equal(await fits(), true, 'MCP');
+          await clickVisible('[data-ext-tab=skills]');
+          assert.equal(await evaluate(`document.querySelectorAll('#extensions-view-skills .ext-library-entry').length`), 2);
+          assert.match(await evaluate(`document.querySelector('.ext-usage-list').innerText`), /dogfood\s+7 calls\s+3 sessions/);
+          await clickVisible('[data-ext-window="30"]');
+          assert.match(await evaluate(`document.querySelector('.ext-usage-list').innerText`), /21 calls\s+6 sessions/);
+          await clickVisible('[data-ext-agent=pi]');
+          assert.equal(await evaluate(`document.querySelectorAll('#extensions-view-skills .ext-library-entry').length`), 1);
+          assert.equal(await fits(), true, 'Skills');
         }
         await capture(`${width}-${route.split('&').at(-1).replace('=', '-')}`);
       }
