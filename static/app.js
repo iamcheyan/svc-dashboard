@@ -3061,7 +3061,7 @@ async function renderOverview(apiData) {
   const d = BOOT.static ? BOOT.goalsData : await fetchGoalsData();
   const goals = (d && d.goals) || [];
   const events = (d && d.events) || [];
-  if (!BOOT.static) loadRecentRepositories(events);
+  if (!BOOT.static) loadRecentRepositories();
   const alerts = goalAlerts(goals).filter(a => !ignoredSet().has(a.key));
   const nRun = goals.filter(g => g.light === "active" || g.light === "retry").length;
   const nBad = goals.filter(g => g.light === "paused" || g.light === "lost" || g.stalled).length;
@@ -3363,31 +3363,14 @@ function renderRecentRepositories(data) {
   }).join('') : `<li class="gempty">${escHtml(t(data?.ok ? 'act_no_recent_repositories' : 'act_recent_repositories_unavailable'))}</li>`;
 }
 
-function loadRecentRepositories(fallbackEvents = []) {
-  if (recentRepositoryRequest || Date.now() - recentRepositoryCheckedAt < 15 * 60_000) return;
-  const url = `https://api.github.com~/repos?type=owner&sort=pushed&direction=desc&per_page=100`;
-  recentRepositoryRequest = fetch(url, {
-    credentials: 'omit',
-    cache: 'no-store',
-    headers: {Accept: 'application/vnd.github+json'},
-    signal: AbortSignal.timeout(8000),
-  }).then(async response => {
-    if (!response.ok) throw new Error(`GitHub API returned ${response.status}`);
-    const rows = await response.json();
-    if (!Array.isArray(rows)) throw new Error('Invalid GitHub repository response');
-    renderRecentRepositories({
-      ok: true,
-      repositories: rows.filter(repo => repo?.private === false && typeof repo.name === 'string' &&
-        typeof repo.pushed_at === 'string' && Number.isFinite(Date.parse(repo.pushed_at)))
-        .map(({name, full_name, pushed_at, html_url, description, language}) =>
-          ({name, full_name, pushed_at, html_url, description: description || '', language}))
+function loadRecentRepositories() {
+  if (recentRepositoryRequest || Date.now() - recentRepositoryCheckedAt < 60_000) return;
+  recentRepositoryRequest = tlGet('/api/github/repositories')
+    .then(renderRecentRepositories, () => renderRecentRepositories(null))
+    .finally(() => {
+      recentRepositoryCheckedAt = Date.now();
+      recentRepositoryRequest = null;
     });
-  }).catch(() => {
-    renderSnapshotRepositories(Array.isArray(fallbackEvents) ? fallbackEvents : []);
-  }).finally(() => {
-    recentRepositoryCheckedAt = Date.now();
-    recentRepositoryRequest = null;
-  });
 }
 
 function renderSnapshotRepositories(events) {
