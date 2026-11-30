@@ -1500,12 +1500,15 @@ async function load(alsoSys) {
   refreshInFlight = (async () => {
     try {
       if (BOOT.static) {
+        const previousChart = BOOT.chartData;
         await loadStaticMachineSnapshot(!!alsoSys);
         if (BOOT.apiData && BOOT.apiData.ok !== false) applyApiData(BOOT.apiData);
         if (BOOT.sysData) renderSys(BOOT.sysData);
         if (BOOT.vmsData) renderVms(BOOT.vmsData);
         if (curVmDetailId) openVmDetail(curVmDetailId);
+        if (BOOT.chartData !== previousChart) staticChartOffset = null;
         drawChart();
+        syncStaticChartReplay();
         refreshHomeUsage(true);
         if (BOOT.generatedAt) {
           lastUpdatedTs = BOOT.generatedAt * 1000;
@@ -7758,21 +7761,26 @@ let chartDrawState = null;
 let chartHoverIndex = -1;
 let chartPointerClientX = 0;
 let chartPointerFrame = 0;
-let staticChartOffset = 0;
+let staticChartOffset = null;
 let chartReplayTimer = null;
 const chartReplayMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 function syncStaticChartReplay() {
-  if (BOOT.static && chartVisible && !document.hidden && !chartReplayMotionQuery.matches && chartData().length > chartWin) {
+  if (BOOT.static && chartVisible && !document.hidden && !chartReplayMotionQuery.matches && chartData().length > 1) {
     if (!chartReplayTimer) {
       chartReplayTimer = setInterval(() => {
-        const maxOffset = chartData().length - chartWin;
-        staticChartOffset = staticChartOffset >= maxOffset ? 0 : staticChartOffset + 1;
+        const count = chartData().length;
+        const lastOffset = count <= chartWin ? count - 1 : count - chartWin;
+        staticChartOffset = staticChartOffset === null || staticChartOffset >= lastOffset ? 0 : staticChartOffset + 1;
         drawChart();
       }, 1000);
     }
   } else if (chartReplayTimer) {
     clearInterval(chartReplayTimer);
     chartReplayTimer = null;
+  }
+  if (BOOT.static && chartReplayMotionQuery.matches && staticChartOffset !== null) {
+    staticChartOffset = null;
+    drawChart();
   }
 }
 let chartVisible = false;
@@ -7878,14 +7886,17 @@ function drawChart(now = performance.now()) {
   if (emptyEl) emptyEl.style.display = "none";
   if (winEl) winEl.textContent = t("chart_win", { n: Math.min(chartWin, all.length) });
 
-  const maxStaticOffset = Math.max(0, all.length - chartWin);
-  if (staticChartOffset > maxStaticOffset) staticChartOffset = 0;
-  const data = all.length === 1 ? [all[0], all[0]]
-    : BOOT.static ? all.slice(staticChartOffset, staticChartOffset + chartWin) : all.slice(-chartWin);
-  const maxL = Math.max(2, ...data.map(d => d.load || 0));
-  // 采样点不足时从右侧向前排布，防止少量点生硬拉伸横跨整屏
-  const step = (w - 24) / Math.max(chartWin - 1, 1);
-  const X = i => (w - 12) - (data.length - 1 - i) * step;
+  const shortReplay = BOOT.static && all.length <= chartWin;
+  const maxOffset = Math.max(0, all.length - chartWin);
+  const offset = Math.min(staticChartOffset ?? maxOffset, maxOffset);
+  const data = shortReplay ? all.slice(0, (staticChartOffset ?? all.length - 1) + 1)
+    : BOOT.static ? all.slice(offset, offset + chartWin)
+    : all.length === 1 ? [all[0], all[0]] : all.slice(-chartWin);
+  // Short public histories share one scale and keep each point at the same position during replay.
+  const maxL = Math.max(2, ...(shortReplay ? all : data).map(d => d.load || 0));
+  const span = shortReplay ? all.length : chartWin;
+  const step = (w - 24) / Math.max(span - 1, 1);
+  const X = shortReplay && span > 1 ? i => 12 + i * step : i => (w - 12) - (data.length - 1 - i) * step;
   // 主题色从 CSS 变量读取(getComputedStyle), 明暗主题切换即跟随
   const cs = getComputedStyle(document.documentElement);
   const cssVar = (n) => cs.getPropertyValue(n).trim();
@@ -8013,7 +8024,7 @@ if (chart) {
     const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX,
                          e.touches[0].clientY - e.touches[1].clientY);
     const win = Math.round(Math.max(4, Math.min(24, pinch.win * pinch.d / d)));
-    if (win !== chartWin) { chartWin = win; drawChart(); }
+    if (win !== chartWin) { chartWin = win; staticChartOffset = null; drawChart(); }
   }, { passive: false });
   chart.addEventListener("touchend", () => { if (pinch) { pinch = null; haptic(8); } }, { passive: true });
 }

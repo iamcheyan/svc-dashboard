@@ -40,7 +40,9 @@ const clockAndSnapshots = `(() => {
     chezmoiIssues:{ok:true, updated_at:stamp, items:[{title:'Sanitized task', excerpt:'Public summary', state:'OPEN'}]}
   });
   const usage = {ok:true, calls:42, cost:1.5, input:8000, output:1000, errors:2, series:[]};
-  const machine = n => ({ok:true, generated_at:stamp + n, chartData:[], pages:{en:{
+  const machine = n => ({ok:true, generated_at:stamp + n, chartData:[12, 25, 18].map((cpu,i) => ({
+    t:(stamp - 3 + i)*1000, cpu, load:cpu/10, mem:37, swap:2
+  })), pages:{en:{
     apiData:{ok:true, updated:stamp + n, services:[]},
     sysData:{cpu_usage:21 + n, mem:{percent:37}, disk:{percent:44}, sampled_at:stamp + n},
     homeQuotas:[{name:'Example quota', provider:'demo', windows:[{name:'Daily', remaining:71}]}],
@@ -164,6 +166,12 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
     await evaluate(`fx.machinePayload=fx.machine(2); document.querySelector('#mobile-public-refresh').click()`);
     await until(() => evaluate(`document.querySelector('#sysbar').innerText.includes('23.0%')`));
     assert.equal(await evaluate('fx.reads'), 1); // The unchanged GitHub ref skips a second JSON download.
+    await evaluate(`document.querySelector('#chart').scrollIntoView({block:'center'})`);
+    await until(() => evaluate(`chartDrawState?.data.length === 1`));
+    await until(() => evaluate(`chartDrawState?.data.length === 2`));
+    await send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+    await until(() => evaluate(`chartReplayTimer === null && chartDrawState?.data.length === 3`));
+    await send('Emulation.setEmulatedMedia', {features:[]});
     for (const [host, section] of [['#hp-activity-log','activity'], ['#hp-pr','pullrequests'], ['#hp-github','githubContributions']]) {
       assert.equal(await evaluate(`document.querySelector('${host}').innerText.includes(fx.expects('${section}', 1))`), true, host);
     }
