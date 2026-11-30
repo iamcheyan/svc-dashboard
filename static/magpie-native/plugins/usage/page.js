@@ -4732,7 +4732,7 @@ usageTicks();
 if (mode === "window" && params.get("view") === "usage") {
   // An explicit destination takes precedence over the remembered tab.
   const tab = params.get("tab");
-  if (tab === "requests" || tab === "usage") usageTab = tab;
+  if (USAGE_TABS.some(([id]) => id === tab)) usageTab = tab;
   // a total in the menu bar opens the Overview at its period
   const per = params.get("period");
   if (PERIODS.some(([id]) => id === per)) period = per;
