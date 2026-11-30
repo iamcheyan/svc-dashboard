@@ -36,7 +36,10 @@ const clockAndSnapshots = `(() => {
     pullrequests:{ok:true, updated_at:stamp - 700 + n, items:[{private:false, repo:'example-owner/demo', number:1,
       title:'Browser PR '+n, category:'ready', state:'OPEN', createdAt:new Date((stamp-900)*1000).toISOString(),
       url:'https://github.com/example-owner/demo/pull/1'}]},
-    githubContributions:{ok:true, updated_at:stamp - 800 + n, weeks:[], projectCommits:[], totalContributions:n},
+    githubContributions:{ok:true, updated_at:stamp - 800 + n, weeks:[], projectCommits:[
+      {repo:'example-owner/demo',date:new Date((stamp-900)*1000).toISOString(),commits:5},
+      {repo:'example-owner/other',date:new Date((stamp-900)*1000).toISOString(),commits:3}
+    ], totalContributions:n},
     chezmoiIssues:{ok:true, updated_at:stamp, items:[{title:'Sanitized task', excerpt:'Public summary', state:'OPEN'}]}
   });
   const usage = {ok:true, calls:42, cost:1.5, input:8000, output:1000, errors:2, series:[]};
@@ -142,6 +145,33 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
       assert.equal(result.exceptionDetails, undefined, JSON.stringify(result.exceptionDetails));
       return result.result.value;
     };
+    const clickVisible = async selector => {
+      const target = JSON.stringify(selector);
+      await evaluate(`document.querySelector(${target}).scrollIntoView({block:'center',behavior:'instant'})`);
+      const point = await until(() => evaluate(`(() => {
+        const el=document.querySelector(${target}), r=el.getBoundingClientRect();
+        const x=r.x+r.width/2, y=r.y+r.height/2;
+        return el.contains(document.elementFromPoint(x,y)) && {x,y};
+      })()`));
+      for (const type of ['mousePressed','mouseReleased']) {
+        await send('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
+      }
+    };
+    const checkPieDialogs = async () => {
+      for (const kind of ['pushes','commits','prs']) {
+        const trigger = `[data-repo-share=${kind}]`;
+        await clickVisible(trigger);
+        await until(() => evaluate(`document.querySelector('#repo-share-dialog:modal')?.offsetWidth && document.querySelector('#repo-share-chart .repo-share-wedge')`));
+        if (kind === 'commits') {
+          const selector = '#repo-share-legend [data-share-index="1"]';
+          await evaluate(`window.pieControl=document.querySelector('${selector}'); pieControl.focus()`);
+          await clickVisible(selector);
+          assert.equal(await evaluate(`pieControl.isConnected && document.activeElement===pieControl && pieControl.getAttribute('aria-pressed')==='true'`), true);
+        }
+        await clickVisible('#repo-share-close');
+        await until(() => evaluate(`!document.querySelector('#repo-share-dialog').open && document.activeElement.matches('${trigger}')`));
+      }
+    };
     await send('Page.enable');
     await send('Network.enable');
     await send('Network.setCacheDisabled', {cacheDisabled:true});
@@ -187,6 +217,7 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
     for (const [host, section] of [['#hp-activity-log','activity'], ['#hp-pr','pullrequests'], ['#hp-github','githubContributions']]) {
       assert.equal(await evaluate(`document.querySelector('${host}').innerText.includes(fx.expects('${section}', 1))`), true, host);
     }
+    await checkPieDialogs();
     await evaluate(`location.hash = 'cat=activity&tab=feed'`);
     await until(() => evaluate(`document.querySelector('#activity-body').innerText.includes('Push 1')`));
     await evaluate(`fx.payload = fx.build(2); fx.advance(121000);`);
@@ -247,6 +278,7 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
     await until(() => evaluate(`document.querySelector('#hp-pr-body').innerText.includes('Browser PR 2')`));
     await sleep(320);
     await capture('mobile-overview');
+    await checkPieDialogs();
     await evaluate(`document.querySelector('main').scrollTop=250; document.querySelector('#tabbar [data-p="4"]').click()`);
     await until(() => evaluate(`document.querySelector('#extensions-nodes').innerText.includes('Snapshot node')`));
     assert.equal(await evaluate(`document.querySelector('#extensions-page').hidden`), false);

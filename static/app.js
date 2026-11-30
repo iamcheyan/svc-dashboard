@@ -2168,19 +2168,32 @@ function renderRepoShareChart(activeIndex = 0) {
   });
   chart.setAttribute('aria-label',t(repoShareSource === 'commits' ? 'repo_share_commit_total' : repoShareSource === 'prs' ? 'repo_share_pr_total' : 'repo_share_total',{count:total}));
   chart.innerHTML=wedges.join('');
-  detail.innerHTML=`<strong>${escHtml(rows[activeIndex].repo)}</strong><span>${escHtml(t(selectedKey,{count:rows[activeIndex].count,percent:rows[activeIndex].percent.toFixed(1)}))}</span>`;
-  legend.innerHTML=rows.map((row,index)=>`<li><button type="button" class="repo-share-legend-button${index===activeIndex?' active':''}" data-share-index="${index}" aria-pressed="${index===activeIndex}"><i style="--repo-share-color:${colors[index%colors.length]}" aria-hidden="true"></i><span>${escHtml(row.repo)}</span><b>${row.count}</b><small>${row.percent.toFixed(1)}%</small></button></li>`).join('');
-  const select=index=>{if(!Number.isInteger(index)||!rows[index])return;renderRepoShareChart(index);};
-  chart.querySelectorAll('[data-share-index]').forEach(path=>{
-    path.addEventListener('pointerenter',()=>select(Number(path.dataset.shareIndex)));
-    path.addEventListener('focus',()=>select(Number(path.dataset.shareIndex)));
-    path.addEventListener('click',()=>select(Number(path.dataset.shareIndex)));
-  });
-  legend.querySelectorAll('[data-share-index]').forEach(button=>{
-    button.addEventListener('pointerenter',()=>select(Number(button.dataset.shareIndex)));
-    button.addEventListener('focus',()=>select(Number(button.dataset.shareIndex)));
-    button.addEventListener('click',()=>select(Number(button.dataset.shareIndex)));
-  });
+  legend.innerHTML=rows.map((row,index)=>`<li><button type="button" class="repo-share-legend-button" data-share-index="${index}"><i style="--repo-share-color:${colors[index%colors.length]}" aria-hidden="true"></i><span>${escHtml(row.repo)}</span><b>${row.count}</b><small>${row.percent.toFixed(1)}%</small></button></li>`).join('');
+  const controls = [...chart.querySelectorAll('[data-share-index]'), ...legend.querySelectorAll('[data-share-index]')];
+  const select = index => {
+    const row = rows[index];
+    detail.innerHTML = `<strong>${escHtml(row.repo)}</strong><span>${escHtml(t(selectedKey,{count:row.count,percent:row.percent.toFixed(1)}))}</span>`;
+    for (const control of controls) {
+      const active = Number(control.dataset.shareIndex) === index;
+      control.classList.toggle('active', active);
+      control.setAttribute('aria-pressed', String(active));
+    }
+  };
+  select(activeIndex);
+  for (const control of controls) {
+    const activate = () => select(Number(control.dataset.shareIndex));
+    control.addEventListener('pointerenter', activate);
+    control.addEventListener('focus', activate);
+    control.addEventListener('click', activate);
+    if (control instanceof SVGElement) {
+      control.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        event.stopPropagation();
+        activate();
+      });
+    }
+  }
 }
 
 function bindRepoShareDialog() {
@@ -2213,7 +2226,11 @@ function bindRepoShareDialog() {
     });
   });
   $('repo-share-close')?.addEventListener('click',close);
-  dialog.addEventListener('click',event=>{if(event.target===dialog)close();});
+  dialog.addEventListener('click', event => {
+    if (event.target !== dialog) return;
+    const {left, right, top, bottom} = dialog.getBoundingClientRect();
+    if (event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom) close();
+  });
   dialog.addEventListener('close',()=>document.querySelector(`.hp-repo-share-trigger[data-repo-share="${repoShareSource}"]`)?.focus());
 }
 
