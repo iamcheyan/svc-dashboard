@@ -10538,10 +10538,30 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
   #hp-workbench .hp-side-col { align-self:stretch; }
 }
 @media (min-width:769px) {
-  header { column-gap:8px; }
-  #catbar { gap:8px; }
+  body > header {
+    display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
+    grid-template-areas:"identity navigation tools";
+    column-gap:12px; padding-inline:24px;
+  }
+  .header-identity, .header-tools { display:flex; align-items:center; gap:8px; min-width:0; }
+  .header-identity { grid-area:identity; }
+  .header-tools { grid-area:tools; justify-self:end; }
+  .header-identity :is(h1,.h-host) { min-width:0; }
+  .header-identity :is(.h-home-link,.h-conn) { flex:none; }
+  .header-identity .h-hostname { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  #catbar { grid-area:navigation; justify-self:center; gap:8px; }
+  #catbar .cat { white-space:nowrap; }
   header :is(.lang-trigger,.h-login-btn) { padding:0 5px; }
   header :is(.theme-toggle,#refresh) { width:32px; min-width:32px; }
+}
+@media (min-width:1025px) {
+  body > header { padding-inline:32px; }
+}
+@media (min-width:769px) and (max-width:900px) {
+  body > header {
+    grid-template-columns:minmax(0,1fr) auto;
+    grid-template-areas:"identity tools" "navigation navigation";
+  }
 }
 @media (max-width:700px) {
   #hp-github .gh-months span { font-size:9px; }
@@ -11038,6 +11058,7 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
     position: relative; display: grid; grid-template-columns: minmax(0, 1fr) repeat(4, auto);
     gap: 14px 4px; align-items: center; flex: none; padding: calc(12px + env(safe-area-inset-top, 0px)) 0 18px;
   }
+  header :is(.header-identity,.header-tools) { display: contents; }
   header h1 { grid-row: 1; grid-column: 1; overflow: visible; }
   header h1 .h-home-link {
     display: inline-flex; width: max-content; max-width: 100%; min-height: 44px; padding-inline: 10px;

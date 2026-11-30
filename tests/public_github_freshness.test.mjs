@@ -163,6 +163,17 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
     assert.equal(await evaluate(`document.querySelector('#hp-quota-list').innerText.includes('Example quota')`), true);
     assert.equal(await evaluate(`document.documentElement.classList.contains('is-readonly')`), true);
     assert.deepEqual(await evaluate(`[...document.querySelectorAll('#catbar .cat')].map(b=>b.dataset.cat)`), ['home','activity','agent','usage','extensions']);
+    const headerAligned = narrow => evaluate(`(() => {
+      const [identity, nav, tools, panel] = ['.header-identity', '#catbar', '.header-tools', '#hp-workbench']
+        .map(selector => document.querySelector(selector).getBoundingClientRect());
+      return Math.abs(nav.left + nav.right - document.documentElement.clientWidth) < 2 &&
+        Math.abs(identity.left - panel.left) < 2 && Math.abs(tools.right - panel.right) < 2 &&
+        (${narrow} ? nav.top >= Math.max(identity.bottom, tools.bottom) : identity.right <= nav.left && nav.right <= tools.left);
+    })()`);
+    assert.equal(await headerAligned(false), true);
+    await send('Emulation.setDeviceMetricsOverride', {width:800,height:900,mobile:false,deviceScaleFactor:1});
+    assert.equal(await headerAligned(true), true);
+    await send('Emulation.setDeviceMetricsOverride', {width:1440,height:900,mobile:false,deviceScaleFactor:1});
     await evaluate(`fx.machinePayload=fx.machine(2); document.querySelector('#mobile-public-refresh').click()`);
     await until(() => evaluate(`document.querySelector('#sysbar').innerText.includes('23.0%')`));
     assert.equal(await evaluate('fx.reads'), 1); // The unchanged GitHub ref skips a second JSON download.
