@@ -2213,61 +2213,100 @@ a.btn-agent-top {
   margin-bottom: 14px;
 }
 
-.mp-spend-quota-card {
-  background: var(--bg-card, rgba(255,255,255,.025));
-  border: 1px solid var(--border-faint);
-  border-radius: 10px;
+.mp-quota-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 350px), 1fr));
+  gap: 12px;
+}
+
+.mp-quota-card {
+  min-width: 0;
   padding: 13px 14px;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  min-width: 0;
+  border: 1px solid var(--border-faint);
+  border-radius: 10px;
+  background: var(--bg-card, rgba(255,255,255,.025));
 }
 
-.mp-spend-quota-head {
+.mp-quota-head,
+.mp-quota-provider,
+.mp-win-top {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  align-items: center;
   gap: 8px;
 }
 
-.mp-spend-quota-head strong {
-  font: 600 14px system-ui, -apple-system, sans-serif;
+.mp-quota-head { justify-content: space-between; }
+.mp-quota-provider { min-width: 0; font-size: 14px; font-weight: 600; color: var(--text-title); }
+.mp-primary-account { min-width: 0; }
+.mp-account-row { display: flex; flex-direction: column; gap: 8px; }
+.mp-acc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mp-acc-email { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 11px; color: var(--text-soft); }
+.mp-acc-plan { flex: none; font-size: 10.5px; color: var(--text-dim); }
+.mp-expand-btn { border: 0; padding: 3px 7px; border-radius: 5px; background: transparent; color: var(--text-soft); font-size: 11px; cursor: pointer; }
+.mp-expand-btn:hover { background: var(--bg-hover); color: var(--text-title); }
+.mp-secondary-accounts { display: grid; gap: 10px; padding-top: 10px; border-top: 1px solid var(--border-soft); }
+.mp-win-container { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px; }
+.mp-win-col { min-width: 0; }
+.mp-win-top { justify-content: space-between; gap: 6px; }
+.mp-win-name { font-size: 11px; color: var(--text-soft); }
+.mp-win-val { font-size: 10.5px; color: var(--text-title); text-align: right; }
+.mp-win-meta { display: grid; gap: 2px; margin-top: 4px; font-size: 10px; color: var(--text-dim); }
+.mp-quota-multiplier {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border: 1px solid color-mix(in srgb, var(--ch-cpu) 32%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ch-cpu) 12%, transparent);
   color: var(--text-title);
-}
-
-.mp-spend-quota-head small {
-  font-size: 11px;
-  color: var(--text-soft);
+  font-size: 10px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
   white-space: nowrap;
 }
 
-.mp-spend-account {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
-.mp-spend-account-name {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
-.mp-spend-account-name .pii {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
-  color: var(--text-soft);
-  white-space: nowrap;
+.mp-win-track {
+  height: 9px;
+  margin: 4px 0 3px;
+  border-radius: 999px;
+  background: var(--bg-hover);
   overflow: hidden;
-  text-overflow: ellipsis;
+  position: relative;
 }
 
-.mp-spend-account-name small {
-  font-size: 11px;
-  color: var(--text-dim);
+.mp-win-fill {
+  display: block;
+  position: relative;
+  height: 100%;
+  min-width: 2px;
+  overflow: hidden;
+  border-radius: inherit;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--c-green) 78%, white), var(--c-green));
+  transition: width 0.35s ease;
+}
+.mp-win-fill.warn { background: linear-gradient(180deg, color-mix(in srgb, var(--c-warn) 78%, white), var(--c-warn)); }
+.mp-win-fill.low { background: linear-gradient(180deg, color-mix(in srgb, var(--c-red) 78%, white), var(--c-red)); }
+.mp-liquid-wave {
+  position: absolute;
+  left: -35%;
+  top: -5px;
+  width: 170%;
+  height: 9px;
+  border-radius: 48%;
+  background: color-mix(in srgb, var(--text-title) 46%, transparent);
+  box-shadow: 0 0 4px color-mix(in srgb, var(--text-title) 24%, transparent);
+  transform: translateX(0) scaleY(.72);
+  animation: mp-liquid-drift 3.8s ease-in-out infinite alternate;
+}
+@keyframes mp-liquid-drift {
+  to { transform: translateX(12%) scaleY(.8); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mp-liquid-wave { animation: none; }
 }
 
 .mp-quota-grid {

@@ -5585,8 +5585,9 @@ function rtMatch(a, f) {
   return true;
 }
 
-let curAgentTab = BOOT.static ? "runtimes" : "routing";
+let curAgentTab = "routing";
 let curMagpiePeriod = "today";
+let curQuotaMode = "remain";
 let curAccountMasked = true;
 let curMagpieData = null;
 let curMagpieRoutingData = null;
@@ -5924,6 +5925,28 @@ function bindTrendInteraction() {
     if (trendGeom && trendIndex < 0) trendShow(trendGeom.series.length - 1);
   });
 }
+function renderSparkline(points) {
+  if (!points || points.length < 2) {
+    return `
+      <svg class="mp-sparkline-svg" viewBox="0 0 200 24" preserveAspectRatio="none">
+        <line x1="0" y1="18" x2="200" y2="18" stroke="rgba(255,255,255,0.06)" stroke-width="1" />
+        <line x1="0" y1="12" x2="200" y2="12" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="3,3" opacity="0.6" />
+      </svg>
+    `;
+  }
+  const values = points.map(p => Number(p.amount) || 0);
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const range = (max - min) || 1;
+  const W = 200, H = 24, padY = 3;
+  const polyPoints = points.map((p, i) => {
+    const x = Math.round((i / (points.length - 1)) * W);
+    const y = Math.round(H - padY - ((p.amount - min) / range) * (H - padY * 2));
+    return `${x},${y}`;
+  }).join(" ");
+  return `<svg class="mp-sparkline-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><line x1="0" y1="${H-1}" x2="${W}" y2="${H-1}" stroke="rgba(255,255,255,0.06)" stroke-width="1" /><polyline fill="none" stroke="#38bdf8" stroke-width="1.8" points="${polyPoints}" /></svg>`;
+}
+
 function renderAccountRow(acc, provider, isSec = false) {
   const isMaskedCls = curAccountMasked ? "is-masked" : "";
   const userDisp = acc.user || (acc.balance ? "" : "API key");
@@ -6008,7 +6031,7 @@ function renderAccountRow(acc, provider, isSec = false) {
                 <span class="mp-win-val ${fillCls}">${escHtml(valText)}</span>
               </div>
               <div class="mp-win-track">
-                <div class="mp-win-fill ${fillCls}" style="width:${Math.max(2, Math.min(100, barPct))}%;"></div>
+                <div class="mp-win-fill ${fillCls}" style="width:${Math.max(2, Math.min(100, barPct))}%"><i class="mp-liquid-wave" aria-hidden="true"></i></div>
               </div>
               ${metaHtml ? `<div class="mp-win-meta">${metaHtml}</div>` : ""}
             </div>
@@ -6120,11 +6143,18 @@ function renderMagpieQuotas(quotas, container) {
     const provCol = (p === "antigravity" || p === "agy" ? "#c084fc" : p === "dim" ? "#10b981" : p === "codex" ? "#10b981" : p === "workbuddy-ai" ? "#06b6d4" : p === "deepseek" ? "#3b82f6" : p === "kiro" ? "#8b5cf6" : p === "grok" ? "#e2e8f0" : p === "openrouter" ? "#f59e0b" : "#64748b");
     const pDisplayName = (p === "antigravity" || p === "agy" ? "Antigravity (Gemini & Claude)" : p === "dim" ? "dim" : p === "grok" ? "Grok (SuperGrok)" : g.name);
 
+    // Show a real multiplier when the provider supplies one; otherwise use its plan tier.
+    const planLabel = String(primary.plan || '');
+    const multiplier = planLabel.match(/\b(\d+)\s*(?:x\b|×(?=\s|$))/i)?.[1];
+    const badgeLabel = multiplier ? `${multiplier}×` : planLabel;
+    const multiplierBadge = badgeLabel ? `<span class="mp-quota-multiplier" title="${escAttr(planLabel)}">${escHtml(badgeLabel)}</span>` : '';
+
     return `
       <div class="mp-quota-card" data-provider="${escAttr(p)}">
         <div class="mp-quota-head">
           <div class="mp-quota-provider" style="color:${provCol};">
-            ${quotaProvIcon(primary.icon, provIcon)} <span>${escHtml(pDisplayName)}</span>
+            ${renderProviderIcon(primary.icon, pDisplayName[0] || '')} <span>${escHtml(pDisplayName)}</span>
+            ${multiplierBadge}
           </div>
           ${hasSec ? `
             <button class="mp-expand-btn" data-target="mp-sec-${escAttr(p)}" type="button">
@@ -7070,15 +7100,7 @@ async function refreshAgentsPage() {
     await refreshMagpieRouting(true);
     return;
   }
-  if (curAgentTab === "providers") {
-    await refreshMagpieProviders(true);
-    return;
-  }
-  try { renderRuntimes(await loadRuntimes(true)); }
-  catch (e) {
-    const cont = $("agent-cards-container");
-    if (cont) cont.innerHTML = esHtml("cpu", t("a_fail", { e: escHtml(e.message) }));
-  }
+  await refreshMagpieRouting(true);
 }
 
 function setupMagpieLinks() {
@@ -7099,7 +7121,6 @@ function bindAgentSubnav() {
       refreshButton.disabled=true;
       refreshButton.classList.add("loading");
       try {
-        if(curAgentTab==='runtimes' && !BOOT.static) await tlPost("/api/runtimes",{agent:"",action:"quota"});
         await refreshAgentsPage();
       } catch(e) { uiNotice(t("a_fail",{e:e.message})); }
       finally { refreshButton.disabled=false;refreshButton.classList.remove("loading"); }
@@ -7118,7 +7139,7 @@ function bindAgentSubnav() {
   }
   const tab = curAgentTab;
   subnav?.querySelectorAll("[data-atab]").forEach(btn => btn.classList.toggle("active", btn.dataset.atab === tab));
-  for (const view of ['runtimes', 'routing', 'providers', 'groups']) {
+  for (const view of ['routing', 'groups']) {
     const panel = $('agent-view-' + view);
     if (panel) panel.hidden = view !== tab;
   }
@@ -7146,6 +7167,22 @@ function bindMagpieUsageControls() {
     btnMask.classList.toggle("active", routingMaskAccounts);
     btnMask.addEventListener("click", () => {
       setGlobalAccountsMask(!routingMaskAccounts);
+    });
+  }
+
+  const quotaGrid = $("mp-quota-grid");
+  if (quotaGrid && !quotaGrid.dataset.expandBound) {
+    quotaGrid.dataset.expandBound = "1";
+    quotaGrid.addEventListener("click", e => {
+      const button = e.target.closest(".mp-expand-btn[data-target]");
+      if (!button) return;
+      const target = $(button.dataset.target);
+      if (!target) return;
+      target.hidden = !target.hidden;
+      const count = target.querySelectorAll(".mp-account-row").length;
+      button.textContent = target.hidden
+        ? t("mp_expand_accounts", {n:count})
+        : t("mp_collapse_accounts");
     });
   }
 
@@ -7400,12 +7437,6 @@ async function initAgentsPage() {
   if (BOOT.static && BOOT.magpieRouting) {
     try { renderMagpieRouting(BOOT.magpieRouting); } catch (e) {}
   }
-  if (BOOT.static && BOOT.magpieProviders) {
-    try { renderMagpieProviders(BOOT.magpieProviders); } catch (e) {}
-  }
-  if (!BOOT.static) {
-    loadMagpieProviders().catch(() => {});
-  }
   if (agentsInit) { refreshAgentsPage(); return; }
   agentsInit = true;
   if(curAgentTab === "magpie-usage") { ensureNativeMagpie("usage"); }
@@ -7413,15 +7444,8 @@ async function initAgentsPage() {
     refreshMagpieRouting().catch(() => {});
   } else if (curAgentTab === "usage") {
     refreshMagpieUsage().catch(() => {});
-  } else if (curAgentTab === "providers") {
-    refreshMagpieProviders().catch(() => {});
   } else {
-    const cards = $("agent-cards-container");
-    if (cards) cards.innerHTML = mobileSkelDiv(3);
-    try { renderRuntimes(await loadRuntimes()); }
-    catch (e) {
-      if (cards) cards.innerHTML = esHtml("cpu", t("a_fail", { e: escHtml(e.message) }));
-    }
+    refreshMagpieRouting().catch(() => {});
   }
 }
 let curAgentDetail = null;
@@ -8864,7 +8888,7 @@ function catFromHash() {
   const query=new URLSearchParams(location.hash.slice(1));
   if(c==="agent" && ["usage","magpie-usage"].includes(query.get("atab"))){curUsageTab=query.get("atab");c="usage";}
   if(c==='usage') { const utab=query.get('utab') || query.get('atab'); curUsageTab=utab==='usage'?'usage':'magpie-usage'; }
-  if(c==='agent') curAgentTab = ['routing','providers','runtimes','groups'].includes(query.get('atab')) ? query.get('atab') : BOOT.static ? 'runtimes' : 'routing';
+  if(c==='agent') curAgentTab = ['routing','groups'].includes(query.get('atab')) ? query.get('atab') : 'routing';
   if (c === 'svc') {
     const view = legacySvcView || query.get('view');
     svcView.tab = ['manage','network','cron','logs'].includes(view) ? view : 'svc';
