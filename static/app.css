@@ -2209,7 +2209,116 @@ a.btn-agent-top {
 }
 
 
-.mp-chart-card {
+.mp-spend-quotas {
+  margin-bottom: 14px;
+}
+
+.mp-spend-quota-card {
+  background: var(--bg-card, rgba(255,255,255,.025));
+  border: 1px solid var(--border-faint);
+  border-radius: 10px;
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mp-spend-quota-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mp-spend-quota-head strong {
+  font: 600 14px system-ui, -apple-system, sans-serif;
+  color: var(--text-title);
+}
+
+.mp-spend-quota-head small {
+  font-size: 11px;
+  color: var(--text-soft);
+  white-space: nowrap;
+}
+
+.mp-spend-account {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mp-spend-account-name {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.mp-spend-account-name .pii {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--text-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mp-spend-account-name small {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.mp-quota-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(350px, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+@media (max-width: 640px) {
+  .mp-quota-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.hp-quota-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  background: var(--bg-hover);
+  border-radius: 6px;
+  font-size: 12.5px;
+}
+
+.hp-quota-hero strong {
+  font: 650 14px/1.25 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--text-title);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  text-align: end;
+}
+
+.hp-quota-windows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hp-quota-windows small {
+  font-size: 10.5px;
+  color: var(--text-dim);
+  display: block;
+}
+
+#mp-quota-grid { margin-bottom: 14px; }
+
   background: var(--bg-card, rgba(255,255,255,.025));
   border: 1px solid var(--border-faint);
   border-radius: 10px;
