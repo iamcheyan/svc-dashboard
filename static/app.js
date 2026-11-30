@@ -6153,7 +6153,7 @@ function renderMagpieQuotas(quotas, container) {
       <div class="mp-quota-card" data-provider="${escAttr(p)}">
         <div class="mp-quota-head">
           <div class="mp-quota-provider" style="color:${provCol};">
-            ${renderProviderIcon(primary.icon, pDisplayName[0] || '')} <span>${escHtml(pDisplayName)}</span>
+            ${renderProviderIcon(primary.icon, pDisplayName[0] || '')} <span class="mp-quota-provider-name">${escHtml(pDisplayName)}</span>
             ${multiplierBadge}
           </div>
           ${hasSec ? `
