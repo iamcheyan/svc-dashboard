@@ -1,0 +1,12 @@
+[Unit]
+Description=Publish sanitized svc-dashboard machine snapshots
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+MemoryMax=512M
+CPUQuota=25%
+TimeoutStartSec=180
+WorkingDirectory=%h/development/svc-dashboard
+ExecStart=%h/development/svc-dashboard/scripts/publish_static_snapshot.sh

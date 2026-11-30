@@ -1,0 +1,544 @@
+#!/usr/bin/env python3
+"""Generate sanitized machine and Magpie JSON for the public dashboard."""
+import gzip
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+from svcdash import procscan, sysinfo, goals, repos, tasks, agents
+from svcdash.config import DEFAULT_LANG
+from svcdash.i18n import LANG_KEYS
+from svcdash.tools import tools_conf
+from svcdash.extensions import public_inventory
+from svcdash.pve import sanitize_pve_vms_for_public, sanitize_pve_vm_detail_for_public
+from svcdash import pve
+
+from svcdash.privacy import (
+    sanitize_services_for_public,
+    sanitize_tmux_for_public,
+    sanitize_tools_conf_for_public,
+    sanitize_public_payload,
+    deep_sanitize,
+    sanitize_runtimes_for_public,
+    red,
+)
+
+
+# Size budgets for public snapshot exports
+_MAGPIE_JSON_LIMIT = 8 * 1024 * 1024  # 8 MB max for magpie.json
+_MACHINE_JSON_LIMIT = 1.5 * 1024 * 1024  # 1.5 MB max for machine.json (after compression)
+_snapshot_started_at = 0.0
+
+
+def _snapshot_progress(stage):
+    if os.environ.get("SVC_SNAPSHOT_TIMING") == "1" and _snapshot_started_at:
+        print(f"[snapshot-timing] {stage}: {time.monotonic() - _snapshot_started_at:.1f}s", file=sys.stderr, flush=True)
+    print(f"[machine-publish] {stage}")
+
+
+def _start_bounded_call(function, *args, **kwargs):
+    """Start a daemon collector so independent local sources can overlap."""
+    done = threading.Event()
+    result = []
+    def invoke():
+        try:
+            result.append((True, function(*args, **kwargs)))
+        except BaseException as exc:
+            result.append((False, exc))
+        finally:
+            done.set()
+    threading.Thread(target=invoke, name="svc-snapshot-collector", daemon=True).start()
+    return done, result
+
+
+def _wait_bounded_call(job, timeout):
+    done, result = job
+    if not done.wait(max(0, timeout)):
+        raise TimeoutError("snapshot source exceeded its collection budget")
+    ok, value = result[0]
+    if not ok:
+        raise value
+    return value
+
+
+def _collect_runtime_snapshot():
+    from svcdash.runtimes import scan_runtimes, inspect_agent_detail, refresh_quota, quota_snapshot
+    refresh_quota()
+    deadline = time.monotonic() + 20
+    while quota_snapshot().get("running") and time.monotonic() < deadline:
+        time.sleep(0.25)
+    return scan_runtimes(), inspect_agent_detail
+
+
+def _start_native_magpie_process():
+    fd, path = tempfile.mkstemp(prefix="svc-magpie-snapshot-", suffix=".json")
+    os.close(fd)
+    os.unlink(path)
+    code = "import json,sys; from svcdash.magpie_native import public_snapshot; value=public_snapshot(); open(sys.argv[1],'w',encoding='utf-8').write(json.dumps(value,ensure_ascii=False,separators=(',',':')))"
+    process = subprocess.Popen([sys.executable, "-c", code, path], cwd=os.path.dirname(os.path.dirname(__file__)),
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=None if os.environ.get("SVC_SNAPSHOT_TIMING") == "1" else subprocess.DEVNULL,
+                               close_fds=True)
+    return process, path
+
+
+def _wait_native_magpie_process(job, timeout):
+    process, path = job
+    try:
+        try:
+            status = process.wait(timeout=max(0, timeout))
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            raise TimeoutError("Magpie snapshot exceeded its collection budget")
+        if status != 0:
+            raise RuntimeError("Magpie snapshot collector failed")
+        with open(path, encoding="utf-8") as fp:
+            value = json.load(fp)
+        if not isinstance(value, dict):
+            raise ValueError("Magpie snapshot is invalid")
+        return value
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def _local_git_identity_markers():
+    markers = [os.environ.get("USER", ""), os.path.basename(os.path.expanduser("~")),
+               "svc-dashboard static publisher"]
+    markers.extend(value for value in os.environ.get("GIT_PRIVACY_DENYLIST", "").splitlines() if value)
+    for scope in ("--global", "--local"):
+        for key in ("user.name", "user.email"):
+            result = subprocess.run(["git", "config", scope, "--get", key],
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            if result.returncode == 0:
+                markers.append(result.stdout.strip())
+    return tuple(dict.fromkeys(value for value in markers if len(value) >= 3))
+
+
+def _mask_local_identities(value, identities, lang):
+    if isinstance(value, dict):
+        return {key: _mask_local_identities(item, identities, lang) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_mask_local_identities(item, identities, lang) for item in value]
+    if isinstance(value, str) and any(identity.casefold() in value.casefold() for identity in identities):
+        return red("content", lang)
+    return value
+
+
+def _magpie_summary_from_native(snapshot):
+    usage = snapshot.get("usage") or {}
+    trace = snapshot.get("trace") or {}
+    groups = snapshot.get("groups") or {}
+    def period_data(period):
+        value = usage.get(period) or usage.get("last:24h")
+        if not isinstance(value, dict):
+            return {"ok": False}
+        return dict(value, ok=value.get("ok", True))
+    return {
+        "usage": {period: period_data(period) for period in ("today", "7d", "30d", "all")},
+
+        "routing": {"ok": True, "routes": trace.get("routes", []), "totals": trace.get("totals", {}),
+                    "groups": groups.get("groups", []), "pools": groups.get("pools", []),
+                    "fetched_at": trace.get("time")},
+        "providers": snapshot.get("providers") or {"ok": False, "providers": [], "presets": {}},
+    }
+
+
+def _collect_pve_snapshot(now):
+    raw_vms = pve.get_pve_vms(force=True)
+    clean_vms = {lg: sanitize_pve_vms_for_public(raw_vms, lg) for lg in LANG_KEYS}
+    clean_details = {}
+    for vm in (raw_vms.get("vms") or []):
+        vmid = str(vm.get("vmid"))
+        detail = pve.get_pve_vm_detail(vmid, force=True)
+        hour = {"ok": bool(detail.get("ok")), "period": "hour", "rrd": detail.get("rrd", []), "updated": detail.get("updated", now)}
+        if detail.get("stale"):
+            hour["stale"] = True
+        history = {}
+        for entry in (hour, pve.get_pve_vm_history(vmid, "day", force=True),
+                      pve.get_pve_vm_history(vmid, "week", force=True)):
+            if entry.get("ok") and any(
+                any(value is not None for key, value in point.items() if key != "time")
+                for point in entry.get("rrd", [])
+            ):
+                history[entry["period"]] = entry
+        for lang in LANG_KEYS:
+            public_detail = sanitize_pve_vm_detail_for_public(detail, lang)
+            public_detail["history"] = history
+            clean_details.setdefault(lang, {})[vmid] = public_detail
+    return clean_vms, clean_details
+
+
+def _machine_chart_history(limit=48):
+    """Append one new sample to cached chart; dedupe, sort, keep last 48 points."""
+    state_dir = os.environ.get(
+        "SVC_DASHBOARD_STATIC_STATE",
+        os.path.expanduser("~/.cache/svc-dashboard-static"),
+    )
+    state_path = os.path.join(state_dir, "chart.json")
+    history = []
+    try:
+        with open(state_path, encoding="utf-8") as fp:
+            history = json.load(fp)
+        if not isinstance(history, list):
+            history = []
+    except (OSError, ValueError):
+        pass
+
+    # The first CPU delta may be unavailable; wait once and retry.
+    for attempt in range(2):
+        try:
+            sample = sysinfo.sys_chart_info()
+        except Exception:
+            sample = None
+        if sample and sample.get("cpu_usage") is not None:
+            mem = sample.get("mem") or {}
+            history.append({
+                "t": int(time.time() * 1000), "load": (sample.get("loadavg") or [None])[0],
+                "cpu": sample["cpu_usage"], "mem": mem.get("percent"),
+                "swap": mem.get("swap_percent"),
+            })
+            break
+        if attempt == 0:
+            time.sleep(1)
+
+    # Dedupe by time, sort, keep last N
+    seen = {}
+    for row in history:
+        t = row.get("t")
+        if t is not None:
+            seen[t] = row
+    history = sorted(seen.values(), key=lambda r: r.get("t", 0))
+    history = history[-limit:]
+
+    # Write back
+    try:
+        os.makedirs(state_dir, exist_ok=True)
+        tmp = state_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fp:
+            json.dump(history, fp, ensure_ascii=False, separators=(",", ":"))
+        os.replace(tmp, state_path)
+    except OSError:
+        pass
+    return history
+
+
+def _read_previous_json(dest_dir, filename, previous_data_dir=None):
+    """Read sanitized prior data from a seeded directory or persistent state cache."""
+    candidates = []
+    if previous_data_dir:
+        candidates.append(os.path.join(previous_data_dir, filename))
+    candidates.append(os.path.join(dest_dir, filename))
+    state_dir = os.environ.get(
+        "SVC_DASHBOARD_STATIC_STATE",
+        os.path.expanduser("~/.cache/svc-dashboard-static"),
+    )
+    candidates.append(os.path.join(state_dir, filename))
+    for path in candidates:
+        try:
+            with open(path, encoding="utf-8") as fp:
+                value = json.load(fp)
+            if isinstance(value, dict) and value.get("ok"):
+                return value
+        except (OSError, ValueError, TypeError):
+            continue
+    return None
+
+
+def export_machine_snapshot(dest_dir, previous_data_dir=None):
+    """Collect sanitized machine data, optionally seeded with previous JSON.
+
+    By default the previous sanitized snapshot is loaded from
+    SVC_DASHBOARD_STATIC_STATE.
+    """
+    global _snapshot_started_at
+    now = time.time()
+    collection_started = _snapshot_started_at = time.monotonic()
+    runtime_job = _start_bounded_call(_collect_runtime_snapshot)
+    pve_job = _start_bounded_call(_collect_pve_snapshot, now)
+    try:
+        sysdata = sysinfo.sys_info()
+    except Exception:
+        sysdata = None
+    try:
+        raw_services = procscan.gather(DEFAULT_LANG)
+    except Exception:
+        raw_services = None
+    if sysdata is None and raw_services is None:
+        raise RuntimeError("system and services collection both failed; cannot export")
+    try:
+        native_magpie_job = _start_native_magpie_process()
+    except Exception:
+        native_magpie_job = None
+    _snapshot_progress("system and service collection")
+    if sysdata is None:
+        sysdata = {"cpu_usage": None}
+    chart_data = _machine_chart_history()
+    try:
+        g_list = goals.scan_goals()
+        g_completed = goals.parse_completed_goals(limit=60)
+        g_wd = goals.parse_watchdog_events(limit=80)
+    except Exception:
+        g_list, g_completed, g_wd = [], [], []
+    _snapshot_progress("chart and goal collection")
+    try:
+        events = goals.merge_events(g_wd, g_completed, None, limit=100)
+        events = [e for e in events if e.get("kind") != "commit"]
+    except Exception:
+        events = []
+    try:
+        repos_data = repos.repo_stats(cached_only=True)
+    except Exception:
+        repos_data = {"repos": []}
+    try:
+        tasks_data = tasks.scan_tasks(DEFAULT_LANG)
+    except Exception:
+        tasks_data = []
+    try:
+        raw_tmux = agents.scan_tmux_full()
+    except Exception:
+        raw_tmux = {}
+    try:
+        _rt_raw, inspect_agent_detail = _wait_bounded_call(runtime_job, max(0, 8 - (time.monotonic() - collection_started)))
+        _snapshot_progress("runtime collection")
+    except Exception:
+        _rt_raw, inspect_agent_detail = {}, None
+    try:
+        clean_agent_details = {}
+        if _rt_raw.get("agents") and inspect_agent_detail:
+            for a in _rt_raw["agents"]:
+                aid = a.get("id")
+                if aid:
+                    for page_lang in LANG_KEYS:
+                        clean_agent_details.setdefault(page_lang, {})[aid] = inspect_agent_detail(
+                            aid, for_public=True, lang=page_lang)
+    except Exception:
+        clean_agent_details = {}
+    try:
+        raw_tl = tools_conf()
+        clean_tl = {lg: sanitize_tools_conf_for_public(raw_tl, lg) for lg in LANG_KEYS}
+    except Exception:
+        clean_tl = {lg: {} for lg in LANG_KEYS}
+    try:
+        clean_vms, clean_vms_detail = _wait_bounded_call(pve_job, max(0, 6 - (time.monotonic() - collection_started)))
+        _snapshot_progress("PVE collection")
+    except Exception:
+        clean_vms = {lg: {"ok": False, "vms": []} for lg in LANG_KEYS}
+        clean_vms_detail = {lg: {} for lg in LANG_KEYS}
+    magpie_ok = False
+    native_magpie = None
+    try:
+        if native_magpie_job is None:
+            raise RuntimeError("Magpie snapshot collector unavailable")
+        native_magpie = _wait_native_magpie_process(native_magpie_job, max(0, 95 - (time.monotonic() - collection_started)))
+        magpie_ok = isinstance(native_magpie, dict)
+        _snapshot_progress("Magpie native snapshot")
+    except Exception as exc:
+        _snapshot_progress(f"Magpie collection failed ({type(exc).__name__}); using cached fields")
+        try:
+            from svcdash.magpie import read_public_cache
+            native_magpie = read_public_cache("native") or {"trace": {"routes": []}, "groups": {"groups": []}, "usage": {}, "homeQuotas": []}
+        except Exception:
+            native_magpie = {"trace": {"routes": []}, "groups": {"groups": []}, "usage": {}, "homeQuotas": []}
+        if isinstance(native_magpie, dict):
+            native_magpie["stale"] = True
+    try:
+        from svcdash.magpie_native import public_home_quotas
+        _snapshot_progress("home quota projection")
+        home_quotas = (native_magpie or {}).get("homeQuotas")
+        if home_quotas is None:
+            home_quotas = public_home_quotas()
+    except Exception:
+        _snapshot_progress("home quota fallback")
+        group_preview = []
+        home_quotas = []
+    try:
+        extensions_inv = public_inventory()[1]
+    except (OSError, ValueError):
+        extensions_inv = {"ok": False}
+    raw_magpie_summary = _magpie_summary_from_native(native_magpie) if magpie_ok else None
+    _snapshot_progress("machine data assembly")
+    try:
+        from svcdash.magpie_native import public_group_preview
+        group_preview = public_group_preview(native_magpie or {})
+    except Exception:
+        group_preview = []
+    # Reuse the exporter’s previous sanitized fields when upstream refresh fails.
+    previous_machine = _read_previous_json(dest_dir, "machine.json", previous_data_dir)
+    previous_magpie = _read_previous_json(dest_dir, "magpie.json", previous_data_dir)
+    if not magpie_ok and previous_magpie:
+        native_magpie = previous_magpie.get("snapshot") or native_magpie
+        if isinstance(native_magpie, dict):
+            native_magpie["stale"] = True
+            home_quotas = native_magpie.get("homeQuotas", home_quotas)
+            group_preview = native_magpie.get("groupPreview", group_preview)
+    machine_pages = {}
+    repo_identity_markers = _local_git_identity_markers()
+    for lang in LANG_KEYS:
+        old_page = ((previous_machine or {}).get("pages") or {}).get(lang) or {}
+        if raw_services is None:
+            clean_services = old_page.get("apiData", {}).get("services", [])
+            api_data = dict(old_page["apiData"], stale=True) if old_page.get("apiData") else {"ok": False, "updated": now, "services": []}
+        else:
+            clean_services = sanitize_services_for_public(raw_services, lang)
+            api_data = {"updated": now, "services": clean_services}
+        if sysdata.get("cpu_usage") is None and old_page.get("sysData"):
+            clean_sysdata = dict(old_page["sysData"], stale=True)
+        else:
+            clean_sysdata = deep_sanitize(sysdata, mask_ips=True, mask_paths=True)
+        clean_tmux = sanitize_tmux_for_public(raw_tmux or {}, lang)
+        clean_runtimes = (sanitize_runtimes_for_public(_rt_raw, lang)) if _rt_raw else {}
+        public_goals = sanitize_public_payload(
+            {"goals": g_list, "completed": g_completed, "events": events},
+            lang
+        )
+        try:
+            from svcdash.magpie import (
+                sanitize_magpie_usage_for_public, sanitize_magpie_routing_for_public,
+                sanitize_magpie_providers_for_public,
+            )
+            if raw_magpie_summary is None:
+                raise RuntimeError("Magpie summary unavailable")
+            raw_usage = raw_magpie_summary["usage"]
+            clean_periods = {period: {lg: sanitize_magpie_usage_for_public(data, lg) for lg in LANG_KEYS}
+                             for period, data in raw_usage.items()}
+            clean_usage = clean_periods["today"]
+            clean_routing = {lg: sanitize_magpie_routing_for_public(raw_magpie_summary["routing"], lg) for lg in LANG_KEYS}
+            for routing in clean_routing.values():
+                if isinstance(routing.get("routes"), list) and len(routing["routes"]) > 100:
+                    routing["routes"] = sorted(routing["routes"], key=lambda row: row.get("seq", 0), reverse=True)[:100]
+            clean_providers = {lg: sanitize_magpie_providers_for_public(raw_magpie_summary["providers"], lg) for lg in LANG_KEYS}
+        except Exception:
+            clean_periods = clean_usage = clean_routing = clean_providers = {}
+        if not magpie_ok:
+            group_preview = old_page.get("magpieGroupPreview", group_preview)
+            home_quotas = old_page.get("homeQuotas", home_quotas)
+        if raw_magpie_summary is None:
+            periods_page = old_page.get("magpieUsagePeriods", {})
+            periods_page = {key: (dict(value, stale=True) if isinstance(value, dict) else value)
+                            for key, value in periods_page.items()}
+            usage_page = dict(old_page.get("magpieUsage", {}), stale=True) if isinstance(old_page.get("magpieUsage"), dict) else {"ok": False}
+            routing_page = dict(old_page.get("magpieRouting", {}), stale=True) if isinstance(old_page.get("magpieRouting"), dict) else {"ok": False}
+            providers_page = dict(old_page.get("magpieProviders", {}), stale=True) if isinstance(old_page.get("magpieProviders"), dict) else {"ok": False}
+        else:
+            periods_page = {period: data.get(lang, {}) for period, data in clean_periods.items()}
+            usage_page = clean_usage.get(lang, {}) if isinstance(clean_usage, dict) else {}
+            routing_page = clean_routing.get(lang, {}) if isinstance(clean_routing, dict) else {}
+            providers_page = clean_providers.get(lang, {}) if isinstance(clean_providers, dict) else {}
+        page_vms = clean_vms.get(lang, {})
+        page_vms_detail = clean_vms_detail.get(lang, {})
+        if page_vms.get("ok") is False and old_page.get("vmsData"):
+            page_vms = dict(old_page["vmsData"], stale=True)
+            page_vms_detail = old_page.get("vmsDetail", {})
+        machine_pages[lang] = {
+            "apiData": api_data,
+            "sysData": clean_sysdata,
+            "goalsData": public_goals,
+            "reposData": _mask_local_identities(
+                deep_sanitize(repos_data, mask_ips=True, mask_paths=True),
+                repo_identity_markers, lang),
+            "tasksData": sanitize_public_payload({"tasks": tasks_data}, lang),
+            "tmuxData": sanitize_public_payload(clean_tmux, lang),
+            "runtimesData": clean_runtimes,
+            "agentDetails": clean_agent_details.get(lang, {}),
+            "tl": clean_tl.get(lang, {}),
+            "vmsData": page_vms,
+            "vmsDetail": page_vms_detail,
+            "extensionsData": extensions_inv,
+            "homeQuotas": home_quotas,
+            "magpieUsagePeriods": periods_page,
+            "magpieUsage": usage_page,
+            "magpieRouting": routing_page,
+            "magpieProviders": providers_page,
+            "magpieGroupPreview": group_preview,
+            "magpieNativeHasRouting": bool((native_magpie or {}).get("trace", {}).get("routes")),
+            "magpieNativeHasUsage": any(
+                (usage or {}).get("calls") or (usage or {}).get("agents") or (usage or {}).get("models")
+                for usage in (native_magpie or {}).get("usage", {}).values()
+            ),
+        }
+    machine_json = {
+        "ok": True,
+        "generated_at": int(now),
+        "pages": machine_pages,
+        "chartData": chart_data,
+    }
+    machine_text = json.dumps(machine_json, ensure_ascii=False, separators=(",", ":"))
+    # Mask personal identifiers that the privacy hook would flag
+    user = os.environ.get("USER", "")
+    if user:
+        machine_text = re.sub(r'\b' + re.escape(user) + r'\b', "[user hidden]", machine_text, flags=re.I)
+    machine_text = re.sub(r'''(?i)/(?:data/)?NAS(?:/[^\s<>"']*)?''', "[NAS path hidden]", machine_text)
+    try:
+        json.loads(machine_text)
+    except ValueError as exc:
+        raise RuntimeError("privacy sanitization made machine.json invalid") from exc
+    machine_bytes = machine_text.encode("utf-8")
+    if len(gzip.compress(machine_bytes)) >= _MACHINE_JSON_LIMIT:
+        raise RuntimeError("machine.json exceeds 1.5 MB compressed size budget")
+    os.makedirs(dest_dir, exist_ok=True)
+    machine_path = os.path.join(dest_dir, "machine.json")
+    tmp = machine_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fp:
+        fp.write(machine_text)
+    os.replace(tmp, machine_path)
+    _snapshot_progress("machine JSON privacy and write")
+    state_dir = os.environ.get(
+        "SVC_DASHBOARD_STATIC_STATE",
+        os.path.expanduser("~/.cache/svc-dashboard-static"),
+    )
+    try:
+        os.makedirs(state_dir, exist_ok=True)
+        cache_tmp = os.path.join(state_dir, "machine.json.tmp")
+        with open(cache_tmp, "wb") as fp:
+            fp.write(machine_bytes)
+        os.replace(cache_tmp, os.path.join(state_dir, "machine.json"))
+    except OSError:
+        pass
+    if magpie_ok and native_magpie:
+        magpie_json = {"ok": True, "generated_at": int(now), "snapshot": native_magpie}
+        try:
+            magpie_json = deep_sanitize(magpie_json)
+            native_magpie = magpie_json["snapshot"]
+            magpie_text = json.dumps(magpie_json, ensure_ascii=False, separators=(",", ":"))
+            if len(magpie_text.encode("utf-8")) >= _MAGPIE_JSON_LIMIT:
+                for ledger in native_magpie.get("ledgers", {}).values():
+                    if isinstance(ledger, dict) and isinstance(ledger.get("rows"), list):
+                        rows = ledger["rows"]
+                        rows.sort(key=lambda row: row.get("time", 0), reverse=True)
+                        ledger["rows"] = rows[:100]
+                for keep in (50, 20, 10, 5, 1, 0):
+                    for ledger in native_magpie.get("ledgers", {}).values():
+                        if isinstance(ledger, dict) and isinstance(ledger.get("rows"), list):
+                            ledger["rows"] = ledger["rows"][:keep]
+                    magpie_json["snapshot"] = native_magpie
+                    magpie_text = json.dumps(magpie_json, ensure_ascii=False, separators=(",", ":"))
+                    if len(magpie_text.encode("utf-8")) < _MAGPIE_JSON_LIMIT:
+                        break
+                if len(magpie_text.encode("utf-8")) >= _MAGPIE_JSON_LIMIT:
+                    _snapshot_progress("Magpie JSON exceeds the publication size budget")
+                    return
+            magpie_path = os.path.join(dest_dir, "magpie.json")
+            tmp = magpie_path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fp:
+                fp.write(magpie_text)
+            os.replace(tmp, magpie_path)
+            try:
+                cache_tmp = os.path.join(state_dir, "magpie.json.tmp")
+                with open(cache_tmp, "w", encoding="utf-8") as fp:
+                    fp.write(magpie_text)
+                os.replace(cache_tmp, os.path.join(state_dir, "magpie.json"))
+            except OSError:
+                pass
+            _snapshot_progress("magpie JSON privacy and write")
+        except (OSError, TypeError, ValueError) as exc:
+            _snapshot_progress(f"Magpie JSON write failed ({type(exc).__name__})")
+    _snapshot_progress("export complete")

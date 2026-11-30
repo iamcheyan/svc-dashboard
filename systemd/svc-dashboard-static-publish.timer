@@ -1,0 +1,11 @@
+[Unit]
+Description=Publish svc-dashboard machine snapshots three times daily
+
+[Timer]
+OnCalendar=*-*-* 08,14,20:00:00
+RandomizedDelaySec=5min
+Persistent=false
+Unit=svc-dashboard-static-publish.service
+
+[Install]
+WantedBy=timers.target

@@ -311,10 +311,18 @@ def public_snapshot():
     private_fields={'title','transcript','prompts','messages','message','prompt','prompttext',
                     'firsttext','inputtext','outputtext','requesttext','responsetext',
                     'body','text','content','summary','excerpt','reply','conversation',
-                    'command','cmd','description','intent','error','systemprompt'}
+                    'command','cmd','description','intent','error','systemprompt',
+                    'headers','requestheaders','responseheaders','cookie','authorization',
+                    'url','baseurl','endpoint','proxy','accountname','accountemail',
+                    'callerkeyname','clientname','username','email','hostname','path','cwd',
+                    'apikey','accesstoken','refreshtoken','sessiontoken','token','password','privatekey'}
+    @lru_cache(maxsize=1024)
+    def private_field(key):
+        return re.sub(r'[^a-z0-9]', '', key.lower()) in private_fields
+
     def remove_private(value):
         if isinstance(value,dict):
-            return {key:(marker if str(key).lower() in private_fields and not isinstance(item,(int,float,bool))
+            return {key:(marker if private_field(str(key)) and not isinstance(item,(int,float,bool))
                          else remove_private(item)) for key,item in value.items()}
         if isinstance(value,list):return [remove_private(item) for item in value]
         return value
@@ -384,7 +392,8 @@ def public_snapshot():
     provs=read_or_saved('providers',(previous or {}).get('providers') or {'providers':[]})
     public_providers=[]
     for p in provs.get('providers') or []:
-        public={k:p[k] for k in ('id','name','icon','preset','off','unlisted','ready','exposed','models','routing','affinity') if k in p}
+        public={k:(clean(p[k],k) if k in {'models','routing','affinity'} else p[k])
+                for k in ('id','name','icon','preset','off','unlisted','ready','exposed','models','routing','affinity') if k in p}
         public['account']={'user':marker,'plan':(p.get('account') or {}).get('plan','')} if p.get('account') else None
         public['key']={'masked':'••••••','set':bool((p.get('key') or {}).get('set'))}
         public['agents']=[];public['keyList']=[]
