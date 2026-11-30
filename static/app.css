@@ -1186,6 +1186,32 @@
   .ext-library-title strong { color:var(--text-title); font-size:13px; }
   .ext-library-title span,.ext-library-entry small { color:var(--text-dim); font-size:11px; }
   .ext-library-entry p { margin:4px 0; color:var(--text-soft); font-size:12px; line-height:1.55; }
+  .ext-catalog-tools { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:8px 12px; margin-bottom:10px; }
+  .ext-catalog-tools .page-hint { margin:0; }
+  .ext-catalog-search { flex:1 1 240px; min-width:0; }
+  .ext-catalog-search input { box-sizing:border-box; width:100%; min-height:34px; padding:6px 10px; border:1px solid var(--border); border-radius:7px; background:var(--bg-input); color:var(--text-title); font:inherit; }
+  .ext-catalog-note { margin:0 0 10px; }
+  .ext-transport { padding:1px 6px; border:1px solid var(--border); border-radius:999px; letter-spacing:.04em; }
+  .ext-usage { margin:0 0 14px; padding:12px 14px; border:1px solid var(--border-soft); border-radius:var(--card-radius); background:var(--bg-panel); min-width:0; }
+  .ext-usage-head { display:flex; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; gap:8px 12px; margin-bottom:8px; }
+  .ext-usage-head h3 { margin:0 0 2px; font-size:13.5px; color:var(--text-title); }
+  .ext-usage-head .page-hint { margin:0; max-width:60ch; }
+  .ext-usage-window { width:auto; margin:0; }
+  .ext-usage-window .page-subnav-btn { min-height:30px; }
+  .ext-usage-list { list-style:none; margin:0; padding:0; display:grid; gap:6px; }
+  .ext-usage-list li { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(60px,1fr) auto auto; align-items:center; gap:10px; font-size:12px; }
+  .ext-usage-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text-title); }
+  .ext-usage-track { height:6px; border-radius:999px; background:var(--bg-hover); overflow:hidden; }
+  .ext-usage-track i { display:block; height:100%; border-radius:inherit; background:var(--ch-cpu); }
+  .ext-usage-num { color:var(--text-soft); font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .ext-usage-sess { color:var(--text-dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
+  @media (max-width:600px) {
+    .ext-usage-list li { grid-template-columns:minmax(0,1fr) auto; grid-template-areas:"name num" "track track" "sess sess"; gap:3px 8px; }
+    .ext-usage-name { grid-area:name; white-space:normal; overflow-wrap:anywhere; }
+    .ext-usage-num { grid-area:num; }
+    .ext-usage-track { grid-area:track; }
+    .ext-usage-sess { grid-area:sess; }
+  }
   #extensions-nodes { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:12px; }
   .ext-node { min-width:0; padding:12px; border:1px solid var(--border-soft); border-radius:var(--card-radius); background:var(--bg-panel); }
   .ext-node-head,.ext-tool { display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; }
