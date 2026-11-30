@@ -60,12 +60,12 @@ jobs:
           import json, os, pathlib, re, sys
           root = pathlib.Path(sys.argv[1])
           forbidden = {'apiData','sysData','pullrequests','githubContributions','runtimesData','magpieUsage'}
-          allowed = {'static','readonly','publicOnly','auto','lang','t','icons','iconFiles','redactRe','githubSnapshotUrl'}
+          allowed = {'static','readonly','publicOnly','auto','lang','t','icons','iconFiles','redactRe','githubSnapshotUrl','machineSnapshotUrl','magpieSnapshotUrl'}
           for page in root.glob('index*.html'):
               match = re.search(r'window\.__BOOT__=(.*?);</script>', page.read_text())
               if not match: raise SystemExit(f'missing BOOT in {page.name}')
               boot = json.loads(match.group(1))
-              if set(boot) != allowed or set(boot) & forbidden or boot.get('publicOnly') is not True:
+              if set(boot) != allowed or set(boot) & forbidden or boot.get('publicOnly') is not False:
                   raise SystemExit(f'invalid BOOT keys in {page.name}')
           for path in ('CNAME','.nojekyll','static/magpie-native/snapshot.js'):
               if not (root/path).is_file(): raise SystemExit(f'missing {path}')

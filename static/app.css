@@ -11000,6 +11000,13 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
 }
 /* Mobile app shell: one scroll surface, persistent navigation, and OS safe areas. */
 .mobile-page-heading, header .mobile-refresh { display: none; }
+@media (min-width: 769px) {
+  .app-static header .mobile-refresh:not([hidden]) {
+    display: inline-grid; place-items: center; padding: 5px;
+    border: 1px solid var(--border); border-radius: 6px;
+    background: transparent; color: var(--text-mid); cursor: pointer;
+  }
+}
 @media (max-width: 768px) {
   :root {
     --app-bg: #141418; --app-card: #222228; --app-ink: #f6f5fa; --app-muted: #aaa8b7;
@@ -11056,18 +11063,13 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
   header :is(.lang-trigger, #theme-toggle, #refresh, #h-login-btn, .mobile-refresh) > svg { width: 20px; height: 20px; }
   header .lang-menu { top: calc(62px + env(safe-area-inset-top, 0px)); inset-inline: auto 0; max-width: 100%; }
   header :is(.lang-globe, h1 .h-logo) { color: currentColor; }
-  .app-public #activity-page > .page-head { display: none !important; }
-  .app-public :is(#hp-pr-fresh-refresh, #act-github-fresh-refresh, #pr-refresh) { display: none; }
-  .app-public #hp-workbench :is(.hp-resource-summary, #hp-quotas) { display: none; }
+  .app-static #activity-page > .page-head { display: flex !important; }
   .mobile-page-heading { display: block; grid-column: 1 / -1; grid-row: 2; min-width: 0; }
   #mobile-page-title { display: block; margin: 0; color: var(--app-ink); font-size: clamp(31px, 8.8vw, 38px); line-height: 1.12; font-weight: 800; letter-spacing: -.04em; }
   :root:lang(zh) #mobile-page-title, :root:lang(ja) #mobile-page-title { letter-spacing: -.025em; }
   #track > .pg { padding-bottom: 0; }
   #track { transition-property: transform; }
-  /* Public tabs are sparse (0, 1, 4); don't slide past unavailable pages. */
-  .app-public #track { transition: none; }
   #pages { overflow: hidden; overflow: clip; }
-  .app-public #pages { touch-action: auto; }
   #tabbar {
     left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right));
     bottom: calc(9px + env(safe-area-inset-bottom, 0px)); gap: 3px; padding: 4px;
@@ -11085,9 +11087,6 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
   #tabbar .tab:is(button, [role="button"])[aria-current="page"] { background: var(--app-tint); color: var(--app-accent); }
   #tabbar .tab svg { width: 23px; height: 23px; flex: none; }
   #tabbar .tlabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-  .app-public #tabbar :is([data-p="2"], [data-p="3"]),
-  .app-public #track [data-acttab="tasks"],
-  .app-public #track #extensions-page, .app-public[data-mobile-page="extensions"] #mobile-public-refresh { display: none !important; }
   #mobile-public-more:not([hidden]) { display: grid; gap: 12px; }
   .mobile-more-card {
     display: flex; align-items: center; gap: 12px; padding: 16px;
@@ -11206,8 +11205,8 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
     color: var(--app-muted);
     font-size: 12px;
   }
-  .app-public #hp-workbench .hp-main-col { order: -1; }
-  .app-public #hp-workbench .hp-side-col:not(:has(> :not([hidden]))) { display: none; }
+  .app-static #hp-workbench .hp-main-col { order: -1; }
+  .app-static #hp-workbench .hp-side-col:not(:has(> :not([hidden]))) { display: none; }
 
   /* Page titles are owned by the shell. Keep hints and per-view actions here. */
   :is(#activity-page, #agents-page, #usage-page, #extensions-page, #svc-page) {
@@ -11335,12 +11334,11 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
   #activity-body .act-actions { gap: 6px; }
   #activity-body .act-date-header::before { display: none; }
   #activity-page #activity-subnav { margin-bottom: 12px; }
-  .app-public #activity-page #pr-panel { margin-top: 0; }
-  .app-public #activity-page .pr-desk-actions:not(:has(> :not(#pr-refresh))) { display: none; }
-  .app-public #activity-page .pr-desk-head { margin-block: 10px 14px; }
+  .app-static #activity-page #pr-panel { margin-top: 0; }
+  .app-static #activity-page .pr-desk-head { margin-block: 10px 14px; }
   #activity-page #act-github-fresh { margin: 0; }
-  .app-public #activity-page .page-tools:has(> #act-github-fresh) { min-height: 0; margin: 0 3px; padding-block: 0; }
-  .app-public #activity-body .act-date-header { padding-block: 0; }
+  .app-static #activity-page .page-tools:has(> #act-github-fresh) { min-height: 0; margin: 0 3px; padding-block: 0; }
+  .app-static #activity-body .act-date-header { padding-block: 0; }
   #activity-page #activity-subnav > button:not(.active) { box-shadow: none !important; }
   #activity-page #activity-subnav > button.active { box-shadow: 0 1px 2px rgb(25 20 50 / 12%) !important; }
 

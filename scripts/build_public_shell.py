@@ -47,7 +47,7 @@ def build(output_dir, cname=None):
         boot = {
             "static": True,
             "readonly": True,
-            "publicOnly": True,
+            "publicOnly": False,
             "auto": 0,
             "lang": lang,
             "t": L10N.get(lang, L10N[DEFAULT_LANG]),
@@ -55,6 +55,8 @@ def build(output_dir, cname=None):
             "iconFiles": icon_files(),
             "redactRe": redact_marker_re(lang),
             "githubSnapshotUrl": github_base + "github-snapshots.json",
+            "machineSnapshotUrl": github_base + "machine.json",
+            "magpieSnapshotUrl": github_base + "magpie.json",
         }
         boot_json = json.dumps(boot, ensure_ascii=False).replace("</", "<\\/")
         if "{{BOOT_JSON}}" not in html:
