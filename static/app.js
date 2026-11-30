@@ -7066,7 +7066,7 @@ function renderMaskingRecent(rows) {
     return `<li class="masking-recent-row">
       <time datetime="${date.toISOString()}">${escHtml(label)}</time>
       <span class="masking-recent-route">${who(agent, maskingAgentLabels, maskingAgentIcons)}<span>→</span>${who(provider, maskingProviderLabels, maskingProviderIcons)}</span>
-      <span class="masking-recent-kinds">${[...new Set(kinds)].map(kind => `<span>${maskingText(kind === 'other' ? 'cat_other' : 'kind_' + kind)}</span>`).join('')}</span>
+      <span class="masking-recent-kinds">${[...new Set(kinds)].map(kind => `<span>${maskingText(kind === 'other' ? 'cat_other' : kind === 'password' ? 'kind_login_phrase' : 'kind_' + kind)}</span>`).join('')}</span>
       <b class="masking-recent-count">${escHtml(t('masking_recent_count', {n:maskingNumber(count)}))}</b>
     </li>`;
   });
