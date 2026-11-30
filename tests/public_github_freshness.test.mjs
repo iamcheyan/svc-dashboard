@@ -348,7 +348,34 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
       assert.equal(await evaluate(`document.querySelector('[data-masking-count]').textContent`), '2,752,481');
       assert.equal(await evaluate(`!!document.querySelector('.masking-particle')`), false);
       assert.equal(await fits(), true);
-      await capture(`${width}-masking`);
+      // An explicit dashboard theme wins even when the OS prefers light.
+      await send('Emulation.setEmulatedMedia', {features:[{name:'prefers-color-scheme',value:'light'}, {name:'prefers-reduced-motion',value:'reduce'}]});
+      const palettes = [];
+      for (const theme of ['light', 'dark']) {
+        const palette = await evaluate(`(() => {
+          document.documentElement.dataset.theme = '${theme}';
+          const view = document.querySelector('#masking-view');
+          const vars = getComputedStyle(view);
+          const surface = ${mobile} ? '--app-card' : '--bg-panel';
+          const accent = ${mobile} ? '--app-accent' : '--accent';
+          const probe = document.createElement('span');
+          probe.style.backgroundColor = 'var(' + surface + ')';
+          probe.style.color = 'var(' + accent + ')';
+          view.append(probe);
+          const expected = getComputedStyle(probe);
+          const colors = [getComputedStyle(view.querySelector('.masking-hero')).backgroundColor,
+            getComputedStyle(view.querySelector('.masking-wire.out')).stroke];
+          const want = [expected.backgroundColor, expected.color];
+          probe.remove();
+          return {colors, want, mono: vars.getPropertyValue('--masking-mono').trim()};
+        })()`);
+        assert.deepEqual(palette.colors, palette.want, `${width}px ${theme} uses dashboard colors`);
+        assert.equal(palette.mono, theme === 'dark' ? '1' : '0');
+        palettes.push(palette.colors);
+        assert.equal(await fits(), true);
+        await capture(`${width}-masking-${theme}`);
+      }
+      assert.notDeepEqual(...palettes);
       await send('Emulation.setEmulatedMedia', {features:[]});
     }
     await send('Page.navigate', {url:`${base}&vm=1#vm=101`});
