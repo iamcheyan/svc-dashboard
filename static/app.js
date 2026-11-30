@@ -339,7 +339,7 @@ let filter = "user"; // 默认只显示用户服务, 隐藏系统服务
 let services = [];
 const svcView = { tab: "svc", query: "", sort: "port", systemLogTimer: null, systemLogBusy: false };
 const nativeMagpieViews = {};
-const USAGE_TABS = ['magpie-usage', 'usage', 'masking'];
+const USAGE_TABS = ['magpie-usage', 'sessions', 'usage', 'masking'];
 let curUsageTab="magpie-usage";
 let homeUsageBusy=false,homeUsageAt=0;
 let githubHeatmapAt=0,githubHeatmapBusy=false,githubHeatmapAnimated=false;
@@ -6656,7 +6656,8 @@ function renderStaticRoutingGroups(host) {
 async function ensureNativeMagpie(view,refresh=false) {
   const routing = view === 'routing';
   const groups = view === 'groups';
-  const host=$(routing?'agent-view-routing':groups?'agent-view-groups':'agent-view-magpie-usage');if(!host)return;
+  const sessions = view === 'sessions';
+  const host=$(routing?'agent-view-routing':groups?'agent-view-groups':sessions?'agent-view-sessions':'agent-view-magpie-usage');if(!host)return;
   if (groups && (BOOT.static || BOOT.readonly)) {
     renderStaticRoutingGroups(host);
     return;
@@ -6687,7 +6688,7 @@ async function ensureNativeMagpie(view,refresh=false) {
   let component=nativeMagpieViews[view];
   if(!component){
     component=document.createElement('section');component.className='magpie-native-view';component.id='magpie-native-'+view;
-    component.setAttribute('aria-label',t(routing?'agent_sub_routing':groups?'agent_sub_groups':'agent_sub_magpie_usage'));
+    component.setAttribute('aria-label',t(routing?'agent_sub_routing':groups?'agent_sub_groups':sessions?'usage_sessions':'agent_sub_magpie_usage'));
     component.textContent=t('a_loading');
     nativeMagpieViews[view]=component;host.replaceChildren(component);
     new IntersectionObserver(entries=>{for(const entry of entries)nativeMagpiePost(component,{type:'svc-magpie-active',active:entry.isIntersecting});}).observe(component);
@@ -6947,12 +6948,12 @@ async function refreshMagpieProviders(force = false) {
 // Masking reads only aggregate fields. Never interpolate snapshot strings except
 // canonical calendar days, and never fall back to an unmapped ID as a label.
 const maskingAgentLabels = {
-  pi: 'Pi', omp: 'Oh My Prompt', openai: 'OpenAI', claude: 'Claude', codex: 'Codex',
+  pi: 'Pi', omp: 'omp', openai: 'OpenAI', claude: 'Claude', codex: 'Codex',
   opencode: 'OpenCode', gemini: 'Gemini', hermes: 'Hermes', 'mister-morph': 'Mister Morph',
   'python-urllib': 'Python urllib', cindy: 'Cindy', other: null,
 };
 const maskingProviderLabels = {
-  codex: 'Codex', 'coding-tu-zi': 'coding-tu-zi', 'opencode-go': 'OpenCode Go',
+  codex: 'ChatGPT', 'coding-tu-zi': 'coding-tu-zi', 'opencode-go': 'OpenCode Go',
   'opencode-zen': 'OpenCode Zen', deepseek: 'DeepSeek', openrouter: 'OpenRouter', kiro: 'Kiro',
   grok: 'Grok', 'workbuddy-ai': 'WorkBuddy AI', workbuddy: 'WorkBuddy', antigravity: 'Antigravity',
   anthropic: 'Anthropic', openai: 'OpenAI', gemini: 'Gemini', qoder: 'Qoder', zcode: 'ZCode', other: null,
@@ -6981,12 +6982,84 @@ function maskingRows(rows, known, valid) {
   });
 }
 
-function maskingFlowList(key, rows, labels) {
-  const entries = maskingRows(rows, id => Object.hasOwn(labels, id), row => maskingCount(row.count))
+const maskingAgentIcons = {pi:'pi', omp:'omp', openai:'openai', codex:'codex-color', claude:'claude-color', opencode:'opencode', gemini:'gemini-color', hermes:'hermes'};
+const maskingProviderIcons = {codex:'codex-color', 'opencode-go':'opencode', 'opencode-zen':'opencode', deepseek:'deepseek-color', openrouter:'openrouter', kiro:'kiro-color', grok:'xai', 'workbuddy-ai':'workbuddy-color', workbuddy:'workbuddy-color', antigravity:'antigravity-color', anthropic:'claude-color', openai:'openai', gemini:'gemini-color', qoder:'qoder'};
+const maskingMonoIcons = new Set(['pi','omp','openai','opencode','openrouter','xai','hermes','qoder']);
+const maskingCompact = new Intl.NumberFormat(LOCALE_TAG, { notation: 'compact', maximumFractionDigits: 1 });
+
+function maskingBadge(id, icons) {
+  const source = Object.hasOwn(icons, id) ? icons[id] : null;
+  return `<span class="masking-badge" aria-hidden="true">${source
+    ? `<img class="${maskingMonoIcons.has(source) ? 'mono' : ''}" src="/static/icons/${source}.svg" alt="">`
+    : icon(id === 'coding-tu-zi' ? 'spark' : 'box', 16)}</span>`;
+}
+
+function maskingFlowSide(key, rows, labels, icons) {
+  const entries = maskingRows(rows, id => Object.hasOwn(labels, id), row => maskingCount(row.count) && row.count > 0)
     .sort((a, b) => b.count - a.count);
-  return `<div class="masking-flow-side"><h4>${maskingText(key)}</h4>${entries.length
-    ? `<ul>${entries.map(({id, count}) => `<li><span>${maskingLabel(labels, id)}</span><b>${maskingNumber(count)}</b></li>`).join('')}</ul>`
-    : maskingEmpty('no_breakdown')}</div>`;
+  const visible = entries.slice(0, 3).map(({id, count}) => ({ id, count, label: maskingLabel(labels, id) }));
+  const rest = entries.slice(3);
+  if (rest.length) visible.push({count: rest.reduce((n, row) => n + row.count, 0),
+    label: maskingText('cat_other') + ` · ${maskingNumber(rest.length)}`});
+  const html = `<ul class="masking-flow-side" aria-label="${maskingText(key)}">${visible.map(({id, label, count}) => `
+    <li title="${label} · ${maskingNumber(count)}">${id ? maskingBadge(id, icons) : '<span class="masking-badge-space"></span>'}
+      <span class="masking-node-text"><span>${label}</span><small>${maskingCompact.format(count)}</small></span></li>`).join('')}</ul>`;
+  return {visible, html};
+}
+
+// Port the native Masking card's hairline bundles and bounded dot→square motion.
+// Each half uses its own aggregate totals; never join an agent to a provider.
+function maskingWires(from, to, animate) {
+  const H = 208, W = 400, mid = W / 2, rowH = 46;
+  const max = Math.max(1, ...from.map(row => row.count), ...to.map(row => row.count));
+  const curve = (x0, y0, x1, y1) => `M${x0},${y0} C${(x0+x1)/2},${y0} ${(x0+x1)/2},${y1} ${x1},${y1}`;
+  const bundle = (rows, out) => {
+    const sizes = rows.map(row => Math.max(1, Math.round(18 * row.count / max)));
+    const total = sizes.reduce((a, b) => a + b, 0);
+    let j = 0;
+    const paths = [], particles = [];
+    rows.forEach((row, i) => {
+      const y = (H - rows.length * rowH) / 2 + (i + .5) * rowH;
+      for (let q = 0; q < sizes[i]; q++, j++) {
+        const at = total > 1 ? H * (.24 + .52 * j / (total - 1)) : H / 2;
+        const end = y + (q - (sizes[i] - 1) / 2) * 1.65;
+        const d = out ? curve(mid, at, W, end) : curve(0, end, mid, at);
+        paths.push(`<path class="masking-wire${out ? ' out' : ''}${sizes[i] === 1 ? ' one' : ''}" d="${d}" pathLength="1"/>`);
+        if (!animate || q !== (sizes[i] >> 1)) continue;
+        const dur = 1.7 + i * .4, dots = 1 + Math.round(2 * row.count / max);
+        for (let k = 0; k < dots; k++) {
+          const begin = ((out ? 1.4 : .25) + i * .14 + k * dur / dots).toFixed(2) + 's';
+          const timing = `dur="${dur}s" begin="${begin}" repeatCount="2"`;
+          particles.push(`<rect class="masking-particle${out ? ' out' : ''}" x="-2.2" y="-2.2" width="4.4" height="4.4" rx="${out ? .6 : 2.2}" opacity="0">
+            <animateMotion path="${d}" ${timing}/><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.1;.84;1" ${timing}/></rect>`);
+        }
+      }
+    });
+    return {paths, particles};
+  };
+  const incoming = bundle(from, false), outgoing = bundle(to, true);
+  return `<div class="masking-wire-field${animate ? ' is-moving' : ''}" aria-hidden="true">
+    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+      <path class="masking-spine" d="M${mid} 0V${H}"/>
+      ${Array.from({length:12}, (_,i) => `<path class="masking-tick" d="M${mid-3} ${i*18}h6"/>`).join('')}
+      ${incoming.paths.join('')}${outgoing.paths.join('')}
+      ${animate ? `<rect class="masking-scan" x="${mid-1}" y="0" width="2" height="18" rx="1"/>` : ''}
+      ${incoming.particles.join('')}${outgoing.particles.join('')}
+    </svg><span class="masking-hub"><i></i></span></div>`;
+}
+
+function maskingCountUp(root, count) {
+  const target = root.querySelector('[data-masking-count]');
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  if (!target || !count || motion.matches) return;
+  const start = performance.now();
+  function frame(now) {
+    if (!target.isConnected) return;
+    const progress = motion.matches || !target.getClientRects().length ? 1 : Math.min(1, (now - start) / 1050);
+    target.textContent = maskingNumber(progress === 1 ? count : Math.round(count * (1 - 2 ** (-10 * progress))));
+    if (progress < 1) requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
 }
 
 function maskingCard(key, iconName, content) {
@@ -7006,7 +7079,7 @@ function maskingTimeline(days) {
     const day = new Date(at).toISOString().slice(0, 10);
     const count = counts.get(at);
     bars.push(count === undefined ? '<span></span>' :
-      `<span title="${day} · ${maskingNumber(count)}"><i style="--bar-height:${count / peak * 100}%"></i></span>`);
+      `<span${at === last ? ' class="latest"' : ''} title="${day} · ${maskingNumber(count)}"><i style="--bar-height:${count / peak * 100}%"></i></span>`);
   }
   return `<div class="masking-trend" aria-hidden="true"><div class="masking-bars">${bars.join('')}</div>
     <div class="masking-axis"><time datetime="${new Date(first).toISOString().slice(0, 10)}">${new Date(first).toISOString().slice(5, 10)}</time>
@@ -7023,11 +7096,11 @@ function renderMasking() {
     timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short',
   }))}</time>`;
   const summary = state.data?.periods?.[state.period];
-  if (!summary || !['masked', 'distinct', 'requests'].some(key => maskingCount(summary[key]))) {
-    body.innerHTML = maskingEmpty(!state.loaded ? 'loading' : state.data ? 'no_period' : 'unavailable');
+  if (sampled.hidden || !summary || !['masked', 'distinct', 'requests'].every(key => maskingCount(summary[key]))) {
+    delete body.dataset.maskingDrawn;
+    body.innerHTML = `<div class="masking-hero">${maskingEmpty(!state.loaded ? 'loading' : sampled.hidden ? 'unavailable' : 'no_period')}</div>`;
     return;
   }
-  if (!state.data.sampledAt) { body.innerHTML = maskingEmpty('unavailable'); return; }
   const knownCategory = id => maskingCategories.has(id);
   const categories = maskingRows(summary.categories, knownCategory, row => maskingCount(row.count)).sort((a, b) => b.count - a.count);
   const methods = maskingRows(summary.methods, id => maskingMethods.has(id), row => maskingCount(row.count));
@@ -7038,12 +7111,19 @@ function renderMasking() {
     return date && maskingCount(row.count) ? [{ day: row.day, date, count: row.count, requests: row.requests }] : [];
   }).sort((a, b) => a.date - b.date).filter((row, i, all) => i === 0 || row.day !== all[i - 1].day).slice(-31);
   const showRequests = days.some(row => maskingCount(row.requests));
-  const metrics = ['masked', 'distinct', 'requests'].map(key => `
-    <div class="masking-card"><dt>${maskingText(key)}</dt><dd>${maskingNumber(summary[key])}</dd></div>`).join('');
-  const flow = `<p class="masking-note">${maskingText('flow_hint')}</p><div class="masking-flow">
-    ${maskingFlowList('agents', summary.agents, maskingAgentLabels)}
-    <div class="masking-flow-hub"><span aria-hidden="true">→</span><div>${icon('lock', 16)}<b>Magpie</b></div><span aria-hidden="true">→</span></div>
-    ${maskingFlowList('providers', summary.providers, maskingProviderLabels)}</div>`;
+  const from = maskingFlowSide('agents', summary.agents, maskingAgentLabels, maskingAgentIcons);
+  const to = maskingFlowSide('providers', summary.providers, maskingProviderLabels, maskingProviderIcons);
+  const drawKey = `${stamp}:${state.period}`;
+  // Repeated refreshes of the same snapshot should not replay or interrupt motion.
+  if (body.dataset.maskingDrawn === drawKey) return;
+  body.dataset.maskingDrawn = drawKey;
+  const animate = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const metrics = `<dl class="masking-metrics">
+    <div class="masking-total"><dt>${maskingText('masked')}</dt><dd><span class="masking-screen-reader">${maskingNumber(summary.masked)}</span><span data-masking-count aria-hidden="true">${maskingNumber(summary.masked)}</span></dd></div>
+    ${['distinct', 'requests'].map(key => `<div class="masking-small-metric"><dt>${maskingText(key)}</dt><dd>${maskingNumber(summary[key])}</dd></div>`).join('')}</dl>`;
+  const flow = `<figure class="masking-figure">${from.visible.length || to.visible.length ?
+    `<div class="masking-flow">${from.html}${maskingWires(from.visible, to.visible, animate)}${to.html}</div>` : maskingEmpty('no_breakdown')}
+    <figcaption><b>Magpie</b> · ${maskingText('flow_hint')}</figcaption></figure>`;
   const list = days.length ? `<table class="masking-table"><thead><tr><th scope="col">${maskingText('day')}</th><th scope="col">${maskingText('masked')}</th>
     ${showRequests ? `<th scope="col">${maskingText('requests')}</th>` : ''}</tr></thead><tbody>${days.slice().reverse().map(row => `<tr>
       <th scope="row"><time datetime="${row.day}">${row.day}</time></th><td>${maskingNumber(row.count)}</td>
@@ -7052,12 +7132,12 @@ function renderMasking() {
     <li><span>${maskingText('cat_' + id)}</span><b>${maskingNumber(count)}</b></li>`).join('')}</ul>`;
   const breakdowns = (categories.length ? breakdown(categories) : maskingEmpty('no_breakdown')) + (methods.length
     ? `<h4 class="masking-methods-title">${maskingText('methods')}</h4>${breakdown(methods)}` : '');
-  const checks = checked.length ? maskingCard('checked', 'ok', `<table class="masking-table"><thead><tr>
-    <th scope="col">${maskingText('agents')}</th><th scope="col">${maskingText('looked')}</th><th scope="col">${maskingText('masked')}</th></tr></thead>
-    <tbody>${checked.map(({id, looked, masked}) => `<tr><th scope="row">${maskingLabel(maskingAgentLabels, id)}</th><td>${maskingNumber(looked)}</td><td>${maskingNumber(masked)}</td></tr>`).join('')}</tbody></table>`) : '';
-  body.innerHTML = `<dl class="masking-metrics">${metrics}</dl><div class="masking-columns">
-    ${maskingCard('trend', 'chart', maskingTimeline(days))}${maskingCard('categories', 'spark', breakdowns)}</div>
-    ${maskingCard('flow', 'branch', flow)}${checks}${maskingCard('daily', 'clock', list)}`;
+  const checks = checked.length ? `<ul class="masking-checks" aria-label="${maskingText('checked')}">${checked.map(({id, looked, masked}) => `
+    <li>${maskingBadge(id, maskingAgentIcons)}<span><b>${maskingLabel(maskingAgentLabels, id)}</b>
+    <small>${maskingText('looked')} ${maskingNumber(looked)} · ${maskingText('masked')} ${maskingNumber(masked)}</small></span></li>`).join('')}</ul>` : '';
+  body.innerHTML = `<div class="masking-hero"><div class="masking-band"><div class="masking-readings">${metrics}${maskingTimeline(days)}</div>${flow}</div>${checks}</div>
+    <div class="masking-columns">${maskingCard('categories', 'spark', breakdowns)}${maskingCard('daily', 'clock', list)}</div>`;
+  if (animate) maskingCountUp(body, summary.masked);
 }
 
 async function refreshMasking(force = false) {
@@ -7080,6 +7160,7 @@ async function refreshMasking(force = false) {
 async function refreshUsagePage(force=false) {
   if(curUsageTab==="masking")return refreshMasking(force);
   if(curUsageTab==="magpie-usage")return ensureNativeMagpie("usage",force);
+  if(curUsageTab==="sessions")return ensureNativeMagpie("sessions",force);
   return refreshMagpieUsage(force);
 }
 function initUsagePage() {
@@ -7100,6 +7181,7 @@ function initUsagePage() {
     });
     $('agent-view-usage').hidden = tab !== 'usage';
     $('agent-view-magpie-usage').hidden = tab !== 'magpie-usage';
+    $('agent-view-sessions').hidden = tab !== 'sessions';
     const maskingView = $('masking-view');
     if (maskingView) maskingView.hidden = tab !== 'masking';
   };
