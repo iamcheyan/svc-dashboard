@@ -349,12 +349,28 @@ def service_resources(pids):
     up_sec = int(now - (_BOOT_TIME + start2 / _CLK_TCK)) if start2 else 0
     return {"cpu": round(cpu_pct, 1), "mem_mb": round(mem / 1048576.0, 1),
             "up_sec": max(0, up_sec)}
-def gather(lang=DEFAULT_LANG):
-    """扫描一次,返回服务列表(按端口排序,同端口合并)。
+_gather_cache = {}
+_gather_cache_lock = threading.Lock()
+_GATHER_TTL = 45
 
-    只在用户访问页面时调用 —— 没有后台自动刷新,没人访问时 dashboard
-    完全静默(进程停着但不消耗 CPU/IO)。每次访问都重新扫描,不跨请求缓存。
+
+def gather(lang=DEFAULT_LANG):
+    """扫描监听端口。45 秒内复用结果，避免概览轮询每次走遍 /proc/*/fd。
+
+    没人访问时不扫描。缓存过期后的下一次请求才重新读 /proc。
     """
+    now = time.monotonic()
+    with _gather_cache_lock:
+        hit = _gather_cache.get(lang)
+        if hit and now - hit[0] < _GATHER_TTL:
+            return hit[1]
+    data = _gather(lang)
+    with _gather_cache_lock:
+        _gather_cache[lang] = (time.monotonic(), data)
+    return data
+
+
+def _gather(lang=DEFAULT_LANG):
     from svcdash.manage import MANAGE_UNITS   # 延迟导入避免 manage↔procscan 循环
     # 重置 ss 兜底缓存:每次访问都即时获取最新状态,不用旧数据
     with _priv["lock"]:

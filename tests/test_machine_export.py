@@ -200,13 +200,14 @@ class ChartExportTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {'SVC_DASHBOARD_STATIC_STATE': root}):
             path = Path(root) / 'chart.json'
             path.write_text(json.dumps([{'t': 1, 'cpu': 2}]))
-            readings = [{'cpu_usage': None}] + [{'cpu_usage': n} for n in range(48)]
+            readings = [{'cpu_usage': None}, {'cpu_usage': 9, 'loadavg': [0.2], 'mem': {'percent': 10, 'swap_percent': 1}}]
             with patch.object(export.sysinfo, 'sys_chart_info', side_effect=readings), \
-                 patch.object(export.time, 'time', side_effect=range(100, 148)), patch.object(export.time, 'sleep') as sleep:
+                 patch.object(export.time, 'time', return_value=100), patch.object(export.time, 'sleep') as sleep:
                 history = export._machine_chart_history()
-            self.assertEqual(sleep.call_count, 48)
-            self.assertEqual([row['t'] for row in history], list(range(100000, 148000, 1000)))
-            self.assertEqual([row['cpu'] for row in history], list(range(48)))
+            self.assertEqual(sleep.call_count, 1)
+            self.assertEqual(history[0], {'t': 1, 'cpu': 2})
+            self.assertEqual(history[-1]['cpu'], 9)
+            self.assertEqual(history[-1]['t'], 100000)
             self.assertEqual(json.loads(path.read_text()), history)
             with patch.object(export.sysinfo, 'sys_chart_info', return_value={'cpu_usage': None}), \
                  patch.object(export.time, 'sleep'):

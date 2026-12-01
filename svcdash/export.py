@@ -68,12 +68,27 @@ def _wait_bounded_call(job, timeout):
 
 
 def _collect_runtime_snapshot():
-    from svcdash.runtimes import scan_runtimes, inspect_agent_detail, refresh_quota, quota_snapshot
-    refresh_quota()
-    deadline = time.monotonic() + 20
-    while quota_snapshot().get("running") and time.monotonic() < deadline:
-        time.sleep(0.25)
+    """Read the quota file already on disk. Do not spawn agent-quota during publish."""
+    from svcdash.runtimes import scan_runtimes, inspect_agent_detail, quota_snapshot
+    quota_snapshot()
     return scan_runtimes(), inspect_agent_detail
+
+
+# Machine snapshots run three times a day. A full Magpie walk peaks at the
+# 512M cgroup cap and has been timing out, so reuse a same-day cache.
+_MAGPIE_REUSE_SECONDS = 20 * 3600
+
+
+def _reusable_native_magpie():
+    from svcdash.magpie import _PUBLIC_CACHE_DIR, read_public_cache
+    path = os.path.join(_PUBLIC_CACHE_DIR, "magpie-native.json")
+    try:
+        if time.time() - os.path.getmtime(path) > _MAGPIE_REUSE_SECONDS:
+            return None
+    except OSError:
+        return None
+    data = read_public_cache("native")
+    return data if isinstance(data, dict) and data.get("usage") else None
 
 
 def _start_native_magpie_process():
@@ -207,29 +222,26 @@ def _machine_chart_history(limit=48):
     except (OSError, ValueError):
         pass
 
-    samples = []
-    # The first CPU reading may need a second sample to compute a delta.
-    for attempt in range(limit + 1):
+    # Append one real sample. The previous publish already holds the series;
+    # sleeping through `limit` seconds pinned this oneshot for most of a minute.
+    sample = None
+    for attempt in range(2):
         try:
             sample = sysinfo.sys_chart_info()
         except Exception:
             sample = None
         if sample and sample.get("cpu_usage") is not None:
-            mem = sample.get("mem") or {}
-            samples.append({
-                "t": int(time.time() * 1000), "load": (sample.get("loadavg") or [None])[0],
-                "cpu": sample["cpu_usage"], "mem": mem.get("percent"),
-                "swap": mem.get("swap_percent"),
-            })
-            if len(samples) == limit:
-                break
-        if attempt < limit:
+            break
+        if attempt == 0:
             time.sleep(1)
-
-    # Keep the last usable recording if this run cannot fill one replay window.
-    if len(samples) > 24 or len(history) <= 24:
-        history = samples or history
-    history = history[-limit:]
+    if sample and sample.get("cpu_usage") is not None:
+        mem = sample.get("mem") or {}
+        history.append({
+            "t": int(time.time() * 1000), "load": (sample.get("loadavg") or [None])[0],
+            "cpu": sample["cpu_usage"], "mem": mem.get("percent"),
+            "swap": mem.get("swap_percent"),
+        })
+    history = [row for row in history if isinstance(row, dict)][-limit:]
 
     # Write back
     try:
@@ -278,8 +290,9 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
     pve_job = _start_bounded_call(_collect_pve_snapshot, now)
     # Start the Magpie collector before the slow system scan: it needs ~50 s of
     # its own, and starting it after a 97 s scan gave it no time at all.
+    reused_magpie = _reusable_native_magpie() if os.environ.get("SVC_MACHINE_REUSE_MAGPIE") == "1" else None
     try:
-        native_magpie_job = _start_native_magpie_process()
+        native_magpie_job = None if reused_magpie else _start_native_magpie_process()
     except Exception:
         native_magpie_job = None
     masking_job = _start_bounded_call(__import__('svcdash.masking_snapshot', fromlist=['collect']).collect)
@@ -352,12 +365,17 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
     magpie_ok = False
     native_magpie = None
     try:
-        if native_magpie_job is None:
+        if reused_magpie is not None:
+            native_magpie = reused_magpie
+            magpie_ok = True
+            _snapshot_progress("Magpie native snapshot reused from cache")
+        elif native_magpie_job is None:
             raise RuntimeError("Magpie snapshot collector unavailable")
-        budget = _magpie_wait_budget(time.monotonic() - collection_started)
-        native_magpie = _wait_native_magpie_process(native_magpie_job, budget)
-        magpie_ok = isinstance(native_magpie, dict)
-        _snapshot_progress("Magpie native snapshot")
+        else:
+            budget = _magpie_wait_budget(time.monotonic() - collection_started)
+            native_magpie = _wait_native_magpie_process(native_magpie_job, budget)
+            magpie_ok = isinstance(native_magpie, dict)
+            _snapshot_progress("Magpie native snapshot")
     except Exception as exc:
         elapsed = time.monotonic() - collection_started
         _snapshot_progress(
