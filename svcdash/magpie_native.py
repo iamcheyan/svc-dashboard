@@ -118,14 +118,22 @@ def _json(path):
     except (ValueError,TypeError):return None
 
 
-def _json_many(paths, workers=8):
-    """Fetch independent read-only snapshot endpoints concurrently."""
-    from concurrent.futures import ThreadPoolExecutor, as_completed
+def _json_many(paths, workers=8, deadline=None):
+    """Fetch independent read-only endpoints concurrently within a deadline.
+
+    Slow Magpie endpoints must not stretch the whole snapshot: whatever has not
+    answered by `deadline` seconds is dropped and its caller falls back to the
+    previous snapshot section.
+    """
+    from concurrent.futures import ThreadPoolExecutor, wait
     paths = list(dict.fromkeys(paths))
     result = {}
-    with ThreadPoolExecutor(max_workers=min(workers, max(1, len(paths)))) as pool:
-        futures = {pool.submit(_json, path): (path, time.monotonic()) for path in paths}
-        for future in as_completed(futures):
+    started_at = time.monotonic()
+    pool = ThreadPoolExecutor(max_workers=min(workers, max(1, len(paths))))
+    try:
+        futures = {pool.submit(_json, path): (path, started_at) for path in paths}
+        done, pending = wait(futures, timeout=None if deadline is None else max(0.0, deadline))
+        for future in done:
             path, started = futures[future]
             try:
                 result[path] = future.result()
@@ -133,8 +141,16 @@ def _json_many(paths, workers=8):
                     print(f'[magpie-endpoint] {path}: {time.monotonic()-started:.1f}s',file=__import__('sys').stderr,flush=True)
             except Exception:
                 result[path] = None
+        if pending and __import__('os').environ.get('SVC_SNAPSHOT_TIMING')=='1':
+            print(f'[magpie-timing] {len(pending)} endpoint(s) dropped at {deadline}s deadline',file=__import__('sys').stderr,flush=True)
+    finally:
+        # Do not block the snapshot on the slow calls we just gave up on.
+        pool.shutdown(wait=False, cancel_futures=True)
     return result
 
+
+# Bound the fan-out: heavy session endpoints once pushed the whole snapshot past its budget.
+ENDPOINT_DEADLINE_SECONDS = 45
 
 _NATIVE_ICONS = Path(__file__).resolve().parents[1] / 'static' / 'magpie-native' / 'icons'
 
@@ -370,12 +386,12 @@ def public_snapshot():
     masking_recent = project_recent(trace['routes']) if isinstance(trace.get('routes'), list) else None
     trace['routes']=[route(r) for r in trace.get('routes') or []]
     snapshot_paths=['gateway/history','groups','state','providers','usage/quotas','usage/quotas/history?days=45',
-                    'sessions?limit=500','usage/traffic','usage/heatmap?period=30d']
+                    'sessions?limit=200','usage/traffic','usage/heatmap?period=30d']
     snapshot_paths += ['usage?period='+period for period in ('today','last:24h','7d','30d','all')]
     snapshot_paths += ['usage/requests?period='+period+'&limit=5' for period in ('today','last:24h','7d','30d','all')]
     snapshot_paths += [f'{endpoint}?days={days}' for endpoint in ('context','tune') for days in (1,7)]
     snapshot_paths += [f'{endpoint}?days={days}' for endpoint in ('sessions/stats','sessions/overview') for days in (0,1,7,30,90)]
-    snapshot_rows=_json_many(snapshot_paths)
+    snapshot_rows=_json_many(snapshot_paths, deadline=ENDPOINT_DEADLINE_SECONDS)
     timing('parallel endpoint collection')
     def read_or_saved(path,fallback):
         value=snapshot_rows.get(path)
@@ -435,7 +451,7 @@ def public_snapshot():
                 if key in row:row[key]=marker
         data['ledgers'][period]=ledger
     # Context/session aggregate views retain numbers, titles and paths are removed.
-    for key,path in [('context','context?days=7'),('tune','tune?days=7'),('sessions','sessions?limit=500'),('sessionStats','sessions/stats?days=7'),('sessionOverview','sessions/overview'),('traffic','usage/traffic'),('heatmap','usage/heatmap?period=30d')]:
+    for key,path in [('context','context?days=7'),('tune','tune?days=7'),('sessions','sessions?limit=200'),('sessionStats','sessions/stats?days=7'),('sessionOverview','sessions/overview'),('traffic','usage/traffic'),('heatmap','usage/heatmap?period=30d')]:
         data[key]=clean(read_or_saved(path,(previous or {}).get(key) or {}))
     # Keep recent session summaries only; raw histories otherwise dominate the public JSON.
     session_rows=(data.get('sessions') or {}).get('sessions')

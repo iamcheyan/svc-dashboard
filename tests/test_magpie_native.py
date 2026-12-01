@@ -117,4 +117,31 @@ class NativeReadOnlyTest(unittest.TestCase):
         self.assertEqual(scan_for_secrets(text),[])
         self.assertEqual(out['trace']['routes'][0]['masked'],{'n':18,'distinct':3})
 
+    def test_slow_endpoints_are_dropped_at_the_collection_deadline(self):
+        import time as clock
+        def slow(path):
+            if path == 'slow': clock.sleep(1.0)
+            return {'path': path}
+        with patch.object(native, '_json', side_effect=slow):
+            started = clock.monotonic()
+            rows = native._json_many(['fast', 'slow'], workers=2, deadline=0.15)
+        self.assertIn('fast', rows)
+        self.assertNotIn('slow', rows)
+        self.assertLess(clock.monotonic() - started, 0.9)
+
+    def test_snapshot_bounds_sessions_and_uses_the_deadline(self):
+        calls = []
+        def many(paths, **kwargs):
+            calls.append((list(paths), kwargs.get('deadline')))
+            return {}
+        trace = {'mine': True, 'seq': 1, 'routes': []}
+        with patch.object(native, '_json_many', side_effect=many), \
+             patch.object(native, '_json', side_effect=lambda path: trace if path.startswith('gateway/trace') else None), \
+             patch.object(native.magpie, 'read_public_cache', return_value=None):
+            native.public_snapshot()
+        paths, deadline = calls[0]
+        self.assertIn('sessions?limit=200', paths)
+        self.assertNotIn('sessions?limit=500', paths)
+        self.assertEqual(deadline, native.ENDPOINT_DEADLINE_SECONDS)
+
 if __name__=='__main__':unittest.main()
