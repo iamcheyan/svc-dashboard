@@ -542,6 +542,11 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
                     _snapshot_progress("masking report failed the closed-schema gate; not published")
             elif masking is not None:
                 _snapshot_progress("masking summary failed the closed-schema gate; not published")
+            # Defence in depth: the publisher's scan stays fail-closed, so strip
+            # any credential-shaped string from the source before serializing.
+            from svcdash.privacy import scrub_secrets
+            magpie_json = scrub_secrets(magpie_json)
+            native_magpie = magpie_json["snapshot"]
             magpie_text = json.dumps(magpie_json, ensure_ascii=False, separators=(",", ":"))
             if len(magpie_text.encode("utf-8")) >= _MAGPIE_JSON_LIMIT:
                 for ledger in native_magpie.get("ledgers", {}).values():
@@ -565,13 +570,12 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
                         if len(text.encode("utf-8")) < _MAGPIE_JSON_LIMIT:
                             break
                     return text
-                magpie_json["snapshot"] = native_magpie
                 magpie_text = trim_ledgers(magpie_json)
                 if len(magpie_text.encode("utf-8")) >= _MAGPIE_JSON_LIMIT and 'masking' in magpie_json["snapshot"]:
                     # The newest section gives way first, so existing ledgers keep
                     # the rows they had before aggregates were published.
                     magpie_json["snapshot"].pop('masking', None)
-                    magpie_json["snapshot"] = native_magpie
+                    native_magpie = magpie_json["snapshot"]
                     magpie_text = trim_ledgers(magpie_json)
                 if len(magpie_text.encode("utf-8")) >= _MAGPIE_JSON_LIMIT:
                     _snapshot_progress("Magpie JSON exceeds the publication size budget")

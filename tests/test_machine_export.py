@@ -83,6 +83,20 @@ class MachineExportTest(unittest.TestCase):
         self.assertNotIn('maskingRecent', published)
         self.assertNotIn('masking', published)
 
+    def test_magpie_export_scrubs_credential_shaped_strings_before_the_gate(self):
+        from svcdash.privacy import scan_for_secrets
+        fake = 'sk-' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6'
+        self.native.return_value['trace']['routes'] = [{
+            'id': 1, 'time': '2026-12-01T08:00:00+09:00', 'done': True,
+            'agent': 'pi', 'provider': 'codex', 'callerKeyName': fake, 'tokens': 10,
+        }]
+        with patch('svcdash.masking_snapshot.collect', return_value={'sampledAt': 1796050000, 'periods': {}}):
+            export.export_machine_snapshot(self.dest)
+        text = (self.dest / 'magpie.json').read_text()
+        self.assertNotIn(fake, text)
+        self.assertEqual(scan_for_secrets(text), [])
+        self.assertEqual(self.read('magpie.json')['snapshot']['trace']['routes'][0]['tokens'], 10)
+
     def read(self, name):
         return json.loads((self.dest / name).read_bytes())
 

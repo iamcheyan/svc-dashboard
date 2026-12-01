@@ -85,4 +85,36 @@ class NativeReadOnlyTest(unittest.TestCase):
         ])
         self.assertNotIn('private-mask-key', text)
 
+    def test_credential_shaped_route_strings_never_reach_the_public_snapshot(self):
+        from svcdash.privacy import scan_for_secrets
+        fake = 'sk-' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6'
+        def data(path):
+            if path.startswith('gateway/trace'):
+                return {'mine':True,'seq':1,'routes':[{'id':1,'time':'2026-12-01T08:00:00+09:00','done':True,
+                    'agent':'pi','provider':'codex','callerKeyName':fake,'tokens':10}]}
+            return {}
+        with patch.object(native,'_json',side_effect=data):
+            out=native.public_snapshot()
+        text=json.dumps(out)
+        self.assertNotIn(fake,text)
+        self.assertEqual(scan_for_secrets(text),[])
+        self.assertEqual(out['trace']['routes'][0]['tokens'],10)
+
+    def test_masked_category_names_are_not_published_as_string_maps(self):
+        from svcdash.privacy import scan_for_secrets
+        def data(path):
+            if path.startswith('gateway/trace'):
+                return {'mine':True,'seq':1,'routes':[{'id':1,'time':'2026-12-01T08:00:00+09:00','done':True,
+                    'agent':'pi','provider':'codex','tokens':10,
+                    'masked':{'n':18,'distinct':3,'key':'opaque','kinds':{'API_KEY':'******','SECRET':'******'}}}]}
+            if path == 'providers':
+                return {'providers':[],'gateway':{'calls':[{'id':2,
+                    'masked':{'n':4,'distinct':2,'kinds':{'PASSWORD':'******'}}}]}}
+            return {}
+        with patch.object(native,'_json',side_effect=data):
+            out=native.public_snapshot()
+        text=json.dumps(out)
+        self.assertEqual(scan_for_secrets(text),[])
+        self.assertEqual(out['trace']['routes'][0]['masked'],{'n':18,'distinct':3})
+
 if __name__=='__main__':unittest.main()

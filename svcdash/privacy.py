@@ -486,6 +486,21 @@ def scan_for_secrets(content: str) -> list:
             found.append((name, "[REDACTED]"))
     return found
 
+
+def scrub_secrets(value):
+    """Remove credential-shaped strings from public data before it is scanned.
+
+    The gate stays fail-closed: whatever still matches after this is refused.
+    Section names and numeric/enumerated fields are untouched.
+    """
+    if isinstance(value, dict):
+        return {key: scrub_secrets(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [scrub_secrets(item) for item in value]
+    if isinstance(value, str) and value and scan_for_secrets(value):
+        return MASK
+    return value
+
 # ---------------- 本地化脱敏占位符 ----------------
 # 静态导出按语言生成三语页面; 占位符文案必须跟随页面语言, 否则 en/ja 页面会混入中文。
 _RED_L10N = {

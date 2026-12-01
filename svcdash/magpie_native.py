@@ -467,6 +467,26 @@ def public_snapshot():
         if isinstance(value,list):return [final_clean(v) for v in value]
         return sanitize_text(value,mask_ips=True,mask_paths=True) if isinstance(value,str) else value
     result=final_clean(remove_private(data))
+    # `masked.kinds` names categories with credential-looking keys (API_KEY,
+    # TOKEN, PASSWORD). Once deep_sanitize masks their counts the object reads
+    # like `"API_KEY": "******"`, which the public secret scan must reject.
+    # Publish only the numeric counts; the category breakdown is not public.
+    def strip_masked_kinds(value):
+        if isinstance(value, dict):
+            masked = value.get('masked')
+            if isinstance(masked, dict):
+                value['masked'] = {k: masked[k] for k in ('n', 'distinct')
+                                   if type(masked.get(k)) is int}
+            for item in value.values():
+                strip_masked_kinds(item)
+        elif isinstance(value, list):
+            for item in value:
+                strip_masked_kinds(item)
+    strip_masked_kinds(result)
+    # Routes keep many upstream fields; a value that looks like a credential must
+    # never reach the public export, so scrub those strings at the source.
+    from .privacy import scrub_secrets
+    result = scrub_secrets(result)
     timing('sanitization complete')
     if any((row or {}).get('calls') or (row or {}).get('agents') or (row or {}).get('models')
            for row in result['usage'].values()) or result['trace'].get('routes'):
