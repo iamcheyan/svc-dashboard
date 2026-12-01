@@ -97,6 +97,21 @@ class MachineExportTest(unittest.TestCase):
         self.assertEqual(scan_for_secrets(text), [])
         self.assertEqual(self.read('magpie.json')['snapshot']['trace']['routes'][0]['tokens'], 10)
 
+    def test_magpie_collector_keeps_a_floor_after_a_slow_earlier_stage(self):
+        self.assertEqual(export._magpie_wait_budget(0), export.MAGPIE_BUDGET_SECONDS)
+        self.assertEqual(export._magpie_wait_budget(97), export.MAGPIE_MIN_WAIT_SECONDS)
+        self.assertEqual(export._magpie_wait_budget(120), export.MAGPIE_MIN_WAIT_SECONDS)
+        self.assertLess(export._magpie_wait_budget(60), export._magpie_wait_budget(30))
+        self.assertGreater(export.MAGPIE_MIN_WAIT_SECONDS, 0)
+
+    def test_magpie_collector_starts_before_the_slow_system_scan(self):
+        order = []
+        real_system = export.sysinfo.sys_info
+        with patch.object(export, '_start_native_magpie_process', side_effect=lambda: (order.append('magpie'), object())[1]), \
+             patch.object(export.sysinfo, 'sys_info', side_effect=lambda: (order.append('sysinfo'), real_system())[1]):
+            export.export_machine_snapshot(self.dest)
+        self.assertLess(order.index('magpie'), order.index('sysinfo'))
+
     def read(self, name):
         return json.loads((self.dest / name).read_bytes())
 

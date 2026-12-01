@@ -88,6 +88,19 @@ def _start_native_magpie_process():
     return process, path
 
 
+MAGPIE_BUDGET_SECONDS = 95
+MAGPIE_MIN_WAIT_SECONDS = 25
+
+
+def _magpie_wait_budget(elapsed):
+    """Leave the Magpie collector real time even after a slow earlier stage.
+
+    The unit allows 180 s; before this floor a 97 s system collection gave the
+    collector a zero wait, so the day's snapshot silently lost magpie.json.
+    """
+    return max(MAGPIE_MIN_WAIT_SECONDS, MAGPIE_BUDGET_SECONDS - elapsed)
+
+
 def _wait_native_magpie_process(job, timeout):
     process, path = job
     try:
@@ -263,6 +276,14 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
     collection_started = _snapshot_started_at = time.monotonic()
     runtime_job = _start_bounded_call(_collect_runtime_snapshot)
     pve_job = _start_bounded_call(_collect_pve_snapshot, now)
+    # Start the Magpie collector before the slow system scan: it needs ~50 s of
+    # its own, and starting it after a 97 s scan gave it no time at all.
+    try:
+        native_magpie_job = _start_native_magpie_process()
+    except Exception:
+        native_magpie_job = None
+    masking_job = _start_bounded_call(__import__('svcdash.masking_snapshot', fromlist=['collect']).collect)
+    extension_job = _start_bounded_call(extension_snapshot.collect)
     try:
         sysdata = sysinfo.sys_info()
     except Exception:
@@ -273,12 +294,6 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
         raw_services = None
     if sysdata is None and raw_services is None:
         raise RuntimeError("system and services collection both failed; cannot export")
-    try:
-        native_magpie_job = _start_native_magpie_process()
-    except Exception:
-        native_magpie_job = None
-    masking_job = _start_bounded_call(__import__('svcdash.masking_snapshot', fromlist=['collect']).collect)
-    extension_job = _start_bounded_call(extension_snapshot.collect)
     _snapshot_progress("system and service collection")
     if sysdata is None:
         sysdata = {"cpu_usage": None}
@@ -339,11 +354,14 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
     try:
         if native_magpie_job is None:
             raise RuntimeError("Magpie snapshot collector unavailable")
-        native_magpie = _wait_native_magpie_process(native_magpie_job, max(0, 95 - (time.monotonic() - collection_started)))
+        budget = _magpie_wait_budget(time.monotonic() - collection_started)
+        native_magpie = _wait_native_magpie_process(native_magpie_job, budget)
         magpie_ok = isinstance(native_magpie, dict)
         _snapshot_progress("Magpie native snapshot")
     except Exception as exc:
-        _snapshot_progress(f"Magpie collection failed ({type(exc).__name__}); using cached fields")
+        elapsed = time.monotonic() - collection_started
+        _snapshot_progress(
+            f"Magpie collection failed ({type(exc).__name__}) after {elapsed:.0f}s; using cached fields")
         try:
             from svcdash.magpie import read_public_cache
             native_magpie = read_public_cache("native") or {"trace": {"routes": []}, "groups": {"groups": []}, "usage": {}, "homeQuotas": []}
