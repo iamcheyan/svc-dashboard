@@ -5,8 +5,27 @@
 (() => {
   const sourceCache=new Map();
   const rawFetch=window.fetch.bind(window);
+  const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  const retryable=status=>status===408||status===425||status===429||status>=500;
+  // These assets are large and served while the dashboard also polls. One
+  // transient 429/503/reset used to blank the whole routing view, so retry a
+  // few times and let the browser reuse a cached copy on the retry.
   const text=url=>{
-    if(!sourceCache.has(url))sourceCache.set(url,rawFetch(url,{cache:'no-cache'}).then(r=>{if(!r.ok)throw new Error('Magpie asset unavailable: '+new URL(url).pathname);return r.text();}).catch(error=>{sourceCache.delete(url);throw error;}));
+    if(!sourceCache.has(url))sourceCache.set(url,(async()=>{
+      const path=new URL(url).pathname;
+      let failure;
+      for(let attempt=0;attempt<3;attempt++){
+        try{
+          const response=await rawFetch(url,{cache:attempt===0?'no-cache':'force-cache'});
+          if(response.ok)return await response.text();
+          failure=new Error('Magpie asset unavailable: '+path);
+          failure.status=response.status;
+          if(!retryable(response.status))break;
+        }catch(error){failure=error;}
+        if(attempt<2)await pause(250*(attempt+1));
+      }
+      throw failure;
+    })().catch(error=>{sourceCache.delete(url);throw error;}));
     return sourceCache.get(url);
   };
   const runtimeCSS=`
