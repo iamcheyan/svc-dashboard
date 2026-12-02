@@ -112,6 +112,29 @@ class MachineExportTest(unittest.TestCase):
             export.export_machine_snapshot(self.dest)
         self.assertLess(order.index('magpie'), order.index('sysinfo'))
 
+    def test_degenerate_native_cache_is_not_reused(self):
+        degenerate = {'usage': {'today': {'calls': None}}, 'trace': {'routes': [{'id': 1}]}}
+        with patch('svcdash.magpie.read_public_cache', return_value=degenerate), \
+             patch.object(export.os.path, 'getmtime', return_value=export.time.time()):
+            self.assertIsNone(export._reusable_native_magpie())
+
+    def test_empty_native_allowances_fall_back_to_the_live_projection(self):
+        self.native.return_value['homeQuotas'] = []
+        export.export_machine_snapshot(self.dest)
+        page = self.read('machine.json')['pages']['en']
+        self.assertEqual(page['homeQuotas'], [{'label': 'test'}])
+
+    def test_recent_masking_is_rebuilt_from_trace_when_a_cache_lacks_it(self):
+        self.native.return_value['trace']['routes'] = [
+            {'id': 1, 'time': '2026-12-02T08:00:00+09:00', 'done': True,
+             'agent': 'pi', 'provider': 'codex', 'masked': {'n': 3, 'distinct': 1}},
+        ]
+        with patch('svcdash.masking_snapshot.collect', return_value={'sampledAt': 1796166000, 'periods': {}}):
+            export.export_machine_snapshot(self.dest)
+        recent = self.read('magpie.json')['snapshot']['masking']['recent']
+        self.assertEqual(len(recent), 1)
+        self.assertEqual(recent[0]['count'], 3)
+
     def read(self, name):
         return json.loads((self.dest / name).read_bytes())
 

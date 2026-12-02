@@ -487,6 +487,12 @@ def scan_for_secrets(content: str) -> list:
     return found
 
 
+# Cheap prefilter for scrub_secrets: running every credential regex over every
+# display string cost ~20 CPU-seconds per snapshot under the publisher's 25%
+# quota, which pushed the Magpie stage past its budget.
+_SCRUB_HINT = re.compile(r'''(?ix)(?:sk-|sk_|ghp_|github_pat_|gh[osr]_|aiza|akia|asia|aklt|akid|ltai|glpat-|xox[baprs]-|SG\.|GOCSPX-|npm_|pypi-|dckr_pat_|hf_|-----BEGIN|eyJ|bearer|api[_-]?key|secret|token|password|passwd|webhook|credential|private[_-]?key|cookie|authorization)''')
+
+
 def scrub_secrets(value):
     """Remove credential-shaped strings from public data before it is scanned.
 
@@ -497,7 +503,7 @@ def scrub_secrets(value):
         return {key: scrub_secrets(item) for key, item in value.items()}
     if isinstance(value, list):
         return [scrub_secrets(item) for item in value]
-    if isinstance(value, str) and value and scan_for_secrets(value):
+    if isinstance(value, str) and value and _SCRUB_HINT.search(value) and scan_for_secrets(value):
         return MASK
     return value
 

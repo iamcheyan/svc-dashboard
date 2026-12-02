@@ -314,6 +314,27 @@ def public_group_preview(native_snapshot):
     return project_group_preview((magpie.read_public_cache('native') or {}).get('groups'))
 
 
+def snapshot_is_publishable(data):
+    """A cache is only reusable when it still carries real usage and routing.
+
+    A collector that answered almost nothing used to be cached anyway; the
+    publisher then reused it for 20 hours and the public page showed empty
+    allowance and trend panels.
+    """
+    if not isinstance(data, dict):
+        return False
+    usage = data.get('usage')
+    if not isinstance(usage, dict):
+        return False
+    has_calls = any(
+        isinstance(row, dict) and (
+            (type(row.get('calls')) is int and row['calls'] > 0)
+            or bool(row.get('agents')) or bool(row.get('models')))
+        for row in usage.values())
+    routes = (data.get('trace') or {}).get('routes') if isinstance(data.get('trace'), dict) else None
+    return has_calls and isinstance(routes, list) and len(routes) > 0
+
+
 def public_snapshot():
     """Public display data: retain metrics; never publish requests or conversations."""
     started=time.monotonic()
@@ -368,7 +389,7 @@ def public_snapshot():
     if trace is None:
         if previous:
             sanitized=remove_private(previous)
-            if sanitized != previous:
+            if sanitized != previous and snapshot_is_publishable(sanitized):
                 magpie.write_public_cache('native',sanitized)
             return dict(sanitized, stale=True)
         routing=magpie.read_public_cache('routing') or {}
@@ -504,8 +525,7 @@ def public_snapshot():
     from .privacy import scrub_secrets
     result = scrub_secrets(result)
     timing('sanitization complete')
-    if any((row or {}).get('calls') or (row or {}).get('agents') or (row or {}).get('models')
-           for row in result['usage'].values()) or result['trace'].get('routes'):
+    if snapshot_is_publishable(result):
         magpie.write_public_cache('native',result)
     timing('snapshot cache write')
     if masking_recent is not None:

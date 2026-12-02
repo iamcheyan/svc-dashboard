@@ -144,4 +144,20 @@ class NativeReadOnlyTest(unittest.TestCase):
         self.assertNotIn('sessions?limit=500', paths)
         self.assertEqual(deadline, native.ENDPOINT_DEADLINE_SECONDS)
 
+    def test_degenerate_snapshots_are_not_publishable_or_cached(self):
+        from svcdash.magpie_native import snapshot_is_publishable
+        self.assertFalse(snapshot_is_publishable({'usage': {'today': {'calls': None}},
+                                                  'trace': {'routes': [{'id': 1}]}}))
+        self.assertFalse(snapshot_is_publishable({'usage': {'today': {'calls': 5}}, 'trace': {'routes': []}}))
+        self.assertTrue(snapshot_is_publishable({'usage': {'today': {'calls': 5}},
+                                                 'trace': {'routes': [{'id': 1}]}}))
+        writes = []
+        with patch.object(native, '_json', side_effect=lambda path: {'mine': True, 'routes': [{'id': 1}]}
+                          if path.startswith('gateway/trace') else None), \
+             patch.object(native, '_json_many', return_value={}), \
+             patch.object(native.magpie, 'read_public_cache', return_value=None), \
+             patch.object(native.magpie, 'write_public_cache', side_effect=lambda name, data: writes.append(name)):
+            native.public_snapshot()
+        self.assertEqual(writes, [], 'an empty collection must not overwrite the cache')
+
 if __name__=='__main__':unittest.main()

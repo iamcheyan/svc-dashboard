@@ -87,8 +87,9 @@ def _reusable_native_magpie():
             return None
     except OSError:
         return None
+    from svcdash.magpie_native import snapshot_is_publishable
     data = read_public_cache("native")
-    return data if isinstance(data, dict) and data.get("usage") else None
+    return data if snapshot_is_publishable(data) else None
 
 
 def _start_native_magpie_process():
@@ -391,7 +392,8 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
         from svcdash.magpie_native import public_home_quotas
         _snapshot_progress("home quota projection")
         home_quotas = (native_magpie or {}).get("homeQuotas")
-        if home_quotas is None:
+        if not home_quotas:
+            # An empty list means the reused cache carried no allowances.
             home_quotas = public_home_quotas()
     except Exception:
         _snapshot_progress("home quota fallback")
@@ -556,7 +558,7 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
     if magpie_ok and native_magpie:
         magpie_json = {"ok": True, "generated_at": int(now), "snapshot": native_magpie}
         try:
-            from svcdash.masking_snapshot import valid_snapshot
+            from svcdash.masking_snapshot import project_recent, valid_snapshot
             masking = None
             try:
                 masking = _wait_bounded_call(masking_job, max(3, 98 - (time.monotonic() - collection_started)))
@@ -565,6 +567,13 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
             # The native collector projects only allowlisted route metadata.
             # Keep the handoff field out of the published snapshot itself.
             recent = native_magpie.pop("maskingRecent", None)
+            if recent is None:
+                # A reused cache does not carry the handoff field; its trace
+                # routes still hold the numeric counts, so rebuild the list.
+                trace = native_magpie.get("trace")
+                routes = trace.get("routes") if isinstance(trace, dict) else None
+                if isinstance(routes, list):
+                    recent = project_recent(routes)
             native_magpie.pop("masking", None)
             magpie_json = deep_sanitize(magpie_json)
             native_magpie = magpie_json["snapshot"]
