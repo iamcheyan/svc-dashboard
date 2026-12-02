@@ -13,6 +13,32 @@ from svcdash.privacy import sanitize_text
 WINDOW = 7 * 86400
 MAX_EVENTS = 100
 AUTOMATED_REFS = {'refs/heads/gh-pages', 'refs/heads/github-data'}
+IMAGE_EXT_RE = re.compile(r'\.(?:png|jpe?g|gif|webp|svg|bmp|ico|avif)$', re.I)
+MAX_IMAGE_FILES = 12
+MAX_DETAIL_REQUESTS = 25
+COMMIT_SHA_RE = re.compile(r'[0-9a-f]{40}')
+
+
+def image_files(rows, parent=None):
+    images = []
+    if not isinstance(rows, list):
+        return images
+    for row in rows:
+        path = row.get('filename') if isinstance(row, dict) else None
+        if (not isinstance(path, str) or len(path) > 1024 or not IMAGE_EXT_RE.search(path)
+                or any(part in {'', '.', '..'} for part in path.split('/'))
+                or any(ord(c) < 32 or ord(c) == 127 for c in path)
+                or sanitize_text(path) != path or re.search(r'(?i)\b(?:[a-z0-9-]+\.){2,}ts\.net\b', path)):
+            continue
+        image = {'path': path}
+        if row.get('status') == 'removed':
+            if not isinstance(parent, str) or not COMMIT_SHA_RE.fullmatch(parent):
+                continue
+            image['ref'] = parent
+        images.append(image)
+        if len(images) == MAX_IMAGE_FILES:
+            break
+    return images
 
 
 def github_get(path, **params):
@@ -40,7 +66,7 @@ def timestamp(value):
         return 0
 
 
-def collect(owner, *, get=github_get, now=None):
+def collect(owner, *, get=github_get, now=None, previous_events=()):
     if not re.fullmatch(r'[A-Za-z0-9-]+', owner):
         raise ValueError('Invalid GitHub login')
     now = time.time() if now is None else now
@@ -88,19 +114,32 @@ def collect(owner, *, get=github_get, now=None):
             break
 
     recent = sorted(events.values(), key=lambda e: (-e['ts'], e['url'], e['branch']))[:MAX_EVENTS]
-    subjects = {}
-    for index, event in enumerate(recent):
-        url = event['url'].removeprefix('https://github.com/')
-        full_name, sha = url.split('/commit/')
-        key = (full_name, sha)
-        if index < 25 and key not in subjects:
+    # Reuse immutable details only for commits still in the freshly collected
+    # public feed. Older snapshots without image metadata are backfilled in batches.
+    details = {row['url']: (row['subject'], row['image_files']) for row in previous_events
+               if isinstance(row, dict) and isinstance(row.get('url'), str)
+               and isinstance(row.get('subject'), str) and isinstance(row.get('image_files'), list)}
+    attempted = set()
+    for event in recent:
+        url = event['url']
+        if url not in details and url not in attempted and len(attempted) < MAX_DETAIL_REQUESTS:
+            attempted.add(url)
+            full_name, sha = url.removeprefix('https://github.com/').split('/commit/')
             try:
-                commit, _ = get(f'/repos/{full_name}/git/commits/{sha}')
-                lines = (commit.get('message') or '').splitlines()
-                subjects[key] = sanitize_text(lines[0])[:240] if lines else ''
-            except (urllib.error.URLError, OSError, ValueError):
-                # A push can reference an object that GitHub no longer serves after a force-push.
-                subjects[key] = ''
-        subject = subjects.get(key) or f"Push · {event['branch']}"
+                commit, _ = get(f'/repos/{full_name}/commits/{sha}')
+                lines = ((commit.get('commit') or {}).get('message') or '').splitlines()
+                subject = sanitize_text(lines[0])[:240] if lines else ''
+                parents = commit.get('parents') or []
+                parent = parents[0].get('sha') if parents else None
+                rows = commit.get('files')
+                if isinstance(rows, list):
+                    details[url] = (subject, image_files(rows, parent))
+            except (OSError, ValueError, AttributeError, TypeError):
+                # A force-push may reference an object GitHub no longer serves.
+                pass
+        subject, images = details.get(url, ('', None))
+        subject = subject or f"Push · {event['branch']}"
         event.update(subject=subject, text=subject)
+        if images is not None:
+            event['image_files'] = images
     return {'ok': True, 'updated_at': now, 'events': recent}

@@ -58,6 +58,8 @@ static/
 
 [GitHub Actions](.github/workflows/github-snapshots.yml) 按 15 分钟计划通过公开仓库的 Activity API 更新 `github-data` 分支的 `github-snapshots.json`，也可手动运行。GitHub 托管调度可能延迟，这不是 15 分钟更新保证。活动记录展示最近 7 天至多 100 条本人在名下公开仓库的分支推送及新建分支记录，每条链接到该次推送的末端提交；排除 `gh-pages`、`github-data` 和其他账号（含机器人）的推送。私有仓库不采集。
 
+提交中的图片用图标标记。点击图标可在活动页预览，点击图片可跳到该版本的 GitHub 文件页，弹窗也可打开提交和仓库。Actions 每次最多读取 25 个尚未检查的提交详情，分批补齐历史记录。每条最多展示 12 张图片，范围以 GitHub 返回的首批变更文件为准。
+
 GitHub Actions 是 GitHub 活动快照的唯一采集和发布入口。Debian 与 GitHub Pages 不采集 GitHub 活动，也不扫描本地 git log。工作流每 15 分钟运行一次（托管调度可能延迟），快照延迟时检查 Actions 记录，必要时手动 dispatch。
 
 ### 公网静态快照拆分

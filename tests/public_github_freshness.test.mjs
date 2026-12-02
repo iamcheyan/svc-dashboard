@@ -32,7 +32,8 @@ const clockAndSnapshots = `(() => {
   window.clearTimeout = id => id < 0 ? timers.delete(id) : realClear(id);
   const build = n => ({ok: true, updated_at: stamp + n, schema: 1,
     activity: {ok:true, updated_at:stamp - 600 + n, events:[{ts:stamp - 900, repo:'demo', kind:'commit',
-      src:'github', origin:'github', sha:'b'.repeat(40), url:'https://github.com/example-owner/demo/commit/'+'b'.repeat(40), subject:'Push '+n}]},
+      src:'github', origin:'github', sha:'b'.repeat(40), url:'https://github.com/example-owner/demo/commit/'+'b'.repeat(40), subject:'Push '+n,
+      image_files:[{path:'docs/shot #1.svg'},{path:'docs/removed.png',ref:'c'.repeat(40)}]}]},
     pullrequests:{ok:true, updated_at:stamp - 700 + n, items:[{private:false, repo:'example-owner/demo', number:1,
       title:'Browser PR '+n, category:'ready', state:'OPEN', createdAt:new Date((stamp-900)*1000).toISOString(),
       url:'https://github.com/example-owner/demo/pull/1'}]},
@@ -138,7 +139,7 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
     assert.ok(page, JSON.stringify(pages));
     ws = new WebSocket(page.webSocketDebuggerUrl);
     await once(ws, 'open');
-    const pending = new Map(), dashboardRequests = []; let id = 0;
+    const pending = new Map(), dashboardRequests = [], imageRequests = []; let id = 0;
     ws.addEventListener('message', ({data}) => {
       const message = JSON.parse(data);
       if (message.id) {pending.get(message.id)?.(message); pending.delete(message.id);}
@@ -189,6 +190,40 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
     await send('Page.enable');
     await send('Network.enable');
     await send('Network.setCacheDisabled', {cacheDisabled:true});
+    const imageRoot = 'https://raw.githubusercontent.com/example-owner/demo/';
+    const shotUrl = imageRoot + 'b'.repeat(40) + '/docs/shot%20%231.svg';
+    const removedUrl = imageRoot + 'c'.repeat(40) + '/docs/removed.png';
+    await send('Fetch.enable', {patterns:[{urlPattern:imageRoot+'*',resourceType:'Image'}]});
+    ws.addEventListener('message', ({data}) => {
+      const {method, params} = JSON.parse(data);
+      if (method !== 'Fetch.requestPaused') return;
+      imageRequests.push(params.request.url);
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160"><rect width="240" height="160" fill="#465e9e"/><circle cx="120" cy="80" r="45" fill="#edbb72"/></svg>';
+      if (params.request.url !== shotUrl) {
+        void send('Fetch.failRequest', {requestId:params.requestId, errorReason:'Failed'});
+        return;
+      }
+      void send('Fetch.fulfillRequest', {requestId:params.requestId, responseCode:200,
+        responseHeaders:[{name:'Content-Type',value:'image/svg+xml'}],body:Buffer.from(svg).toString('base64')});
+    });
+    const checkImageDialog = async closeWithEscape => {
+      assert.equal(await evaluate(`document.querySelectorAll('.act-img-open').length`), 1);
+      await clickVisible('.act-img-open');
+      await until(() => evaluate(`!!document.querySelector('#act-img-dialog:modal .act-img-item img')?.naturalWidth`));
+      assert.equal(await evaluate(`(() => { const d=document.querySelector('#act-img-dialog'); const r=d.getBoundingClientRect();
+        return r.left >= 0 && r.right <= innerWidth && d.scrollWidth <= d.clientWidth; })()`), true);
+      assert.deepEqual(await evaluate(`[...document.querySelectorAll('.act-img-item,#act-img-commit,#act-img-repo')].map(a=>a.href)`), [
+        shotUrl.replace(imageRoot, 'https://github.com/example-owner/demo/blob/'),
+        removedUrl.replace(imageRoot, 'https://github.com/example-owner/demo/blob/'),
+        'https://github.com/example-owner/demo/commit/'+'b'.repeat(40),
+        'https://github.com/example-owner/demo',
+      ]);
+      if (closeWithEscape) {
+        await until(() => evaluate(`!document.querySelectorAll('.act-img-unavailable')[1].hidden`));
+        await send('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27});
+      } else await clickVisible('#act-img-close');
+      await until(() => evaluate(`!document.querySelector('#act-img-dialog').open && document.activeElement.matches('.act-img-open')`));
+    };
     await send('Page.addScriptToEvaluateOnNewDocument', {source: clockAndSnapshots});
     const base = `http://127.0.0.1:${server.address().port}/index-en.html?lang=en`;
     await send('Emulation.setDeviceMetricsOverride', {width:1440, height:900, mobile:false, deviceScaleFactor:1});
@@ -234,6 +269,9 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
     await checkPieDialogs();
     await evaluate(`location.hash = 'cat=activity&tab=feed'`);
     await until(() => evaluate(`document.querySelector('#activity-body').innerText.includes('Push 1')`));
+    assert.deepEqual(imageRequests, []);
+    await checkImageDialog(true);
+    assert.deepEqual(new Set(imageRequests), new Set([shotUrl, removedUrl]));
     await evaluate(`fx.payload = fx.build(2); fx.advance(121000);`);
     await until(() => evaluate(`document.querySelector('#activity-body').innerText.includes('Push 2')`));
     assert.equal(await evaluate('fx.reads'), 2);
@@ -288,6 +326,7 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
     await evaluate(`document.querySelector('[data-acttab=feed]').click()`);
     await until(() => evaluate(`document.querySelector('#activity-body').innerText.includes('Push 2')`));
     await capture('mobile-activity');
+    await checkImageDialog(false);
     await evaluate(`document.querySelector('#tabbar [data-p="0"]').click()`);
     await until(() => evaluate(`document.querySelector('#hp-pr-body').innerText.includes('Browser PR 2')`));
     await sleep(320);

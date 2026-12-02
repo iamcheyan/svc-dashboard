@@ -54,8 +54,10 @@ class PublicActivityTest(unittest.TestCase):
                 return [push(sha, branch), push(sha, branch),
                         push('c' * 40, actor='github-actions[bot]'),
                         push('d' * 40, actor='other')], False
-            if path == '/repos/example-owner/termtuck/git/commits/' + sha:
-                return {'message': 'Fix terminal paste\n\nDo not copy the body'}, False
+            if path == '/repos/example-owner/termtuck/commits/' + sha:
+                return {'commit': {'message': 'Fix terminal paste\n\nDo not copy the body'},
+                        'files': [{'filename': 'docs/shot.png', 'status': 'added'},
+                                  {'filename': 'README.md', 'status': 'modified'}]}, False
             self.fail('Unexpected API request: ' + path)
 
         data = activity.collect('example-owner', get=get, now=NOW)
@@ -65,6 +67,37 @@ class PublicActivityTest(unittest.TestCase):
         self.assertEqual((event['branch'], event['gid'], event['subject'], event['ts']),
                          ('feature/trn', '6cd26a1', 'Fix terminal paste', NOW))
         self.assertEqual(event['url'], f'https://github.com/example-owner/termtuck/commit/{sha}')
+        self.assertEqual(event['files'], [])
+        self.assertEqual(event['image_files'], [{'path': 'docs/shot.png'}])
+
+    def test_image_list_is_bounded_and_ignores_other_files(self):
+        sha = '7' * 40
+        files = [{'filename': 'src/main.py'}, {'filename': '../outside.png'},
+                 {'filename': 'img/person' + chr(64) + 'example.org.png'},
+                 {'filename': 'img/removed.png', 'status': 'removed'}]
+        files.extend({'filename': f'img/{i}.png'} for i in range(20))
+
+        def get(path, **params):
+            if path.endswith('/repos'):
+                return [repo('shots')], False
+            if path.endswith('/activity'):
+                return [push(sha)], False
+            if path.endswith('/commits/' + sha):
+                return {'commit': {'message': 'Add screenshots'}, 'files': files,
+                        'parents': [{'sha': 'b' * 40}]}, False
+            self.fail(path)
+
+        events = activity.collect('example-owner', get=get, now=NOW)['events']
+        listed = events[0]['image_files']
+        self.assertEqual(listed, [{'path': 'img/removed.png', 'ref': 'b' * 40}] +
+                         [{'path': f'img/{i}.png'} for i in range(activity.MAX_IMAGE_FILES - 1)])
+
+        def no_commit_request(path, **params):
+            self.assertNotIn('/commits/', path)
+            return get(path, **params)
+
+        reused = activity.collect('example-owner', get=no_commit_request, now=NOW, previous_events=events)
+        self.assertEqual(reused['events'], events)
 
     def test_valid_empty_snapshot_stays_empty(self):
         with patch.object(github, 'read_snapshot', return_value={

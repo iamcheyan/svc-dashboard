@@ -87,7 +87,9 @@ def main():
         except (FileNotFoundError, ValueError):
             pass
     def public_activity():
-        data = collect_activity(owner)
+        prior = previous.get('activity') if previous.get('schema') == SCHEMA else None
+        rows = prior.get('events') if isinstance(prior, dict) and prior.get('ok') is True else None
+        data = collect_activity(owner, previous_events=rows if isinstance(rows, list) else ())
         for row in data['events']:
             for key in ('branch', 'subject', 'text'):
                 row[key] = public_label(row.get(key, ''))

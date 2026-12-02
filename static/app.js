@@ -3417,6 +3417,80 @@ async function renderActivityPage() {
   if (BOOT.static) { renderPublicFeed(true); return; }
   renderActivityFeed(await fetchGoalsData());
 }
+function activityImageFiles(event) {
+  const rows = Array.isArray(event.image_files) ? event.image_files : event.files;
+  return Array.isArray(rows) ? rows.filter(f => typeof f?.path === 'string' && IMG_EXT_RE.test(f.path) &&
+    f.path.split('/').every(part => part && part !== '.' && part !== '..')) : [];
+}
+
+function activityCommitTarget(url) {
+  const match = /^https:\/\/github\.com\/([a-z0-9-]+\/[\w.-]+)\/commit\/([a-f0-9]{40})$/i.exec(url || '');
+  return match && !/\/\.{1,2}$/.test(match[1]) ? {full: match[1], sha: match[2]} : null;
+}
+
+function openActImageDialog(button) {
+  const dialog = $("act-img-dialog"), grid = $("act-img-grid");
+  const repoLink = $("act-img-repo"), commitLink = $("act-img-commit");
+  const target = activityCommitTarget(button.dataset.imgCommit);
+  if (!dialog || dialog.open || !grid || !repoLink || !commitLink || !target) return;
+  const { full, sha } = target;
+  const images = JSON.parse(button.dataset.imgFiles || '[]');
+  grid.replaceChildren();
+  dialog.scrollTop = 0;
+  for (const { path, ref } of images) {
+    const revision = /^[a-f0-9]{40}$/.test(ref || '') ? ref : sha;
+    const encoded = path.split('/').map(encodeURIComponent).join('/');
+    const href = `https://github.com/${full}/blob/${revision}/${encoded}`;
+    const raw = `https://raw.githubusercontent.com/${full}/${revision}/${encoded}`;
+    const item = document.createElement("a");
+    item.className = "act-img-item";
+    item.href = href;
+    item.target = "_blank";
+    item.rel = "noopener noreferrer";
+    item.title = path;
+    const img = document.createElement("img");
+    img.loading = "lazy";
+    img.decoding = "async";
+    img.alt = ""; // The link has a visible filename below the preview.
+    img.referrerPolicy = "no-referrer";
+    const fallback = document.createElement("span");
+    fallback.className = "act-img-unavailable";
+    fallback.hidden = true;
+    fallback.textContent = t("act_img_unavailable");
+    img.addEventListener("error", () => { img.hidden = true; fallback.hidden = false; }, {once: true});
+    img.src = raw;
+    const caption = document.createElement("span");
+    caption.className = "act-img-caption";
+    caption.textContent = path;
+    item.append(img, fallback, caption);
+    grid.append(item);
+  }
+  repoLink.href = `https://github.com/${full}`;
+  commitLink.href = `https://github.com/${full}/commit/${sha}`;
+  dialog.showModal();
+}
+
+function bindActImageDialog(container) {
+  if (!container || container.dataset.imgBound) return;
+  container.dataset.imgBound = "1";
+  container.addEventListener("click", event => {
+    const button = event.target.closest(".act-img-open");
+    if (!button) return;
+    event.preventDefault();
+    openActImageDialog(button);
+  });
+  const dialog = $("act-img-dialog");
+  if (!dialog || dialog.dataset.bound) return;
+  dialog.dataset.bound = "1";
+  $("act-img-close")?.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => $("act-img-grid")?.replaceChildren());
+  dialog.addEventListener("click", event => {
+    if (event.target !== dialog) return;
+    const { left, right, top, bottom } = dialog.getBoundingClientRect();
+    if (event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom) dialog.close();
+  });
+}
+
 function renderActivityFeed(d) {
   const container = $("activity-body");
   if (!container) return;
@@ -3439,7 +3513,7 @@ function renderActivityFeed(d) {
   // 计数更新
   const nAll = activityEvents.length;
   const nCommit = activityEvents.filter(e => e.kind === "commit").length;
-  const nImg = activityEvents.filter(e => e.kind === "commit" && (e.files || []).some(f => IMG_EXT_RE.test(f.path))).length;
+  const nImg = activityEvents.filter(e => e.kind === "commit" && activityImageFiles(e).length).length;
   const nGithub = activityEvents.filter(isGithubCommit).length;
   const nLocal = activityEvents.filter(e => e.kind === "commit" && e.origin === "local").length;
   const nDone = activityEvents.filter(e => e.src === "done" || e.kind === "complete").length;
@@ -3463,7 +3537,7 @@ function renderActivityFeed(d) {
   // 筛选过滤 (类型筛选)
   const filtered = activityEvents.filter(e => {
     if (curActivityFilter === "commit") { if (e.kind !== "commit") return false; }
-    else if (curActivityFilter === "img") { if (e.kind !== "commit" || !(e.files || []).some(f => IMG_EXT_RE.test(f.path))) return false; }
+    else if (curActivityFilter === "img") { if (e.kind !== "commit" || !activityImageFiles(e).length) return false; }
     else if (curActivityFilter === "github") { if (!isGithubCommit(e)) return false; }
     else if (curActivityFilter === "local") { if (e.kind !== "commit" || e.origin !== "local") return false; }
     else if (curActivityFilter === "done") { if (e.src !== "done" && e.kind !== "complete") return false; }
@@ -3517,12 +3591,15 @@ function renderActivityFeed(d) {
         originBadge = `<span class="rc-tag rc-gh">${icon("git", 10)} GitHub</span>`;
       }
 
-      const files = e.files || [];
-      const imgFiles = files.filter(f => IMG_EXT_RE.test(f.path));
-      const hasImg = imgFiles.length > 0;
+      const files = Array.isArray(e.files) ? e.files : [];
+      const imgFiles = activityImageFiles(e);
       let imgBadge = "";
-      if (hasImg) {
-        imgBadge = `<span class="rc-tag rc-img" title="${escAttr(t("act_image_count", { n: imgFiles.length }))}">${icon("img", 11)} ${escHtml(t("act_has_img"))}${imgFiles.length > 1 ? ` (${imgFiles.length})` : ''}</span>`;
+      if (imgFiles.length) {
+        const label = `${icon("img", 14)} <span>${imgFiles.length}</span>`;
+        const title = escAttr(t("act_image_count", { n: imgFiles.length }));
+        imgBadge = activityCommitTarget(e.url)
+          ? `<button type="button" class="rc-tag rc-img act-img-open" aria-haspopup="dialog" aria-controls="act-img-dialog" aria-label="${escAttr(t('act_img_title'))}: ${title}" title="${title}" data-img-commit="${escAttr(e.url)}" data-img-files="${escAttr(JSON.stringify(imgFiles))}">${label}</button>`
+          : `<span class="rc-tag rc-img" title="${title}">${label}</span>`;
       }
 
       let filesHtml = "";
@@ -3665,6 +3742,7 @@ function renderActivityFeed(d) {
       ${clustersHtml}
     </div>`;
   }).join("") + `</div>`;
+  bindActImageDialog(container);
   if (typeof applyPagesX === "function" && isMobile()) {
     requestAnimationFrame(() => applyPagesX(false));
   }
