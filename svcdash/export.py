@@ -2,6 +2,7 @@
 """Generate sanitized machine and Magpie JSON for the public dashboard."""
 import gzip
 import json
+import math
 import os
 import re
 import subprocess
@@ -90,6 +91,27 @@ def _reusable_native_magpie():
     from svcdash.magpie_native import snapshot_is_publishable
     data = read_public_cache("native")
     return data if snapshot_is_publishable(data) else None
+
+
+def _native_magpie_cache_saved_at(snapshot):
+    """Return the cache file write time only when it stores this native snapshot."""
+    from svcdash.magpie import _PUBLIC_CACHE_DIR, read_public_cache
+    from svcdash.magpie_native import snapshot_is_publishable
+    cached = read_public_cache("native")
+    if not snapshot_is_publishable(cached) or not isinstance(snapshot, dict):
+        return None
+    candidate = dict(snapshot)
+    candidate.pop("maskingRecent", None)  # transient exporter handoff, never stored
+    candidate.pop("stale", None)  # exporter annotation, never stored
+    if candidate != cached:
+        return None
+    try:
+        saved_at = os.path.getmtime(os.path.join(_PUBLIC_CACHE_DIR, "magpie-native.json"))
+    except OSError:
+        return None
+    if not math.isfinite(saved_at) or saved_at <= 0:
+        return None
+    return int(saved_at)
 
 
 def _start_native_magpie_process():
@@ -437,6 +459,11 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
             native_magpie["stale"] = True
             home_quotas = native_magpie.get("homeQuotas", home_quotas)
             group_preview = native_magpie.get("groupPreview", group_preview)
+    source_cache_saved_at = (
+        (previous_magpie or {}).get("source_cache_saved_at")
+        if not magpie_ok and native_magpie is previous_snapshot
+        else _native_magpie_cache_saved_at(native_magpie)
+    )
     machine_pages = {}
     repo_identity_markers = _local_git_identity_markers()
     for lang in LANG_KEYS:
@@ -579,6 +606,8 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
         pass
     if magpie_ok and native_magpie:
         magpie_json = {"ok": True, "generated_at": int(now), "snapshot": native_magpie}
+        if source_cache_saved_at is not None:
+            magpie_json["source_cache_saved_at"] = source_cache_saved_at
         try:
             from svcdash.masking_snapshot import project_recent, valid_snapshot
             masking = None

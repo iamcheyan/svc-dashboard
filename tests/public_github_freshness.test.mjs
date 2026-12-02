@@ -68,12 +68,12 @@ const clockAndSnapshots = `(() => {
     agents:[{id:'pi',count:42000},{id:'DO NOT RENDER',count:123}],
     providers:[{id:'codex',count:42000}], categories:[{id:'secret',count:42000}],
     checked:[{id:'pi',looked:49,masked:47}]};
-  const magpie = {ok:true, generated_at:stamp, snapshot:{usage:{today:{...usage, cache_read:0, reasoning:0}}, state:{settings:{}},
+  const magpie = {ok:true, generated_at:stamp, source_cache_saved_at:stamp-36000, snapshot:{usage:{today:{...usage, cache_read:0, reasoning:0}}, state:{settings:{}},
     masking:{sampledAt:stamp,periods:{'7':report,'30':{...report,masked:2752481}},recent:[
       {minute:Math.floor(stamp/60)*60,agent:'pi',provider:'opencode-go',count:4,kinds:['api_key','email'],model:'DO NOT RENDER'},
       {minute:Math.floor(stamp/60)*60,agent:'pi',provider:'PRIVATE ALIAS',count:5,kinds:['password']},
     ]}}};
-  const fx = window.fx = {build, machine, machinePayload:machine(1), payload:build(1), refs:0, reads:0, calls:[], errors:[], rateLimit:false,
+  const fx = window.fx = {build, machine, machinePayload:machine(1), magpiePayload:magpie, payload:build(1), refs:0, reads:0, calls:[], errors:[], rateLimit:false,
     advance(ms) {
       now += ms;
       for (const [id, timer] of [...timers]) if (now >= timer.until && timers.delete(id)) timer.fn();
@@ -100,7 +100,7 @@ const clockAndSnapshots = `(() => {
       if (url.pathname.includes('/github-data/')) return Response.json(fx.machinePayload);
       return new Response('', {status:404});
     }
-    if (url.hostname === 'raw.githubusercontent.com' && url.pathname.endsWith('/magpie.json')) return Response.json(magpie);
+    if (url.hostname === 'raw.githubusercontent.com' && url.pathname.endsWith('/magpie.json')) return Response.json(fx.magpiePayload);
     if (url.origin === location.origin && url.pathname.startsWith('/static/')) return realFetch(input, options);
     return new Response('', {status:404});
   };
@@ -307,6 +307,7 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
     await until(() => evaluate(`document.querySelector('#pr-list')?.innerText.includes('Browser PR 1')`));
     const capture = async name => {
       if (!process.env.SVC_UI_SCREENSHOTS) return;
+      await sleep(320); // Let page-track and tab transitions settle before capturing.
       await mkdir(process.env.SVC_UI_SCREENSHOTS, {recursive: true});
       const {data} = await send('Page.captureScreenshot', {format:'png', captureBeyondViewport:false});
       await writeFile(join(process.env.SVC_UI_SCREENSHOTS, `${name}.png`), Buffer.from(data, 'base64'));
@@ -369,6 +370,20 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
         assert.equal(await fits(), true, route);
         assert.deepEqual(await evaluate('fx.errors'), [], route);
         assert.equal(await evaluate(`!!document.querySelector('#btn-refresh-quota, [data-provider-switch], #pr-nudge')`), false, route);
+        if (route === 'usage&utab=usage') {
+          const fresh = await evaluate(`document.querySelector('#mp-fresh-time').textContent`);
+          assert.match(fresh, /Snapshot generated/);
+          assert.match(fresh, /Magpie cache write time:/);
+          const dates = await evaluate(`(() => { const p=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}),e=fx.magpiePayload; return {generated:p.format(e.generated_at*1000),cached:p.format(e.source_cache_saved_at*1000)}; })()`);
+          assert.ok(fresh.includes(dates.generated) && fresh.includes(dates.cached));
+          await evaluate(`(async()=>{fx.magpiePayload={ok:true,generated_at:fx.magpiePayload.generated_at,snapshot:fx.magpiePayload.snapshot}; await refreshMagpieUsage(true)})()`);
+          const old = await evaluate(`document.querySelector('#mp-fresh-time').textContent`);
+          assert.match(old, /Snapshot generated/);
+          assert.match(old, /Magpie cache write time: unknown/);
+          assert.equal(await fits(), true);
+          await evaluate(`(async()=>{fx.magpiePayload.source_cache_saved_at=fx.magpiePayload.generated_at-36000; await refreshMagpieUsage(true)})()`);
+          await until(() => evaluate(`document.querySelector('#mp-fresh-time').textContent.includes('Magpie cache write time:')`));
+        }
         if (route === 'extensions') {
           await clickVisible('[data-ext-tab=mcp]');
           assert.equal(await evaluate(`document.querySelectorAll('#extensions-view-mcp .ext-library-entry').length`), 2);
@@ -391,6 +406,13 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
       await until(() => evaluate(`document.querySelector('#magpie-native-usage')?.shadowRoot?.querySelector('.svc-static-note')`));
       assert.equal(await evaluate(`fx.calls.some(([url, creds]) => url.endsWith('/magpie.json') && creds === 'omit')`), true);
       await until(() => evaluate(`document.querySelector('#magpie-native-usage').shadowRoot.querySelector('#stats')?.innerText.includes('42')`));
+      const nativeFresh = await evaluate(`document.querySelector('#magpie-native-freshness')?.textContent`);
+      assert.match(nativeFresh, /Snapshot generated/);
+      assert.match(nativeFresh, /Magpie cache write time:/);
+      await evaluate(`(async()=>{fx.magpiePayload={ok:true,generated_at:fx.magpiePayload.generated_at,snapshot:fx.magpiePayload.snapshot}; await loadStaticMagpieSnapshot(true); await ensureNativeMagpie('usage',true)})()`);
+      assert.match(await evaluate(`document.querySelector('#magpie-native-freshness').textContent`), /Magpie cache write time: unknown/);
+      await evaluate(`(async()=>{fx.magpiePayload.source_cache_saved_at=fx.magpiePayload.generated_at-36000; await loadStaticMagpieSnapshot(true); await ensureNativeMagpie('usage',true)})()`);
+      await until(() => evaluate(`document.querySelector('#magpie-native-freshness').textContent.includes('Magpie cache write time:')`));
       assert.equal(await fits(), true);
       assert.deepEqual(await evaluate('fx.errors'), []);
       await capture(`${width}-magpie`);
