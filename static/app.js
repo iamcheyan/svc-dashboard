@@ -120,6 +120,7 @@ async function loadStaticMachineSnapshot(force = false) {
   return page;
 }
 function magpieSnapshotFreshnessText(envelope = staticMagpieEnvelope) {
+  // generated_at belongs to this export; cache_saved_at only describes the matching native cache file.
   const date = value => Number.isFinite(value) && value > 0
     ? new Date(value * 1000).toLocaleString(LOCALE_TAG, {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'})
     : '';
