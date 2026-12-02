@@ -2220,8 +2220,22 @@ a.btn-agent-top {
   border-color: var(--border-faint);
 }
 .mp-period-fresh {
+  max-width:min(100%, 390px);
   font-size: 11px;
+  line-height:1.45;
   color: var(--text-dim);
+  white-space:normal;
+}
+.magpie-snapshot-freshness {
+  margin:0 0 10px;
+  color:var(--text-dim);
+  font-size:11px;
+  line-height:1.5;
+  overflow-wrap:anywhere;
+}
+#usage-page .mp-toolbar-right { min-width:0; }
+@media(max-width:600px) {
+  #usage-page .mp-period-fresh { flex-basis:100%; }
 }
 .mp-kpis {
   grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)) !important;

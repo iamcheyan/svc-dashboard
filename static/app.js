@@ -4,6 +4,7 @@ function withSessionOptions(options = {}) {
   return options;
 }
 const publicSnapshotState = { machine: null, magpie: null, ref: null };
+let staticMagpieEnvelope = null;
 const publicSnapshotInflight = { machine: null, magpie: null, ref: null };
 const publicSnapshotChecked = { machine: 0, magpie: 0, ref: 0 };
 const publicGithubKeys = { activity: null, pullrequests: null, githubContributions: null, chezmoiIssues: null };
@@ -118,6 +119,20 @@ async function loadStaticMachineSnapshot(force = false) {
   if (updated && BOOT.generatedAt) updated.textContent = new Date(BOOT.generatedAt * 1000).toLocaleString({zh:'zh-CN',en:'en-US',ja:'ja-JP'}[lang]);
   return page;
 }
+function magpieSnapshotFreshnessText(envelope = staticMagpieEnvelope) {
+  const date = value => Number.isFinite(value) && value > 0
+    ? new Date(value * 1000).toLocaleString(LOCALE_TAG, {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'})
+    : '';
+  if (!envelope || typeof envelope !== 'object') return '';
+  const generated = date(Number(envelope.generated_at));
+  const cached = date(Number(envelope.source_cache_saved_at));
+  if (!generated) return '';
+  return t('mp_snapshot_freshness', {
+    generated,
+    cached: cached || t('mp_snapshot_cache_unknown'),
+  });
+}
+
 async function loadStaticMagpieSnapshot(force = false) {
   let url = BOOT.magpieSnapshotUrl;
   if (!BOOT.static) {
@@ -128,7 +143,11 @@ async function loadStaticMagpieSnapshot(force = false) {
   }
   if (!url) return window.SVC_MAGPIE_SNAPSHOT || null;
   const value = await fetchPublicSnapshot('magpie', url, force).catch(() => null);
-  return value?.snapshot && typeof value.snapshot === 'object' ? value.snapshot : null;
+  if (value?.snapshot && typeof value.snapshot === 'object') {
+    staticMagpieEnvelope = value;
+    return value.snapshot;
+  }
+  return null;
 }
 if (BOOT.static) {
   const nativeFetch = window.fetch.bind(window);
@@ -6458,7 +6477,7 @@ function renderMagpieUsage(d) {
   const freshEl = $("mp-fresh-time");
   if (freshEl && d.fetched_at) {
     const dateStr = new Date(d.fetched_at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    freshEl.textContent = `Updated ${dateStr}`;
+    freshEl.textContent = BOOT.static ? magpieSnapshotFreshnessText() : `Updated ${dateStr}`;
   }
 }
 
@@ -6472,6 +6491,10 @@ async function refreshMagpieUsage(force = false) {
   const snapshotPromise = BOOT.static ? loadStaticMagpieSnapshot(force) : Promise.resolve(null);
   const [d, snapshot] = await Promise.all([dataPromise, snapshotPromise]);
   if(curMagpiePeriod === requestedPeriod) renderMagpieUsage(d);
+  if (BOOT.static) {
+    const freshness = $('mp-fresh-time');
+    if (freshness) freshness.textContent = magpieSnapshotFreshnessText();
+  }
   if(curMagpiePeriod === requestedPeriod) {
     const quotas = BOOT.static ? (snapshot?.quotas || BOOT.homeQuotas || []) : (d?.quotas || []);
     renderMagpieQuotas(Array.isArray(quotas) ? quotas : [], $("mp-quota-grid"));
@@ -6753,8 +6776,17 @@ async function ensureNativeMagpie(view,refresh=false) {
     component=document.createElement('section');component.className='magpie-native-view';component.id='magpie-native-'+view;
     component.setAttribute('aria-label',t(routing?'agent_sub_routing':groups?'agent_sub_groups':'agent_sub_magpie_usage'));
     component.textContent=t('a_loading');
-    nativeMagpieViews[view]=component;host.replaceChildren(component);
+    nativeMagpieViews[view]=component;
+    if (BOOT.static && view === 'usage') {
+      const freshness=document.createElement('p');freshness.className='magpie-snapshot-freshness';freshness.id='magpie-native-freshness';
+      freshness.setAttribute('role','note');freshness.textContent=magpieSnapshotFreshnessText();
+      host.replaceChildren(freshness,component);
+    } else host.replaceChildren(component);
     new IntersectionObserver(entries=>{for(const entry of entries)nativeMagpiePost(component,{type:'svc-magpie-active',active:entry.isIntersecting});}).observe(component);
+  }
+  if (BOOT.static && view === 'usage') {
+    const freshness=host.querySelector('#magpie-native-freshness');
+    if (freshness) freshness.textContent=magpieSnapshotFreshnessText();
   }
   if (!component.magpieReady || (BOOT.static && component.magpieSnapshot !== snapshot)) {
     if (BOOT.static) {
