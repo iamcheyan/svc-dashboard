@@ -49,6 +49,20 @@ def read_public_cache(name):
         return None
 
 
+def public_cache_worth_keeping(name, data):
+    """Skip writing a cache that would publish an empty panel tomorrow."""
+    if not isinstance(data, dict):
+        return False
+    if str(name).startswith("usage-"):
+        calls = data.get("calls")
+        return (type(calls) is int and calls > 0) or bool(data.get("series"))
+    if name == "routing":
+        return bool(data.get("groups") or data.get("models") or data.get("pools"))
+    if name == "providers":
+        return bool(data.get("providers"))
+    return True
+
+
 def write_public_cache(name, data):
     """Atomically persist only caller-sanitized display data, readable by the publisher."""
     if name not in _PUBLIC_CACHE_NAMES or not isinstance(data, dict):
@@ -211,7 +225,9 @@ def get_magpie_usage(period="today", force=False):
                 data["quotas"] = []
             with _cache_lock:
                 _usage_cache[period] = (now, data)
-            write_public_cache("usage-" + period, _public_usage_cache(data))
+            usage_cache = _public_usage_cache(data)
+            if public_cache_worth_keeping("usage-" + period, usage_cache):
+                write_public_cache("usage-" + period, usage_cache)
             return data
     except Exception as e:
         with _cache_lock:
@@ -564,7 +580,9 @@ def get_magpie_routing(force=False):
         }
         with _cache_lock:
             _routing_cache = (now, res)
-        write_public_cache("routing", _public_routing_cache(res))
+        routing_cache = _public_routing_cache(res)
+        if public_cache_worth_keeping("routing", routing_cache):
+            write_public_cache("routing", routing_cache)
         return res
     except Exception as e:
         if cached is not None:
@@ -632,7 +650,9 @@ def get_magpie_providers(force=False):
         }
         with _cache_lock:
             _providers_cache = (now, res)
-        write_public_cache("providers", _public_providers_cache(res))
+        providers_cache = _public_providers_cache(res)
+        if public_cache_worth_keeping("providers", providers_cache):
+            write_public_cache("providers", providers_cache)
         return res
     except Exception as e:
         if cached is not None:

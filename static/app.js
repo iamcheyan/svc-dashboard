@@ -72,7 +72,10 @@ function validatePublicGithubSnapshot(value) {
     const section = value?.[key], previous = publicGithubKeys[key];
     const timestamp = section?.updated_at;
     const validTime = typeof timestamp === 'number' && timestamp > 0 && Number.isFinite(new Date(timestamp * 1000).getTime());
-    if (section?.ok === true && validate(section) && validTime && timestamp >= (previous?.updated_at || 0)) {
+    // A fresh empty activity feed must not erase a populated one.
+    const emptiesFeed = key === 'activity' && Array.isArray(section?.events) && !section.events.length &&
+      Array.isArray(previous?.events) && previous.events.length > 0;
+    if (section?.ok === true && validate(section) && validTime && !emptiesFeed && timestamp >= (previous?.updated_at || 0)) {
       publicGithubKeys[key] = section;
       publicGithub.delayed.delete(key);
     } else publicGithub.delayed.add(key);
