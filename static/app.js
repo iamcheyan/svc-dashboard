@@ -1563,6 +1563,7 @@ async function load(alsoSys) {
       if (BOOT.static) {
         const previousChart = BOOT.chartData;
         await loadStaticMachineSnapshot(!!alsoSys);
+        if (publicGithubView() === 'feed') renderPublicFeed();
         if (BOOT.apiData && BOOT.apiData.ok !== false) applyApiData(BOOT.apiData);
         if (BOOT.sysData) renderSys(BOOT.sysData);
         if (BOOT.vmsData) renderVms(BOOT.vmsData);
@@ -1724,13 +1725,34 @@ function publicGithubControl(anchor, id, key, allowRefresh = false) {
   $(id + '-refresh')?.setAttribute('aria-disabled', String(!!publicGithub.pending));
   updatePublicGithubStatus(status, key);
 }
+function publicMachineActivity() {
+  const source = BOOT.goalsData;
+  if (publicGithub.machineActivitySource !== source) {
+    publicGithub.machineActivitySource = source;
+    publicGithub.machineActivity = (Array.isArray(source?.events) ? source.events : []).flatMap(event => {
+      if (!Number.isFinite(event?.ts) || event.ts <= 0 || event.kind === 'commit') return [];
+      if (event.src === 'done' || event.kind === 'complete') {
+        return [{ts: event.ts, kind: 'complete', src: 'done', text: t('act_goals')}];
+      }
+      if (event.src === 'watchdog') {
+        const kind = Object.hasOwn(EV_META, event.kind) ? event.kind : 'other';
+        return [{ts: event.ts, kind, src: 'watchdog', text: t('act_watchdog')}];
+      }
+      return [];
+    });
+  }
+  return publicGithub.machineActivity || [];
+}
 function renderPublicFeed(force = false) {
-  const activity = publicGithubKeys.activity;
+  const activity = publicGithubKeys.activity, machineActivity = publicMachineActivity();
+  $('act-filters')?.querySelector('[data-af="local"]')?.setAttribute('hidden', '');
   publicGithubControl($('act-filters'), 'act-github-fresh', 'activity', true);
   if ($('act-github-fresh')) $('act-github-fresh').parentElement.hidden = false;
-  if ((activity || publicGithub.checkedAt !== null) && (force || publicGithub.feed !== activity)) {
+  if ((activity || machineActivity.length || publicGithub.checkedAt !== null) &&
+      (force || publicGithub.feed !== activity || publicGithub.feedMachineActivity !== machineActivity)) {
     publicGithub.feed = activity;
-    renderActivityFeed(activity);
+    publicGithub.feedMachineActivity = machineActivity;
+    renderActivityFeed(activity || machineActivity.length ? {events: [...(activity?.events || []), ...machineActivity].sort((a, b) => b.ts - a.ts)} : null);
   }
 }
 function renderPublicPullRequests() {
@@ -1754,7 +1776,7 @@ function renderPublicGithubView(view) {
   publicGithubControl($('hp-activity-list'), 'hp-activity-fresh', 'activity');
   publicGithubControl($('hp-github-chart'), 'hp-github-fresh', 'githubContributions');
   if (!activity && publicGithub.checkedAt === null) return;
-  const previous = publicGithub.home;
+  const previous = publicGithub.home, machineActivity = publicMachineActivity();
   if (previous.pullrequests !== pullrequests) {
     homePrData = pullrequests;
     renderHomePr();
@@ -1763,8 +1785,8 @@ function renderPublicGithubView(view) {
     if (activity) renderSnapshotRepositories(activity.events);
     else renderRecentRepositories(null);
   }
-  if (previous.activity !== activity || previous.pullrequests !== pullrequests) {
-    renderHomeActivityLog(activity?.events || [], []);
+  if (previous.activity !== activity || previous.pullrequests !== pullrequests || previous.machineActivity !== machineActivity) {
+    renderHomeActivityLog([...(activity?.events || []), ...machineActivity], []);
   }
   if (previous.githubContributions !== githubContributions || previous.activity !== activity) {
     githubHeatmapData = githubContributions && { ...githubContributions, activityEvents: activity?.events,
@@ -1774,8 +1796,8 @@ function renderPublicGithubView(view) {
       renderMonthCalendar();
     }
   }
-  if (previous.pullrequests !== pullrequests || previous.githubContributions !== githubContributions) renderHomeRepoRanks();
-  publicGithub.home = { activity, pullrequests, githubContributions };
+  if (!previous.checked || previous.pullrequests !== pullrequests || previous.githubContributions !== githubContributions) renderHomeRepoRanks();
+  publicGithub.home = { activity, pullrequests, githubContributions, machineActivity, checked: publicGithub.checkedAt !== null };
 }
 
 let lastUpdatedTs = Date.now();
@@ -2624,7 +2646,7 @@ const VM_CHARTS = {
 let vmPeriod = "hour", vmExpanded = null, vmHistory = Object.create(null);
 
 function monitorTime(ts) {
-  return Number.isFinite(ts) && ts > 0
+  return Number.isFinite(ts) && ts > 0 && Number.isFinite(new Date(ts * 1000).getTime())
     ? `<time datetime="${new Date(ts * 1000).toISOString()}">${escHtml(new Date(ts * 1000).toLocaleString(LOCALE_TAG))}</time>` : "";
 }
 function vmMetric(key, value, axis = false) {
@@ -6459,8 +6481,12 @@ async function refreshMagpieUsage(force = false) {
   const sameBatch = !data?.stale && machine && machine.generated_at === staticMagpieEnvelope?.generated_at;
   const freshness = $('mp-fresh-time');
   if (freshness) freshness.textContent = magpieSnapshotFreshnessText(sameBatch ? staticMagpieEnvelope : machine);
-  const quotas = (sameBatch ? snapshot?.quotas : null) || page?.homeQuotas;
-  renderMagpieQuotas(Array.isArray(quotas) ? quotas : [], $("mp-quota-grid"));
+  const nativeQuotas = machine && machine.generated_at === staticMagpieEnvelope?.generated_at ? snapshot?.quotas : null;
+  const quotas = Array.isArray(nativeQuotas) && nativeQuotas.length ? nativeQuotas :
+    (page?.homeQuotas || []).map(quota => ({ ...quota, windows: (quota.windows || [])
+      .filter(window => Number.isFinite(window.remaining))
+      .map(window => ({ ...window, used: 100 - window.remaining })) }));
+  renderMagpieQuotas(quotas, $("mp-quota-grid"));
 }
 
 async function loadMagpieRouting(force = false) {
@@ -6602,9 +6628,9 @@ function renderMagpieGraph(route, data) {
     const row=document.createElement('li');
     row.classList.toggle('on',!!(answered || trying));row.classList.toggle('rest',!!seat.rest);
     const remaining=typeof seat.used==='number'?Math.max(0,Math.min(100,100-seat.used)):null;
-    const label=trying?t('rt_answering'):answered?t('rt_answered'):seat.rest?t('rt_resting'):remaining!==null?t('rt_remain_pct',{n:Math.round(remaining)}):seat.kind==='key'?t('rt_one_key'):t('rt_ready');
+    const label=trying?mpRouteStatus(attempt):answered?t('rt_answered'):seat.rest?t('rt_resting'):remaining!==null?t('rt_remain_pct',{n:Math.round(remaining)}):seat.kind==='key'?t('rt_one_key'):t('rt_ready');
     row.innerHTML=`<i class="dot"></i><b><span class="ic">${renderProviderIcon(seat.icon || seat.provider || 'generic')}</span><span class="who pii">${escHtml(seat.who || seat.name || seat.provider || '—')}</span>${seat.plan?`<small>${escHtml(seat.plan)}</small>`:''}<code class="mdl">${escHtml(seat.model || '—')}</code>${seat.fallback?`<small class="fb">${escHtml(t('rt_fallback'))}</small>`:''}</b><em>${escHtml(label)}</em>${remaining!==null?`<div class="bar"><i style="width:${remaining}%"></i></div>`:''}`;
-    const path=wire(row,answered || trying);
+    const path=wire(row,answered || (!BOOT.static && trying));
     row.addEventListener('mouseenter',()=>path.classList.add('lit'));
     row.addEventListener('mouseleave',()=>path.classList.remove('lit'));
     stage.querySelector('.rt-accts').appendChild(row);
@@ -6618,7 +6644,7 @@ function renderMagpieGraph(route, data) {
 
 // Read-only Magpie snapshots. No configuration is mutated in the browser.
 function mpRouteStatus(route) {
-  if (!route.done) return t('rt_answering');
+  if (!route.done) return t(BOOT.static ? 'hp_route_pending_at_sample' : 'rt_answering');
   return route.status ? `HTTP ${route.status}` : '—';
 }
 function mpValue(value, format = String) {
@@ -6642,7 +6668,8 @@ function renderMagpieRouting(data) {
   const picked=visible.find(r=>curRoutingPicked && r.seq===curRoutingPicked.seq && r.id===curRoutingPicked.id) || visible[0];
   const stats=[['rt_stat_requests',totals.requests],['rt_stat_rerouted',totals.rerouted],['rt_stat_errors',totals.errors]];
   const listScroll=box.querySelector('.mp-route-rows')?.scrollTop || 0;
-  box.innerHTML=`<div class="mp-observer-note"><span>${escHtml(t('mp_readonly'))}</span><span>${data.stale?'⚠ '+escHtml(t('pr_stale'))+' · ':''}${data.fetched_at?escHtml(new Date(data.fetched_at*1000).toLocaleTimeString(LOCALE_TAG)):''}</span></div>
+  const sampled = monitorTime(data.fetched_at);
+  box.innerHTML=`<div class="mp-observer-note"><span>${escHtml(t('mp_readonly'))}</span><span>${data.stale?'⚠ '+escHtml(t('pr_stale'))+' · ':''}${sampled ? `${escHtml(t('hp_route_snapshot_note'))} ${sampled}` : ''}</span></div>
     <div class="mp-route-stats">${stats.map(([key,value])=>`<div class="mp-stat"><strong>${mpValue(value,n=>Number(n).toLocaleString(LOCALE_TAG))}</strong><span>${escHtml(t(key))}</span></div>`).join('')}</div>
     ${!data.ok?`<div class="gempty">${escHtml(t('a_fail',{e:'Magpie'}))}</div>`:`<div class="mp-route-columns"><section class="mp-route-list"><div class="mp-section-title"><h3 class="title-with-icon">${icon('clock', 15)} ${escHtml(t('mp_recent_requests'))}</h3><div class="filters"><button type="button" class="chip ${routingReqTab==='all'?'active':''}" data-mp-filter="all">${escHtml(t('pr_all'))}</button><button type="button" class="chip ${routingReqTab==='errors'?'active':''}" data-mp-filter="errors">${escHtml(t('mp_errors'))}</button></div></div>
     <div class="mp-route-rows">${visible.length?visible.map((r,index)=>`<button type="button" class="mp-request-row ${r===picked?'active':''}" aria-pressed="${r===picked}" data-mp-route="${index}"><span class="mp-request-meta"><span>#${escHtml(r.seq ?? '—')} · ${escHtml(r.agent || '—')}</span><time>${escHtml(r.time?new Date(r.time).toLocaleTimeString(LOCALE_TAG):'—')}</time></span><b>${escHtml(r.served || r.model || '—')}</b><span class="mp-request-meta"><span>${escHtml(r.provider || '—')}</span><span class="${failed(r)?'t-red':''}">${escHtml(mpRouteStatus(r))}</span></span></button>`).join(''):`<div class="gempty">${escHtml(t('mp_empty'))}</div>`}</div></section>
@@ -6711,6 +6738,7 @@ async function ensureNativeMagpie(view,refresh=false) {
     return;
   }
   if (BOOT.static && routing) {
+    $('btn-atab-routing')?.querySelector('span')?.replaceChildren(t('hp_route_snapshot_title'));
     if (!host.firstElementChild) {
       const requests = document.createElement('div'), config = document.createElement('div');
       requests.id = 'rt';
@@ -7291,6 +7319,55 @@ function initUsagePage() {
   }
   select(curUsageTab);refreshUsagePage();
 }
+function paintHomeRoutes(host, rows, count, fallback, snapshot = false) {
+  function routeLaneIcon(src) {
+    if (typeof src !== 'string' || !/^(?:\/static\/magpie-native\/icons\/[a-zA-Z0-9_-]+\.(?:png|svg)|\/api\/magpie\/native\/icons\/[a-f0-9]+\.(?:png|svg|webp))$/.test(src)) return '';
+    return `<img class="hp-route-native-icon" src="${escAttr(src)}" alt="">`;
+  }
+  if (snapshot && !rows.length) {
+    const markup = `<p class="gempty">${escHtml(t('hp_route_' + fallback))}</p>`;
+    if (host.routeMarkup !== markup) { host.routeMarkup = markup; host.innerHTML = markup; }
+    return;
+  }
+  const paint = () => {
+    const wire = `<svg class="hp-route-wire" viewBox="0 0 44 14" preserveAspectRatio="none" aria-hidden="true"><path d="M1 10 H12 C19 10 25 4 32 4 H43"/><path class="signal" pathLength="100" d="M1 10 H12 C19 10 25 4 32 4 H43"/></svg>`;
+    const markup = Array.from({length:snapshot ? rows.length : 3}, (_, i) => {
+      const row = rows[i];
+      if (!row) return `<div class="hp-route-lane idle" ${i ? 'aria-hidden="true"' : ''}><span class="hp-route-index" aria-hidden="true">0${i+1}</span><span>${!i ? escHtml(t('hp_route_' + fallback)) : '—'}</span></div>`;
+      const parts = [`<span class="hp-route-part agent" title="${escAttr(row.agent || '—')}">${routeLaneIcon(row.agentIcon)}<span>${escHtml(row.agent || '—')}</span></span>`, `<span class="hp-route-part group" title="${escAttr(row.group || '—')}">${escHtml(row.group || '—')}</span>`, `<span class="hp-route-part model" title="${escAttr(row.model || '—')}">${routeLaneIcon(row.providerIcon)}<span>${escHtml(row.model || '—')}</span></span>`].join(wire);
+      const status = row.time
+        ? `<time datetime="${row.time.toISOString()}" title="${escAttr(row.time.toLocaleString(LOCALE_TAG))}">${escHtml(row.time.toLocaleTimeString(LOCALE_TAG, {hour:'2-digit', minute:'2-digit'}))}</time>`
+        : escHtml(t('hp_route_' + row.state));
+      return `<div class="hp-route-lane" data-state="${escAttr(row.state)}"><span class="hp-route-index" aria-hidden="true">0${i+1}</span><div class="hp-route-path">${parts}</div><span class="hp-route-state" data-state="${escAttr(row.state)}">${status}${i === 0 && count > 3 ? ` <small title="${escAttr(t('hp_route_more_active'))}">+${count - 3}</small>` : ''}</span></div>`;
+    }).join('');
+    if (host.routeMarkup !== markup) { host.routeMarkup = markup; host.innerHTML = markup; }
+  };
+  paint();
+}
+
+function renderHomeRoutingSnapshot(machine) {
+  const section = $('hp-live-routing'), host = $('hp-live-routing-view'), note = $('hp-routing-note');
+  if (!section || !host || !note) return;
+  section.hidden = false;
+  const data = machineSnapshotPage(machine)?.magpieRouting;
+  const label = value => typeof value === 'string' ? value.trim().slice(0, 120) : '';
+  const rows = data?.ok && Array.isArray(data.routes) ? data.routes
+    .filter(route => route?.done === true)
+    .map(route => ({
+      agent: label(route.agent), group: label(route.group?.ref) || label(route.model), model: label(route.served),
+      state: 'recent', time: typeof route.time === 'string' ? new Date(route.time) : null,
+    }))
+    .filter(row => row.time && Number.isFinite(+row.time))
+    .sort((a, b) => b.time - a.time).slice(0, 3) : [];
+  section.dataset.snapshot = 'true';
+  section.querySelector('#hp-live-routing-title > span').textContent = t('hp_route_snapshot_title');
+  const sampled = monitorTime(data?.fetched_at);
+  const when = sampled || monitorTime(machine?.generated_at);
+  note.hidden = !data?.ok || !when;
+  note.innerHTML = note.hidden ? '' : `${escHtml(t(sampled ? 'hp_route_snapshot_note' : 'hp_route_snapshot_generated'))} ${when}${data.stale ? ' · ' + escHtml(t('pr_stale')) : ''}`;
+  paintHomeRoutes(host, rows, 0, data?.ok ? 'snapshot_empty' : 'offline', true);
+}
+
 function startHomeRoutes() {
   const host = $('hp-live-routing-view'), section = $('hp-live-routing');
   if (!host || !section || BOOT.static || BOOT.readonly || !((isMobile() ? page === 0 : curCat === 'home'))) return;
@@ -7298,24 +7375,10 @@ function startHomeRoutes() {
   if (host.dataset.ready) return;
   host.dataset.ready = '1';
   let busy = false, visible = false;
-  function routeLaneIcon(src) {
-    if (typeof src !== 'string' || !/^(?:\/static\/magpie-native\/icons\/[a-zA-Z0-9_-]+\.(?:png|svg)|\/api\/magpie\/native\/icons\/[a-f0-9]+\.(?:png|svg|webp))$/.test(src)) return '';
-    return `<img class="hp-route-native-icon" src="${escAttr(src)}" alt="">`;
-  }
   host.addEventListener('error', event => {
     if (event.target.matches?.('.hp-route-native-icon')) event.target.hidden = true;
   }, true);
-  function paint(rows, count, fallback) {
-    const wire = `<svg class="hp-route-wire" viewBox="0 0 44 14" preserveAspectRatio="none" aria-hidden="true"><path d="M1 10 H12 C19 10 25 4 32 4 H43"/><path class="signal" pathLength="100" d="M1 10 H12 C19 10 25 4 32 4 H43"/></svg>`;
-    const markup = Array.from({length:3}, (_, i) => {
-      const row = rows[i];
-      if (!row) return `<div class="hp-route-lane idle" ${i ? 'aria-hidden="true"' : ''}><span class="hp-route-index" aria-hidden="true">0${i+1}</span><span>${!i ? escHtml(t('hp_route_' + fallback)) : '—'}</span></div>`;
-      const parts = [`<span class="hp-route-part agent" title="${escAttr(row.agent || '—')}">${routeLaneIcon(row.agentIcon)}<span>${escHtml(row.agent || '—')}</span></span>`, `<span class="hp-route-part group" title="${escAttr(row.group || '—')}">${escHtml(row.group || '—')}</span>`, `<span class="hp-route-part model" title="${escAttr(row.model || '—')}">${routeLaneIcon(row.providerIcon)}<span>${escHtml(row.model || '—')}</span></span>`].join(wire);
-      return `<div class="hp-route-lane" data-state="${escAttr(row.state)}"><span class="hp-route-index" aria-hidden="true">0${i+1}</span><div class="hp-route-path">${parts}</div><span class="hp-route-state" data-state="${escAttr(row.state)}">${escHtml(t('hp_route_' + row.state))}${i === 0 && count > 3 ? ` <small title="${escAttr(t('hp_route_more_active'))}">+${count - 3}</small>` : ''}</span></div>`;
-    }).join('');
-    if (host.routeMarkup !== markup) { host.routeMarkup = markup; host.innerHTML = markup; }
-  }
-  paint([], 0, 'loading');
+  paintHomeRoutes(host, [], 0, 'loading');
   async function refresh() {
     if (busy || !visible || document.hidden || !(isMobile() ? page === 0 : curCat === 'home')) return;
     busy = true;
@@ -7323,14 +7386,31 @@ function startHomeRoutes() {
       const response = await fetch('/api/magpie/home-routes', {cache:'no-store', signal:AbortSignal.timeout(20000)});
       if (!response.ok) throw new Error();
       const data = await response.json();
-      paint(data.rows, data.activeCount, 'idle');
-    } catch (_) { paint([], 0, 'offline'); }
+      paintHomeRoutes(host, data.rows, data.activeCount, 'idle');
+    } catch (_) { paintHomeRoutes(host, [], 0, 'offline'); }
     finally { busy = false; }
   }
   new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; if (visible) refresh(); }).observe(section);
   document.addEventListener('visibilitychange', refresh);
   setInterval(refresh, 4000);
 }
+function renderHomeSnapshotTotals(projection) {
+  const counts = {
+    'hp-total-svc-count': projection?.apiData?.services,
+    'hp-total-agent-count': projection?.runtimesData?.agents,
+    'hp-total-repo-count': projection?.reposData?.repos,
+  };
+  for (const [id, rows] of Object.entries(counts)) {
+    const counter = $(id);
+    if (counter) counter.textContent = Array.isArray(rows) ? rows.length.toLocaleString(LOCALE_TAG) : '—';
+  }
+  const status = $('hp-server-status');
+  if (!status) return;
+  const time = monitorTime(projection?.sysData?.sampled_at);
+  status.hidden = !time;
+  status.innerHTML = time ? `${escHtml(t('monitor_snapshot'))} ${time}${projection.sysData.stale ? ' · ' + escHtml(t('pr_stale')) : ''}` : '';
+}
+
 function renderHomeQuotas(accounts) {
   const list = $('hp-quota-list'), note = $('hp-quota-note');
   if (!list || !note) return;
@@ -7382,6 +7462,11 @@ async function refreshHomeUsage(force = false) {
   try {
     const machine = await readMachineSnapshot(force);
     const projection = machineSnapshotPage(machine);
+    if (BOOT.static) {
+      renderHomeRoutingSnapshot(machine);
+      if (publicGithubView() === 'home') renderPublicGithubView('home');
+    }
+    renderHomeSnapshotTotals(projection);
     const d = projection?.magpieUsagePeriods?.today || projection?.magpieUsage;
     homeUsageAt = Date.now();
     renderHomeQuotas(projection?.homeQuotas);
@@ -9182,7 +9267,7 @@ function loadExtensions() {
   const panel = $('extensions-page'), nav = $('extensions-subnav'), button = $('extensions-refresh');
   if (!panel || !nav || !button) return;
   panel.hidden = false;
-  button.hidden = !!BOOT.static;
+  button.hidden = false;
   if (!nav.dataset.bound) {
     nav.dataset.bound = '1';
     const select = tab => {
@@ -9204,7 +9289,13 @@ function loadExtensions() {
       select(tab);
       $('extensions-tab-' + tab).focus();
     });
-    button.addEventListener('click', loadExtensions);
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      try {
+        if (BOOT.static) await loadStaticMachineSnapshot(true);
+        loadExtensions();
+      } finally { button.disabled = false; }
+    });
   }
   for (const tab of EXTENSION_TABS) {
     const selected = tab === extensionTab;
@@ -9790,7 +9881,16 @@ function ciRenderList() {
   const box=$('th-tasks'); if(!box)return;
   $('tmux-panel')?.classList.add('ci-mode');
   const data=CI.data || {}, publicOnly=BOOT.static || !!data.publicSnapshot, items=ciItems(), filtered=ciFiltered();
-  const badge=$('n-ttab-tasks');if(badge)badge.textContent=items.filter(i=>i.state==='OPEN').length;
+  const badge = $('n-ttab-tasks');
+  if (BOOT.static && data.error === 'private_repository_unavailable') {
+    if (badge) badge.textContent = '';
+    CI.selected = null;
+    $('th-detail')?.replaceChildren();
+    box.innerHTML = `<p class="gempty">${escHtml(t('ci_private_tasks'))}</p>`;
+    ciLayout();
+    return;
+  }
+  if (badge) badge.textContent = items.filter(i=>i.state==='OPEN').length;
   box.innerHTML=`<div class="ci-toolbar"><div class="filters">${['OPEN','CLOSED','ALL'].map(s=>`<button type="button" class="chip ${CI.state===s?'active':''}" data-ci-state="${s}">${escHtml(t('ci_'+s.toLowerCase()))} ${items.filter(i=>s==='ALL'||i.state===s).length}</button>`).join('')}</div>
     ${publicOnly?'':`<details class="ci-label-filter"><summary>${escHtml(t('ci_labels'))}${CI.label?' · '+escHtml(CI.label):''}</summary><div class="filters"><button type="button" class="chip" data-ci-label="">${escHtml(t('ci_all'))}</button>${[...new Set(items.flatMap(i=>i.labels||[]))].sort().map(l=>`<button type="button" class="chip ${CI.label===l?'active':''}" data-ci-label="${escAttr(l)}">${escHtml(l)}</button>`).join('')}</div></details>`}
     ${data.ok ? `<p class="page-hint">${data.stale?'⚠ ':''}${data.updated_at?escHtml(new Date(data.updated_at*1000).toLocaleString(LOCALE_TAG)):''}${data.stale?' · '+escHtml(t('ci_stale')):''}</p>` : ''}</div>

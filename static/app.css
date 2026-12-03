@@ -10625,6 +10625,9 @@ header :is(.lang-trigger,.theme-toggle,#refresh,.h-login-btn):focus-visible { ou
 #hp-workbench .hp-main-col, #hp-workbench .hp-side-col { gap:20px; }
 #hp-live-routing > .page-head { justify-content:space-between; gap:8px; margin-bottom:8px; }
 #hp-live-routing-view { display:grid; gap:0; font-size:12px; }
+#hp-routing-note { margin:0 0 6px; }
+.is-static .mp-routing-graph .rt-wires path { animation:none; }
+#hp-server-status { color:var(--text-dim); flex-wrap:wrap; }
 .hp-route-lane { display:grid; grid-template-columns:2ch minmax(0,1fr) minmax(0,11em); align-items:center; gap:10px; min-width:0; padding:6px 0; border-bottom:1px solid var(--border-soft); }
 .hp-route-lane:last-child { border-bottom-color:transparent; }
 .hp-route-index { font:11px/1.2 ui-monospace,monospace; color:var(--text-dim); font-variant-numeric:tabular-nums; }

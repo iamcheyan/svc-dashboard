@@ -38,6 +38,85 @@
     }
     return result;
   };
+  // The exporter can trim rows without trimming the original period's aggregates.
+  function offlineLedger(snapshot,params){
+    const period=params.get('period') || '30d';
+    const retained=snapshot.ledgers?.[period]?.rows;
+    const sample=Array.isArray(retained) ? retained.filter(row=>row && typeof row==='object') : [];
+    const {agent,provider,model,account,computer,callerKey,purpose,route,day,tz,via,failed,retried,q}=Object.fromEntries(params);
+    const search=q?.trim().toLowerCase();
+    const purposeOf=row=>window.purposeOf?.(row.kind) || (row.kind ? 'kind:'+row.kind : 'unmarked');
+    const accountOf=row=>row.accountId || row.account_id || row.account;
+    const keyOf=row=>row.callerKeyId || row.caller_key_id;
+    const sourceOf=row=>row.source==='reported' ? 'reported' : row.source==='log' ? 'direct' : 'through';
+    const isFailed=row=>!row.canceled && (row.status>=400 || !!row.err);
+    const isRetried=row=>!isFailed(row) && !row.canceled && !row.handed_on && (row.tries>1 || row.retried_ms>0 || row.retried===true);
+    let dayFormat;
+    if(day){
+      const options={year:'numeric',month:'2-digit',day:'2-digit'};
+      try { dayFormat=new Intl.DateTimeFormat('en',{...options,timeZone:tz || undefined}); }
+      catch { dayFormat=new Intl.DateTimeFormat('en',options); }
+    }
+    const dayOf=row=>{
+      const date=new Date(row.t ?? row.time);
+      if(!Number.isFinite(+date))return '';
+      const parts=Object.fromEntries(dayFormat.formatToParts(date).map(({type,value})=>[type,value]));
+      return `${parts.year}-${parts.month}-${parts.day}`;
+    };
+    const matching=sample.filter(row=>{
+      if(agent && row.agent!==agent || provider && row.provider!==provider || model && row.model!==model)return false;
+      if(account && accountOf(row)!==account || purpose && purposeOf(row)!==purpose)return false;
+      if(computer && (computer==='this' ? !!row.computer : computer==='others' ? !row.computer : row.computer!==computer))return false;
+      if(callerKey && (keyOf(row) || 'none')!==callerKey || route && String(row.route_id)!==route)return false;
+      if(failed==='1' && !isFailed(row) || retried==='1' && !isRetried(row) || day && dayOf(row)!==day)return false;
+      return !search || [row.req,row.model,row.served,row.provider,row.providerName,row.host,row.session,row.effort]
+        .some(value=>typeof value==='string' && value.toLowerCase().includes(search));
+    });
+    const rows=via ? matching.filter(row=>sourceOf(row)===via) : matching;
+    const integer=(key,fallback)=>{
+      const value=Number(params.get(key));
+      return Number.isSafeInteger(value) ? value : fallback;
+    };
+    const offset=Math.max(0,Math.min(integer('offset',0),rows.length));
+    const limit=Math.min(500,Math.max(0,integer('limit',100)) || 100);
+    const totals=rows=>{
+      const sum={calls:rows.length,input:0,output:0,cache_read:0,cache_write:0,errors:0,retried:0,canceled:0};
+      for(const row of rows){
+        for(const [out,input] of Object.entries({input:'in',output:'out',cache_read:'cache_read',cache_write:'cache_write',cost:'cost',up_bytes:'up_bytes',down_bytes:'down_bytes',image_files_saved:'image_files_saved'})){
+          if(Number.isFinite(row[input]))sum[out]=(sum[out] || 0)+row[input];
+        }
+        if(isFailed(row))sum.errors++;
+        if(isRetried(row))sum.retried++;
+        if(row.canceled)sum.canceled++;
+        if(row.ttft_ms>0){sum.timed=(sum.timed || 0)+1;sum.ttft_ms=(sum.ttft_ms || 0)+row.ttft_ms;}
+      }
+      return sum;
+    };
+    // Keep filter choices stable across pages and combinations, including zero matches.
+    const choices=(idOf,nameOf,selected)=>{
+      const options=new Map();
+      for(const row of sample){
+        const id=idOf(row);
+        if(id && !options.has(id))options.set(id,{id,name:nameOf?.(row) || id,icon:row.icon});
+      }
+      // The native UI clears a selection missing from its menu and reloads unfiltered.
+      if(selected && !options.has(selected))options.set(selected,{id:selected,name:selected});
+      return [...options.values()];
+    };
+    const groups=(idOf,nameOf,selected)=>choices(idOf,nameOf,selected).map(choice=>({
+      ...choice,...totals(rows.filter(row=>idOf(row)===choice.id)),
+    }));
+    return {
+      period,day,offset,total:rows.length,rows:rows.slice(offset,offset+limit),...totals(rows),
+      agents:choices(row=>row.agent,row=>row.agentName,agent),
+      providers:choices(row=>row.provider,row=>row.providerName,provider),
+      accounts:choices(accountOf,null,account),computers:choices(row=>row.computer,row=>row.computerName,computer==='others' ? '' : computer),
+      callerKeys:choices(keyOf,row=>row.callerKeyLabel || row.callerKeyName,callerKey==='none' ? '' : callerKey),
+      purposes:[...new Set(sample.map(purposeOf))],
+      by:{model:groups(row=>row.model,null,model),callerKey:groups(row=>keyOf(row) || 'none')},
+      ...Object.fromEntries(['through','direct','reported'].map(source=>[source,totals(matching.filter(row=>sourceOf(row)===source))])),
+    };
+  }
   let traceDelivered=false;
   async function offline(endpoint,params){
     const map=window.SVC_MAGPIE_SNAPSHOT;
@@ -51,11 +130,7 @@
     if(endpoint==='context/text' || endpoint==='context/reply')return response({archive:'off'},404);
     if(endpoint==='gateway/call' || endpoint==='usage/requests/content')return response({found:false,why:'read',error:'Content hidden in public snapshot'});
     if(endpoint==='usage')return response(map.usage?.[params.get('period')||'30d'] || {});
-    if(endpoint==='usage/requests'){
-      const ledger=map.ledgers?.[params.get('period')||'30d'] || {rows:[],total:0,agents:[]};
-      const offset=Number(params.get('offset')||0);
-      return response({...ledger,rows:offset ? [] : (ledger.rows || [])});
-    }
+    if(endpoint==='usage/requests')return response(offlineLedger(map,params));
     if(endpoint==='usage/heatmap')return response(map.heatmap || {});
     if(endpoint==='usage/traffic')return response(map.traffic || {});
     const days=params.get('days') || (endpoint==='sessions/overview'?'0':'7');
