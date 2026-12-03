@@ -687,12 +687,9 @@ function renderSys(s) {
     const meter = Number.isFinite(p);
     return `<div class="stat${meter ? " has-meter" : ""}" data-k="${k}"><div class="label"><span class="lb-ico">${icon(SYS_ICONS[k], 13)}</span>${escHtml(label)}</div><div class="value${zone(p)}">${escHtml(value)}</div>${meter ? `<span class="hp-meter${zone(p)}" aria-hidden="true"><i style="width:${Math.max(0, Math.min(100, p))}%"></i></span>` : ""}${detail ? `<small class="hp-meter-detail">${escHtml(detail)}</small>` : ""}</div>`;
   }).join("");
-  const sampled = $("hp-resource-sampled");
-  if (sampled) {
-    const time = monitorTime(s.sampled_at);
-    sampled.hidden = !time;
-    sampled.innerHTML = time ? `${escHtml(t("monitor_sample"))} ${time}` : "";
-  }
+  const sampled = $('hp-resource-sampled');
+  const at = Number(s.sampled_at);
+  sampledInfo(sampled, t('monitor_sample'), t('monitor_sample'), Number.isFinite(at) && at > 0 ? new Date(at * 1000) : null);
   const upEl = $("hp-server-uptime-val");
   if (upEl && s.uptime) upEl.textContent = fmtUp(s.uptime);
 }
@@ -1630,11 +1627,9 @@ async function load(alsoSys) {
         refreshHomeUsage(true);
         if (BOOT.generatedAt) {
           lastUpdatedTs = BOOT.generatedAt * 1000;
-          const sampled = $('hp-resource-sampled');
-          if (sampled) {
-            sampled.hidden = false;
-            sampled.textContent = `${t('monitor_snapshot')} ${new Date(lastUpdatedTs).toLocaleString(LOCALE_TAG)}${Date.now() - lastUpdatedTs > 86400000 || BOOT.apiData?.stale || BOOT.sysData?.stale ? ' · ' + t('pr_stale') : ''}`;
-          }
+          sampledInfo($('hp-resource-sampled'), t('monitor_snapshot'),
+            `${t('monitor_snapshot')}${Date.now() - lastUpdatedTs > 86400000 || BOOT.apiData?.stale || BOOT.sysData?.stale ? ' · ' + t('pr_stale') : ''}`,
+            new Date(lastUpdatedTs));
         }
         if (curCat === 'agent') await refreshAgentsPage();
         if (curCat === 'usage') await refreshUsagePage(!!alsoSys);
@@ -2703,6 +2698,30 @@ const VM_CHARTS = {
   disk: ["disk", "vmd_chart_disk", [["diskread", "vmd_disk_read", "mem"], ["diskwrite", "vmd_disk_write", "swap"]]],
 };
 let vmPeriod = "hour", vmExpanded = null, vmHistory = Object.create(null);
+
+function sampledInfo(el, label, body, time) {
+  if (!el) return;
+  el.hidden = !time || !Number.isFinite(+time);
+  if (el.hidden) { el.replaceChildren(); return; }
+  el.replaceChildren();
+  const details = document.createElement('details');
+  details.className = 'sample-info';
+  const summary = document.createElement('summary');
+  summary.setAttribute('aria-label', label);
+  summary.title = label;
+  summary.textContent = 'ⓘ';
+  const pop = document.createElement('span');
+  pop.className = 'sample-info-pop';
+  pop.textContent = body;
+  if (time) {
+    const value = document.createElement('time');
+    value.dateTime = time.toISOString();
+    value.textContent = time.toLocaleString(LOCALE_TAG);
+    pop.append(' ', value);
+  }
+  details.append(summary, pop);
+  el.append(details);
+}
 
 function monitorTime(ts) {
   return Number.isFinite(ts) && ts > 0 && Number.isFinite(new Date(ts * 1000).getTime())
@@ -7425,10 +7444,10 @@ function renderHomeRoutingSnapshot(machine) {
     .sort((a, b) => b.time - a.time).slice(0, 3) : [];
   section.dataset.snapshot = 'true';
   section.querySelector('#hp-live-routing-title > span').textContent = t('hp_route_snapshot_title');
-  const sampled = monitorTime(data?.fetched_at);
-  const when = sampled || monitorTime(machine?.generated_at);
-  note.hidden = !data?.ok || !when;
-  note.innerHTML = note.hidden ? '' : `${escHtml(t(sampled ? 'hp_route_snapshot_note' : 'hp_route_snapshot_generated'))} ${when}${data.stale ? ' · ' + escHtml(t('pr_stale')) : ''}`;
+  const timestamp = Number(data?.fetched_at || machine?.generated_at);
+  const noteLabel = t(data?.fetched_at ? 'hp_route_snapshot_note' : 'hp_route_snapshot_generated');
+  sampledInfo(note, noteLabel, `${noteLabel}${data?.stale ? ' · ' + t('pr_stale') : ''}`,
+    data?.ok && Number.isFinite(timestamp) && timestamp > 0 ? new Date(timestamp * 1000) : null);
   paintHomeRoutes(host, rows, 0, data?.ok ? 'snapshot_empty' : 'offline', true);
 }
 
@@ -7469,10 +7488,9 @@ function renderHomeSnapshotTotals(projection) {
     if (counter) counter.textContent = Array.isArray(rows) ? rows.length.toLocaleString(LOCALE_TAG) : '—';
   }
   const status = $('hp-server-status');
-  if (!status) return;
-  const time = monitorTime(projection?.sysData?.sampled_at);
-  status.hidden = !time;
-  status.innerHTML = time ? `${escHtml(t('monitor_snapshot'))} ${time}${projection.sysData.stale ? ' · ' + escHtml(t('pr_stale')) : ''}` : '';
+  const at = Number(projection?.sysData?.sampled_at);
+  sampledInfo(status, t('monitor_snapshot'), `${t('monitor_snapshot')}${projection?.sysData?.stale ? ' · ' + t('pr_stale') : ''}`,
+    Number.isFinite(at) && at > 0 ? new Date(at * 1000) : null);
 }
 
 function renderHomeQuotas(accounts) {
