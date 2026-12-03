@@ -2002,6 +2002,11 @@ let homePrData, homePrRequest, homePrAt = 0;
 function homePrItems() {
   return (Array.isArray(homePrData?.items) ? homePrData.items : []).filter(p => p?.private === false);
 }
+function upstreamPrItems() {
+  const owner = String(homePrData?.login || PUBLIC_GITHUB_OWNER).toLowerCase();
+  return homePrItems().filter(p => typeof p.repo === 'string' &&
+    p.repo.split('/')[0].toLowerCase() !== owner);
+}
 function homePrLink(p) {
   return /^[\w.-]+\/[\w.-]+$/.test(p.repo || '') && Number.isSafeInteger(p.number) && p.number > 0
     ? `https://github.com/${p.repo}/pull/${p.number}` : '#cat=activity&tab=prs';
@@ -2043,7 +2048,7 @@ function renderHomeRepoRanks() {
   };
   const commits = render('hp-repo-rank-list', githubHeatmapData?.ok && Array.isArray(githubHeatmapData.projectCommits) ? githubHeatmapData.projectCommits.map(p => ({repo:p.repo,date:p.date,count:p.commits})) : githubHeatmapData === undefined ? undefined : null, 'hp_repo_rank_count', githubHeatmapData?.stale);
   if (commits) homeRepoShareData.commits = commits;
-  const prs = render('hp-upstream-rank-list', homePrData?.ok ? homePrItems().map(p => ({repo:p.repo,date:p.createdAt,count:1})) : homePrData === undefined ? undefined : null, 'hp_upstream_rank_count', homePrData?.stale, homePrData?.truncated);
+  const prs = render('hp-upstream-rank-list', homePrData?.ok ? upstreamPrItems().map(p => ({repo:p.repo,date:p.createdAt,count:1})) : homePrData === undefined ? undefined : null, 'hp_upstream_rank_count', homePrData?.stale, homePrData?.truncated);
   if (prs) homeRepoShareData.prs = prs;
   if ($('repo-share-dialog')?.open) renderRepoShareChart();
 }
