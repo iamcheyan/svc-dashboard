@@ -6739,14 +6739,6 @@ async function ensureNativeMagpie(view,refresh=false) {
   }
   if (BOOT.static && routing) {
     $('btn-atab-routing')?.querySelector('span')?.replaceChildren(t('hp_route_snapshot_title'));
-    if (!host.firstElementChild) {
-      const requests = document.createElement('div'), config = document.createElement('div');
-      requests.id = 'rt';
-      config.id = 'rtMore';
-      host.append(requests, config);
-    }
-    renderMagpieRouting(BOOT.magpieRouting || {ok:false,routes:[],totals:{}});
-    return;
   }
   const useSnapshot = BOOT.static || view === 'usage';
   const snapshot = useSnapshot ? await loadStaticMagpieSnapshot(refresh) : null;
