@@ -392,13 +392,25 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
           assert.match(fresh, /Magpie cache write time:/);
           const dates = await evaluate(`(() => { const p=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}),e=fx.magpiePayload; return {generated:p.format(e.generated_at*1000),cached:p.format(e.source_cache_saved_at*1000)}; })()`);
           assert.ok(fresh.includes(dates.generated) && fresh.includes(dates.cached));
-          await evaluate(`(async()=>{fx.magpiePayload={ok:true,generated_at:fx.magpiePayload.generated_at+1,snapshot:fx.magpiePayload.snapshot}; await refreshMagpieUsage(true)})()`);
+          await evaluate(`(async()=>{
+            const generated_at=fx.machinePayload.generated_at+1;
+            fx.machinePayload={...fx.machinePayload,generated_at};
+            delete fx.machinePayload.source_cache_saved_at;
+            fx.magpiePayload={ok:true,generated_at,snapshot:fx.magpiePayload.snapshot};
+            await refreshMagpieUsage(true);
+          })()`);
           const old = await evaluate(`document.querySelector('#mp-fresh-time').textContent`);
           assert.match(old, /Snapshot generated/);
           assert.match(old, /Magpie cache write time: unknown/);
           assert.equal(await fits(), true);
-          await evaluate(`(async()=>{fx.magpiePayload={...fx.magpiePayload, generated_at:fx.magpiePayload.generated_at+1, source_cache_saved_at:fx.magpiePayload.generated_at-36000}; await refreshMagpieUsage(true)})()`);
-          await until(() => evaluate(`document.querySelector('#mp-fresh-time').textContent.includes('Magpie cache write time:')`));
+          await evaluate(`(async()=>{
+            const generated_at=fx.machinePayload.generated_at+1;
+            const source_cache_saved_at=generated_at-36000;
+            fx.machinePayload={...fx.machinePayload,generated_at,source_cache_saved_at};
+            fx.magpiePayload={...fx.magpiePayload,generated_at,source_cache_saved_at};
+            await refreshMagpieUsage(true);
+          })()`);
+          assert.doesNotMatch(await evaluate(`document.querySelector('#mp-fresh-time').textContent`), /unknown/);
         }
         if (route === 'extensions') {
           await clickVisible('[data-ext-tab=mcp]');
