@@ -16,7 +16,7 @@
 GitHub 看不到这些，也不能用 Actions 代替：
 
 - `svc-dashboard.service`（root，80 端口）。手机经 Tailscale 看实时状态，并做服务启停、Tmux、模型探活。空闲时约 15MB、1 个任务。限制仍是 `MemoryMax=512M`、`CPUQuota=40%`、`TasksMax=64`。
-- 用户级 `svc-dashboard-static-publish.timer`。每天 08:00、14:00、20:00（`RandomizedDelaySec=5min`）跑 oneshot，只推脱敏的 `machine.json` 和 `magpie.json`。单元限制 `MemoryMax=512M`、`CPUQuota=25%`、`TimeoutStartSec=180`。
+- 用户级 `svc-dashboard-static-publish.timer`。每 30 分钟（`RandomizedDelaySec=2min`）跑 oneshot，只推脱敏的 `machine.json` 和 `magpie.json`。单元限制 `MemoryMax=512M`、`CPUQuota=25%`、`TimeoutStartSec=180`。
 - Magpie 网关（`magpie.service`，本机 `127.0.0.1`）。用量、额度、路由只能在这台机器上读。
 - 监听端口、负载、磁盘、PVE、Tmux、本机定时任务。公开页要这些数，就得在这台机器上采样再脱敏推上去。
 

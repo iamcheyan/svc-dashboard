@@ -75,7 +75,7 @@ def _collect_runtime_snapshot():
     return scan_runtimes(), inspect_agent_detail
 
 
-# Machine snapshots run three times a day. A full Magpie walk peaks at the
+# Machine snapshots run every 30 minutes. A full Magpie walk peaks at the
 # 512M cgroup cap and has been timing out, so reuse a same-day cache.
 _MAGPIE_REUSE_SECONDS = 20 * 3600
 

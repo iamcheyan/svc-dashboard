@@ -55,5 +55,5 @@ esac
         timer = (ROOT / 'systemd/svc-dashboard-static-publish.timer').read_text().splitlines()
         for setting in ('MemoryMax=512M', 'CPUQuota=25%', 'TimeoutStartSec=180'):
             self.assertIn(setting, service)
-        for setting in ('OnCalendar=*-*-* 08,14,20:00:00', 'RandomizedDelaySec=5min', 'Persistent=false'):
+        for setting in ('OnCalendar=*-*-* *:00,30:00', 'RandomizedDelaySec=2min', 'Persistent=false'):
             self.assertIn(setting, timer)
