@@ -182,7 +182,7 @@ main 的模板源码 → GitHub Actions → gh-pages（只含 HTML/CSS/JS/资源
 - 自动发布器产生的 `svc-dashboard` / `Update sanitized static snapshot ...` 维护提交只保留最新一条作为运行状态，其余历史在首页和活动页折叠；活动页可展开全部自动发布历史。匹配仅针对提交说明以 `Update sanitized static snapshot` 开头的自动构建提交，其他 `svc-dashboard` Git 提交照常显示。
 - 公网静态页显示只读状态，以及最近一次采样的系统负荷、CPU、内存、磁盘和额度。实时数据在 Tailscale 私有版查看。
 - 界面语言支持中文、英文、日文：在线版默认遵从浏览器 `Accept-Language`，也可用 `?lang=zh|en|ja` 指定；顶部语言菜单可以选择“自动”或固定语言，选择保存在浏览器 `localStorage` 的 `svc-lang`。静态版同时发布 `index.html`、`index-en.html`、`index-ja.html`，首次打开按浏览器语言自动跳到对应版本；菜单选择在三个静态文件之间切换，并保留当前页面锚点。切回“自动”会重新使用系统/浏览器语言。
-- 活动页只显示 GitHub Actions 采集到的公开 GitHub 活动；`github-data` 和 `gh-pages` 仍从公开活动中排除。历史本机快照提交不代表当前公开数据仍可用。
+- 公网概览和活动记录以 GitHub Actions 的脱敏 JSON 为底稿，并在可见时匿名直读 GitHub 仓库活动补齐近期推送。补读限四个公开仓库、每标签页每 15 分钟一次，只有仓库、时间、提交链接等结构化字段；原始分支名、提交说明和文件信息只能来自脱敏快照。遇到限流或失败不清空已有数据，不调用本机 API。`github-data` 和 `gh-pages` 仍从公开活动中排除。
 - Pages 从提交到公网可见仍可能有构建或缓存延迟；静态版适合查看最近状态，不适合实时控制。
 
 ### GitHub Actions 与私有实时版

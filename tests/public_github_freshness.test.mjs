@@ -73,7 +73,7 @@ const clockAndSnapshots = `(() => {
       {minute:Math.floor(stamp/60)*60,agent:'pi',provider:'opencode-go',count:4,kinds:['api_key','email'],model:'DO NOT RENDER'},
       {minute:Math.floor(stamp/60)*60,agent:'pi',provider:'PRIVATE ALIAS',count:5,kinds:['password']},
     ]}}};
-  const fx = window.fx = {build, machine, machinePayload:machine(1), magpiePayload:magpie, payload:build(1), refs:0, reads:0, calls:[], errors:[], rateLimit:false,
+  const fx = window.fx = {live: new URLSearchParams(location.search).has('live'), build, machine, machinePayload:machine(1), magpiePayload:magpie, payload:build(1), refs:0, reads:0, calls:[], errors:[], rateLimit:false,
     advance(ms) {
       now += ms;
       for (const [id, timer] of [...timers]) if (now >= timer.until && timers.delete(id)) timer.fn();
@@ -91,6 +91,19 @@ const clockAndSnapshots = `(() => {
       fx.refs++;
       return fx.rateLimit ? new Response('', {status:429}) : Response.json({object:{sha:'a'.repeat(39)+(fx.refs % 10)}});
     }
+    if (url.hostname === 'api.github.com' && url.pathname === '/users/example-owner/repos') {
+      if (fx.liveLimited) return new Response('', {status:429});
+      return fx.live ? Response.json([
+        {name:'fresh',full_name:'example-owner/fresh',private:false,visibility:'public',pushed_at:new Date(now).toISOString()},
+        {name:'hidden',full_name:'example-owner/hidden',private:true,pushed_at:new Date(now).toISOString()},
+      ]) : new Response('', {status:404});
+    }
+    if (url.hostname === 'api.github.com' && url.pathname === '/repos/example-owner/fresh/activity') {
+      const push = (sha, ref, login = 'example-owner') => ({after:sha.repeat(40), ref, timestamp:new Date(now-3000).toISOString(),
+        activity_type:'push',actor:{login}});
+      return Response.json([push('d','refs/heads/main'),push('d','refs/heads/main'),push('e','refs/heads/github-data'),
+        push('f','refs/heads/main','someone-else')]);
+    }
     if (url.hostname === 'raw.githubusercontent.com' && url.pathname.endsWith('/github-snapshots.json')) {
       fx.reads++;
       if (fx.hold) await new Promise(resolve => {fx.release = resolve;});
@@ -106,7 +119,7 @@ const clockAndSnapshots = `(() => {
   };
 })()`;
 
-test('Pages snapshots and GitHub freshness on desktop and mobile', {timeout: 60000}, async () => {
+for (const liveOnly of [true, false]) test(liveOnly ? 'Public pushes supplement delayed snapshots on desktop and mobile' : 'Pages snapshots and GitHub freshness on desktop and mobile', {timeout: 60000}, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'svc-freshness-'));
   let chrome, ws, server;
   try {
@@ -148,7 +161,7 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
     const send = async (method, params) => {
       const requestId = ++id;
       const response = await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => { pending.delete(requestId); reject(new Error(`Chrome did not respond to ${method}`)); }, 8000);
+        const timer = setTimeout(() => { pending.delete(requestId); reject(new Error(`Chrome did not respond to ${method} ${params?.expression?.slice(0, 160) || ''}`)); }, 8000);
         pending.set(requestId, result => { clearTimeout(timer); resolve(result); });
         ws.send(JSON.stringify({id:requestId, method, params}));
       });
@@ -226,6 +239,37 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
     };
     await send('Page.addScriptToEvaluateOnNewDocument', {source: clockAndSnapshots});
     const base = `http://127.0.0.1:${server.address().port}/index-en.html?lang=en`;
+    const capture = async name => {
+      if (!process.env.SVC_UI_SCREENSHOTS) return;
+      await sleep(320); // Let page-track and tab transitions settle before capturing.
+      await mkdir(process.env.SVC_UI_SCREENSHOTS, {recursive: true});
+      const {data} = await send('Page.captureScreenshot', {format:'png', captureBeyondViewport:false});
+      await writeFile(join(process.env.SVC_UI_SCREENSHOTS, `${name}.png`), Buffer.from(data, 'base64'));
+    };
+
+    if (liveOnly) for (const width of [390, 1440]) {
+      await send('Emulation.setDeviceMetricsOverride', {width, height:844, mobile:width===390, deviceScaleFactor:1});
+      await send('Page.navigate', {url:base + '&live=' + width + '#cat=activity&tab=feed'});
+      const link = `#activity-body a[href$="/commit/${'d'.repeat(40)}"]`;
+      await until(() => evaluate(`document.querySelector('#activity-body')?.innerText.includes('Push 1') && !!document.querySelector('${link}')`));
+      assert.equal(await evaluate(`document.querySelectorAll('${link}').length`), 1);
+      assert.match(await evaluate(`document.querySelector('#act-github-fresh').textContent`), /Includes recent public GitHub pushes/);
+      assert.equal(await evaluate(`fx.calls.some(([url]) => url.includes('/hidden/activity'))`), false);
+      assert.equal(await evaluate(`!!document.querySelector('#activity-body a[href$="/commit/${'e'.repeat(40)}"],#activity-body a[href$="/commit/${'f'.repeat(40)}"]')`), false);
+      assert.equal(await evaluate(`document.documentElement.scrollWidth <= innerWidth`), true);
+      await evaluate(`fx.liveLimited=true; fx.advance(901000)`);
+      await until(() => evaluate(`fx.calls.filter(([url]) => url.includes('per_page=10')).length === 2 && !publicPushes.pending && !publicGithub.pending`));
+      assert.equal(await evaluate(`!!document.querySelector('${link}')`), true);
+      await evaluate(`fx.payload=fx.build(2); fx.payload.activity.events.push({...fx.payload.activity.events[0],
+        repo:'fresh', sha:'${'d'.repeat(40)}', url:'https://github.com/example-owner/fresh/commit/${'d'.repeat(40)}', subject:'Enriched push'});
+        fx.advance(121000);`);
+      await until(() => evaluate(`document.querySelector('#activity-body').innerText.includes('Enriched push')`));
+      assert.equal(await evaluate(`document.querySelectorAll('${link}').length`), 1);
+      assert.deepEqual(await evaluate('fx.errors'), []);
+      await capture(`live-push-${width}`);
+    }
+    assert.deepEqual(dashboardRequests, []);
+    if (liveOnly) return;
     await send('Emulation.setDeviceMetricsOverride', {width:1440, height:900, mobile:false, deviceScaleFactor:1});
     assert.equal((await fetch(base)).status, 200);
     await send('Page.navigate', {url:base});
@@ -305,13 +349,6 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
     await send('Emulation.setDeviceMetricsOverride', {width:390, height:844, mobile:true, deviceScaleFactor:1});
     await send('Page.navigate', {url:base + '&mobile=1#cat=activity&tab=prs'});
     await until(() => evaluate(`document.querySelector('#pr-list')?.innerText.includes('Browser PR 1')`));
-    const capture = async name => {
-      if (!process.env.SVC_UI_SCREENSHOTS) return;
-      await sleep(320); // Let page-track and tab transitions settle before capturing.
-      await mkdir(process.env.SVC_UI_SCREENSHOTS, {recursive: true});
-      const {data} = await send('Page.captureScreenshot', {format:'png', captureBeyondViewport:false});
-      await writeFile(join(process.env.SVC_UI_SCREENSHOTS, `${name}.png`), Buffer.from(data, 'base64'));
-    };
     const visibleTabs = () => evaluate(`[...document.querySelectorAll('#tabbar .tab')].filter(b=>b.offsetWidth).map(b=>b.dataset.p)`);
     const fits = () => evaluate(`document.documentElement.scrollWidth <= innerWidth && document.querySelector('main').scrollWidth <= innerWidth`);
     await send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}, {name: 'prefers-color-scheme', value: 'light'}]});
