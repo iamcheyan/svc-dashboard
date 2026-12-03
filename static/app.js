@@ -124,7 +124,8 @@ function renderMagpieUpdateOffer(data) {
   else progress.removeAttribute('value');
   const start = $('magpie-update-start');
   start.hidden = BOOT.static || completed || !data.available;
-  start.disabled = magpieUpdateUI.busy || running;
+  start.disabled = magpieUpdateUI.busy || running || !authState.authenticated;
+  start.title = !BOOT.static && !authState.authenticated ? t('auth_required') : '';
   $('magpie-update-devices').textContent = t('mp_update_models');
 }
 async function pollMagpieUpdate() {
@@ -139,11 +140,15 @@ async function pollMagpieUpdate() {
 function initMagpieUpdate() {
   const dialog = $('magpie-update-dialog'), button = $('magpie-update-button');
   if (!dialog || !button) return;
-  button.addEventListener('click', () => { dialog.showModal(); renderMagpieUpdateOffer(magpieUpdateUI.data); pollMagpieUpdate(); });
+  button.addEventListener('click', () => {
+    dialog.showModal(); renderMagpieUpdateOffer(magpieUpdateUI.data); pollMagpieUpdate();
+    if (!BOOT.static && !authState.authenticated) requestAuth('session').catch(() => {});
+  });
   $('magpie-update-close').addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => clearTimeout(magpieUpdateUI.timer));
   $('magpie-update-start').addEventListener('click', async () => {
     if (BOOT.static || magpieUpdateUI.busy) return;
+    if (!authState.authenticated) { await showLoginRequired(); return; }
     magpieUpdateUI.busy = true;
     magpieUpdateUI.version = magpieUpdateUI.data?.current || '';
     magpieUpdateUI.finished = false;
@@ -182,6 +187,7 @@ async function loadStaticMachineSnapshot(force = false) {
   const page = machineSnapshotPage(value);
   if (!page) return null;
   Object.assign(BOOT, page);
+  if (BOOT.static) renderMagpieUpdateOffer(page.magpieUpdate);
   BOOT.chartData = Array.isArray(value.chartData) ? value.chartData : [];
   BOOT.extensionCatalog = value.extensionCatalog && typeof value.extensionCatalog === 'object' ? value.extensionCatalog : null;
   BOOT.generatedAt = Number(value.generated_at) || 0;
