@@ -4,9 +4,9 @@
 
 - `gh-pages` 只包含三语 HTML 壳、CSS、JS、图标和展示资源。
 - `github-data/github-snapshots.json` 只由 GitHub Actions 生成，内容是公开 GitHub 提交、PR、贡献日历和公开活动。
-- 本机只运行受限 oneshot 快照任务，每天三次生成脱敏 `machine.json` / `magpie.json`；不运行常驻看门狗或后台发布进程。
+- 本机只运行受限 oneshot 快照任务，每 30 分钟生成脱敏 `machine.json` / `magpie.json`；不运行常驻看门狗或后台发布进程。
 - 快照公开显示聚合系统资源、服务、Agent、模型用量、额度和路由状态；账号、Token、命令、路径、终端和私密正文做字段级脱敏/掩码。80 端口 `svc-dashboard.service` 的启停方式、轮询和资源限制不由本架构改变。
-- GitHub Pages 通过 HTTPS 读取三个独立的 JSON 快照。实时数据可在 Tailscale 私有版查看。
+- GitHub Pages 通过 HTTPS 读取三个独立的 JSON 快照。Tailscale 私有版的首页系统指标、趋势、额度和用量也读取同一公开快照。实时路由、服务操作和终端继续通过私有 API 提供。
 
 ## 发布链
 
@@ -46,7 +46,7 @@ Pages workflow 只在页面资源或构建相关源码变化时运行，不使�
 - 首页、活动页和 PR 页共用一个刷新调度器：可见页面约每 120 秒检查一次，切回前台和手动刷新会立即检查。
 - 页面先检查 `github-data` 分支 SHA，SHA 不变时不重复下载 JSON；SHA 变化时读取不可变提交地址，并保留最近一次有效数据。
 - GitHub API、PR 或贡献日历的单独失败不会清空其他区块；页面显示区块更新时间和延迟状态。
-- 本机快照每天约 08:00、14:00、20:00 更新。任务限制为 25% CPU、512 MiB 内存和 180 秒运行时间。
+- 本机快照每 30 分钟更新，最多有 2 分钟随机延迟。任务限制为 25% CPU、512 MiB 内存和 180 秒运行时间。
 
 ## 相关检查
 

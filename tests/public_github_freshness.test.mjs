@@ -68,7 +68,7 @@ const clockAndSnapshots = `(() => {
     agents:[{id:'pi',count:42000},{id:'DO NOT RENDER',count:123}],
     providers:[{id:'codex',count:42000}], categories:[{id:'secret',count:42000}],
     checked:[{id:'pi',looked:49,masked:47}]};
-  const magpie = {ok:true, generated_at:stamp, source_cache_saved_at:stamp-36000, snapshot:{usage:{today:{...usage, cache_read:0, reasoning:0}}, state:{settings:{}},
+  const magpie = {ok:true, generated_at:stamp + 1, source_cache_saved_at:stamp-36000, snapshot:{usage:{today:{...usage, cache_read:0, reasoning:0}}, state:{settings:{}},
     masking:{sampledAt:stamp,periods:{'7':report,'30':{...report,masked:2752481}},recent:[
       {minute:Math.floor(stamp/60)*60,agent:'pi',provider:'opencode-go',count:4,kinds:['api_key','email'],model:'DO NOT RENDER'},
       {minute:Math.floor(stamp/60)*60,agent:'pi',provider:'PRIVATE ALIAS',count:5,kinds:['password']},
@@ -413,12 +413,12 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
           assert.match(fresh, /Magpie cache write time:/);
           const dates = await evaluate(`(() => { const p=new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}),e=fx.magpiePayload; return {generated:p.format(e.generated_at*1000),cached:p.format(e.source_cache_saved_at*1000)}; })()`);
           assert.ok(fresh.includes(dates.generated) && fresh.includes(dates.cached));
-          await evaluate(`(async()=>{fx.magpiePayload={ok:true,generated_at:fx.magpiePayload.generated_at,snapshot:fx.magpiePayload.snapshot}; await refreshMagpieUsage(true)})()`);
+          await evaluate(`(async()=>{fx.magpiePayload={ok:true,generated_at:fx.magpiePayload.generated_at+1,snapshot:fx.magpiePayload.snapshot}; await refreshMagpieUsage(true)})()`);
           const old = await evaluate(`document.querySelector('#mp-fresh-time').textContent`);
           assert.match(old, /Snapshot generated/);
           assert.match(old, /Magpie cache write time: unknown/);
           assert.equal(await fits(), true);
-          await evaluate(`(async()=>{fx.magpiePayload.source_cache_saved_at=fx.magpiePayload.generated_at-36000; await refreshMagpieUsage(true)})()`);
+          await evaluate(`(async()=>{fx.magpiePayload={...fx.magpiePayload, generated_at:fx.magpiePayload.generated_at+1, source_cache_saved_at:fx.magpiePayload.generated_at-36000}; await refreshMagpieUsage(true)})()`);
           await until(() => evaluate(`document.querySelector('#mp-fresh-time').textContent.includes('Magpie cache write time:')`));
         }
         if (route === 'extensions') {
@@ -446,9 +446,9 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
       const nativeFresh = await evaluate(`document.querySelector('#magpie-native-freshness')?.textContent`);
       assert.match(nativeFresh, /Snapshot generated/);
       assert.match(nativeFresh, /Magpie cache write time:/);
-      await evaluate(`(async()=>{fx.magpiePayload={ok:true,generated_at:fx.magpiePayload.generated_at,snapshot:fx.magpiePayload.snapshot}; await loadStaticMagpieSnapshot(true); await ensureNativeMagpie('usage',true)})()`);
+      await evaluate(`(async()=>{fx.magpiePayload={ok:true,generated_at:fx.magpiePayload.generated_at+1,snapshot:fx.magpiePayload.snapshot}; await loadStaticMagpieSnapshot(true); await ensureNativeMagpie('usage',true)})()`);
       assert.match(await evaluate(`document.querySelector('#magpie-native-freshness').textContent`), /Magpie cache write time: unknown/);
-      await evaluate(`(async()=>{fx.magpiePayload.source_cache_saved_at=fx.magpiePayload.generated_at-36000; await loadStaticMagpieSnapshot(true); await ensureNativeMagpie('usage',true)})()`);
+      await evaluate(`(async()=>{fx.magpiePayload={...fx.magpiePayload, generated_at:fx.magpiePayload.generated_at+1, source_cache_saved_at:fx.magpiePayload.generated_at-36000}; await loadStaticMagpieSnapshot(true); await ensureNativeMagpie('usage',true)})()`);
       await until(() => evaluate(`document.querySelector('#magpie-native-freshness').textContent.includes('Magpie cache write time:')`));
       assert.equal(await fits(), true);
       assert.deepEqual(await evaluate('fx.errors'), []);
@@ -519,7 +519,13 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
     assert.equal(await evaluate(`document.querySelector('#extensions-page').hidden`), false);
     assert.equal(await fits(), true);
     await evaluate(`document.querySelector('#tabbar [data-p="0"]').click()`);
-    assert.equal(await evaluate(`document.querySelector('#hp-server-summary').getBoundingClientRect().width > 0`), true);
+    await until(() => evaluate(`document.querySelector('#sysbar [data-k=cpu] .value')?.textContent === '22.0%' &&
+      document.querySelector('#hp-usage-kpis').innerText.includes('42') &&
+      document.querySelector('#hp-quota-list').innerText.includes('Example quota') && chartData().length === 48`));
+    await evaluate(`(async()=>{const current=publicSnapshotState.machine; fx.machinePayload=fx.machine(0);
+      await readMachineSnapshot(true); if (publicSnapshotState.machine !== current) throw Error('accepted older snapshot');})()`);
+    assert.equal(await evaluate(`fx.calls.some(([url]) => /\\/api\\/sys(?:\\/chart)?$/.test(url) ||
+      url.includes('/api/magpie/usage') || url.includes('/api/magpie/home-quotas'))`), false);
     assert.deepEqual(await evaluate('fx.errors'), []);
     await send('Emulation.setDeviceMetricsOverride', {width:1440, height:900, mobile:false, deviceScaleFactor:1});
     await until(() => evaluate(`!document.querySelector('#track')`));
