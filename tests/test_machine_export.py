@@ -52,7 +52,9 @@ class MachineExportTest(unittest.TestCase):
         stack.enter_context(patch('svcdash.magpie.get_magpie_usage', return_value={'ok': True, 'calls': 1}))
         stack.enter_context(patch('svcdash.magpie.get_magpie_routing', return_value={'ok': True, 'routes': []}))
         stack.enter_context(patch('svcdash.magpie.get_magpie_providers', return_value={'ok': True, 'providers': []}))
-        stack.enter_context(patch('svcdash.extensions.public_inventory', return_value=(200, {'ok': True})))
+        self.inventory = stack.enter_context(patch.object(export, 'public_inventory', return_value=(200, {
+            'ok': True, 'nodes': [], 'sampledAt': 1796033821,
+        })))
         self.pve = stack.enter_context(patch('svcdash.pve.get_pve_vms', return_value={'ok': True, 'vms': []}))
         self.native = stack.enter_context(patch('svcdash.magpie_native.public_snapshot', return_value={
             'trace': {'routes': []}, 'groups': {'groups': []}, 'usage': {}, 'homeQuotas': [],
@@ -135,6 +137,76 @@ class MachineExportTest(unittest.TestCase):
         self.assertEqual(len(recent), 1)
         self.assertEqual(recent[0]['count'], 3)
 
+    def test_missing_magpie_periods_are_unavailable_even_with_last_24_hours(self):
+        self.native.return_value['usage'] = {
+            'today': {'calls': 12}, 'last:24h': {'period': 'last:24h', 'calls': 24},
+        }
+        export.export_machine_snapshot(self.dest)
+        periods = self.read('machine.json')['pages']['en']['magpieUsagePeriods']
+        self.assertEqual(periods['today']['calls'], 12)
+        for period in ('7d', '30d', 'all'):
+            with self.subTest(period=period):
+                self.assertEqual(periods[period], {'ok': False})
+
+    def test_partial_magpie_refresh_retains_only_valid_previous_periods(self):
+        self.native.return_value['usage'] = {
+            'today': {'calls': 12}, '7d': {'period': '7d', 'calls': 70},
+            '30d': {'period': '30d', 'calls': 300}, 'all': {'calls': 500},
+        }
+        export.export_machine_snapshot(self.dest)
+        # Seed a legacy projection where the exporter had substituted last:24h.
+        previous = self.read('machine.json')
+        for page in previous['pages'].values():
+            page['magpieUsagePeriods']['all'] = {'ok': True, 'period': 'last:24h', 'calls': 24}
+        (self.dest / 'machine.json').write_text(json.dumps(previous))
+        self.native.return_value['usage'] = {
+            'today': {'calls': 13}, 'last:24h': {'calls': 25},
+            '30d': {'ok': False, 'calls': 999}, 'all': {'ok': True, 'calls': None},
+        }
+        export.export_machine_snapshot(self.dest)
+        for page in self.read('machine.json')['pages'].values():
+            periods = page['magpieUsagePeriods']
+            self.assertEqual(periods['today'], {'ok': True, 'calls': 13})
+            self.assertEqual(page['magpieUsage'], periods['today'])
+            self.assertEqual(periods['7d'], {'ok': True, 'period': '7d', 'calls': 70, 'stale': True})
+            self.assertEqual(periods['30d'], {'ok': True, 'period': '30d', 'calls': 300, 'stale': True})
+            self.assertEqual(periods['all'], {'ok': False})
+
+    def test_routing_uses_trace_sample_time_when_usage_is_missing(self):
+        self.native.return_value['trace'] = {
+            'now': '2026-12-02T08:00:00.123456+09:00', 'routes': [{'id': 1}],
+        }
+        with patch.object(export.time, 'time', return_value=1796169600):
+            export.export_machine_snapshot(self.dest)
+        machine = self.read('machine.json')
+        routing = machine['pages']['en']['magpieRouting']
+        self.assertEqual(routing['fetched_at'], 1796166000)
+        self.assertNotEqual(routing['fetched_at'], machine['generated_at'])
+        self.assertFalse(routing.get('stale', False))
+        self.assertEqual(routing['routes'], [{'id': 1}])
+
+    def test_routing_preserves_native_stale_marker_and_retained_sample_time(self):
+        self.native.return_value.update(
+            stale=True, trace={'now': '2026-12-01T23:00:00Z', 'routes': [{'id': 1}]},
+            usage={'today': {'calls': 12}},
+        )
+        export.export_machine_snapshot(self.dest)
+        first_page = self.read('machine.json')['pages']['en']
+        self.assertEqual(first_page['magpieRouting']['fetched_at'], 1796166000)
+        self.assertTrue(first_page['magpieRouting']['stale'])
+        self.assertTrue(first_page['magpieUsage']['stale'])
+        self.native.return_value = {'usage': {'today': {'calls': 13}}}
+        export.export_machine_snapshot(self.dest)
+        self.assertEqual(self.read('machine.json')['pages']['en']['magpieRouting'], first_page['magpieRouting'])
+
+    def test_invalid_trace_sample_time_is_not_published(self):
+        for value in ('garbage', '2026-12-01T23:00:00', None):
+            with self.subTest(value=value):
+                summary = export._magpie_summary_from_native({'trace': {
+                    'now': value, 'time': 1796169600, 'routes': [],
+                }})
+                self.assertIsNone(summary['routing'].get('fetched_at'))
+
     def test_empty_magpie_summary_keeps_previous_pages_instead_of_zeroes(self):
         self.native.return_value['usage'] = {'today': {'ok': True, 'calls': None}}
         self.native.return_value['trace'] = {'routes': []}
@@ -181,6 +253,15 @@ class MachineExportTest(unittest.TestCase):
         for private in ('sensitive command', 'private terminal', self.synthetic_secret, self.nas_root, self.other_private_ip, self.private_ip):
             self.assertNotIn(private, text)
         self.assertTrue(self.read('magpie.json')['ok'])
+
+    def test_unavailable_extensions_inventory_keeps_previous_public_sample(self):
+        previous = {'ok': True, 'nodes': [{'name': 'Node 1', 'tools': []}], 'sampledAt': 1796033821}
+        self.inventory.return_value = (200, previous)
+        export.export_machine_snapshot(self.dest)
+        self.inventory.return_value = (503, {'ok': False})
+        export.export_machine_snapshot(self.dest)
+        for page in self.read('machine.json')['pages'].values():
+            self.assertEqual(page['extensionsData'], previous)
 
     def test_repository_names_and_authors_mask_local_identity(self):
         source = {'repos': [{'name': 'example-owner/rime', 'path': '~/development/example-owner/rime',

@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+from datetime import datetime
 
 from svcdash import procscan, sysinfo, goals, repos, tasks, agents
 from svcdash.config import DEFAULT_LANG
@@ -176,16 +177,24 @@ def _local_git_identity_markers():
     return tuple(dict.fromkeys(value for value in markers if len(value) >= 3))
 
 
+_MAGPIE_PERIODS = ("today", "7d", "30d", "all")
+
+
+def _usage_period_has_data(row, period):
+    # Legacy pages could store a last:24h row under a different period.
+    return (
+        isinstance(row, dict) and row.get("ok", True) is True
+        and row.get("period", period) == period
+        and ((type(row.get("calls")) is int and row["calls"] > 0)
+             or any(isinstance(row.get(key), list) and row[key] for key in ("agents", "models")))
+    )
+
+
 def _summary_has_data(summary):
-    """A usable summary carries real usage counts, not just ok:true."""
+    """A usable usage period carries calls or rankings, not just ok:true."""
     if not isinstance(summary, dict):
         return False
-    usage = summary.get("usage") or {}
-    return any(
-        isinstance(row, dict) and (
-            (type(row.get("calls")) is int and row["calls"] > 0)
-            or bool(row.get("agents")) or bool(row.get("models")))
-        for row in usage.values())
+    return any(_usage_period_has_data(row, period) for period, row in summary.get("usage", {}).items())
 
 
 def _mask_local_identities(value, identities, lang):
@@ -199,20 +208,44 @@ def _mask_local_identities(value, identities, lang):
 
 
 def _magpie_summary_from_native(snapshot):
-    usage = snapshot.get("usage") or {}
-    trace = snapshot.get("trace") or {}
+    usage = snapshot.get("usage")
+    usage = usage if isinstance(usage, dict) else {}
+    trace = snapshot.get("trace")
+    trace = trace if isinstance(trace, dict) else {}
     groups = snapshot.get("groups") or {}
-    def period_data(period):
-        value = usage.get(period) or usage.get("last:24h")
-        if not isinstance(value, dict):
-            return {"ok": False}
-        return dict(value, ok=value.get("ok", True))
-    return {
-        "usage": {period: period_data(period) for period in ("today", "7d", "30d", "all")},
+    groups = groups if isinstance(groups, dict) else {}
+    fetched_at = None
+    sampled_at = trace.get("now")
+    if isinstance(sampled_at, str):
+        try:
+            sample_time = datetime.fromisoformat(sampled_at.replace("Z", "+00:00"))
+            if sample_time.tzinfo is not None:
+                timestamp = int(sample_time.timestamp())
+                if timestamp > 0:
+                    fetched_at = timestamp
+        except (ValueError, OverflowError):
+            pass
+    routes = trace.get("routes")
+    routing = {"ok": False}
+    if trace.get("ok", True) is True and isinstance(routes, list) and (routes or fetched_at is not None):
+        routing = {"ok": True, "routes": routes, "totals": trace.get("totals", {}),
+                   "groups": groups.get("groups", []), "pools": groups.get("pools", []),
+                   "fetched_at": fetched_at}
+        if snapshot.get("stale") or trace.get("stale"):
+            routing["stale"] = True
 
-        "routing": {"ok": True, "routes": trace.get("routes", []), "totals": trace.get("totals", {}),
-                    "groups": groups.get("groups", []), "pools": groups.get("pools", []),
-                    "fetched_at": trace.get("time")},
+    def period_data(period):
+        value = usage.get(period)
+        if not _usage_period_has_data(value, period):
+            return {"ok": False}
+        result = dict(value, ok=True)
+        if snapshot.get("stale"):
+            result["stale"] = True
+        return result
+
+    return {
+        "usage": {period: period_data(period) for period in _MAGPIE_PERIODS},
+        "routing": routing,
         "providers": snapshot.get("providers") or {"ok": False, "providers": [], "presets": {}},
     }
 
@@ -435,14 +468,16 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
         group_preview = []
         home_quotas = []
     try:
-        extensions_inv = public_inventory()[1]
+        inventory_status, extensions_inv = public_inventory()
+        if inventory_status != 200 or not isinstance(extensions_inv, dict) or extensions_inv.get("ok") is not True:
+            extensions_inv = {"ok": False}
     except (OSError, ValueError):
         extensions_inv = {"ok": False}
     raw_magpie_summary = _magpie_summary_from_native(native_magpie) if magpie_ok else None
-    # Pages may only replace their panels with a summary that carries counts.
+    # Keep the existing usage gate for provider details and source-cache metadata.
     page_summary = raw_magpie_summary if _summary_has_data(raw_magpie_summary) else None
     if raw_magpie_summary is not None and page_summary is None:
-        _snapshot_progress("Magpie summary has no usage counts; keeping previous page data")
+        _snapshot_progress("Magpie summary has no usage counts; keeping previous usage data")
     _snapshot_progress("machine data assembly")
     try:
         from svcdash.magpie_native import public_group_preview
@@ -465,6 +500,14 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
         if not magpie_ok and native_magpie is previous_snapshot
         else _native_magpie_cache_saved_at(native_magpie)
     )
+    from svcdash.magpie import (
+        sanitize_magpie_providers_for_public, sanitize_magpie_routing_for_public,
+        sanitize_magpie_usage_for_public,
+    )
+    raw_usage = (raw_magpie_summary or {}).get("usage", {})
+    raw_routing = (raw_magpie_summary or {}).get("routing", {})
+    native_usage = (native_magpie or {}).get("usage")
+    native_trace = (native_magpie or {}).get("trace")
     machine_pages = {}
     repo_identity_markers = _local_git_identity_markers()
     for lang in LANG_KEYS:
@@ -485,39 +528,53 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
             {"goals": g_list, "completed": g_completed, "events": events},
             lang
         )
-        try:
-            from svcdash.magpie import (
-                sanitize_magpie_usage_for_public, sanitize_magpie_routing_for_public,
-                sanitize_magpie_providers_for_public,
-            )
-            if page_summary is None:
-                raise RuntimeError("Magpie summary unavailable")
-            raw_usage = page_summary["usage"]
-            clean_periods = {period: {lg: sanitize_magpie_usage_for_public(data, lg) for lg in LANG_KEYS}
-                             for period, data in raw_usage.items()}
-            clean_usage = clean_periods["today"]
-            clean_routing = {lg: sanitize_magpie_routing_for_public(page_summary["routing"], lg) for lg in LANG_KEYS}
-            for routing in clean_routing.values():
-                if isinstance(routing.get("routes"), list) and len(routing["routes"]) > 100:
-                    routing["routes"] = sorted(routing["routes"], key=lambda row: row.get("seq", 0), reverse=True)[:100]
-            clean_providers = {lg: sanitize_magpie_providers_for_public(page_summary["providers"], lg) for lg in LANG_KEYS}
-        except Exception:
-            clean_periods = clean_usage = clean_routing = clean_providers = {}
+        prior_routing = old_page.get("magpieRouting")
+        routing_page = (dict(prior_routing, stale=True)
+                        if isinstance(prior_routing, dict) and prior_routing.get("ok") is True
+                        else {"ok": False})
+        if raw_routing.get("ok"):
+            try:
+                clean_routing = sanitize_magpie_routing_for_public(raw_routing, lang)
+                routes = clean_routing["routes"]
+                if len(routes) > 100:
+                    clean_routing["routes"] = sorted(routes, key=lambda row: row.get("seq", 0), reverse=True)[:100]
+                routing_page = clean_routing
+            except Exception:
+                pass
         if not magpie_ok:
             group_preview = old_page.get("magpieGroupPreview", group_preview)
             home_quotas = old_page.get("homeQuotas", home_quotas)
-        if page_summary is None:
-            periods_page = old_page.get("magpieUsagePeriods") or {"today": {"ok": False}}
-            periods_page = {key: (dict(value, stale=True) if isinstance(value, dict) else value)
-                            for key, value in periods_page.items()}
-            usage_page = dict(old_page.get("magpieUsage", {}), stale=True) if isinstance(old_page.get("magpieUsage"), dict) else {"ok": False}
-            routing_page = dict(old_page.get("magpieRouting", {}), stale=True) if isinstance(old_page.get("magpieRouting"), dict) else {"ok": False}
-            providers_page = dict(old_page.get("magpieProviders", {}), stale=True) if isinstance(old_page.get("magpieProviders"), dict) else {"ok": False}
-        else:
-            periods_page = {period: data.get(lang, {}) for period, data in clean_periods.items()}
-            usage_page = clean_usage.get(lang, {}) if isinstance(clean_usage, dict) else {}
-            routing_page = clean_routing.get(lang, {}) if isinstance(clean_routing, dict) else {}
-            providers_page = clean_providers.get(lang, {}) if isinstance(clean_providers, dict) else {}
+        previous_periods = old_page.get("magpieUsagePeriods")
+        previous_periods = previous_periods if isinstance(previous_periods, dict) else {}
+        periods_page = {}
+        for period in _MAGPIE_PERIODS:
+            current = raw_usage.get(period, {})
+            if current.get("ok"):
+                try:
+                    periods_page[period] = sanitize_magpie_usage_for_public(current, lang)
+                    continue
+                except Exception:
+                    pass
+            prior = previous_periods.get(period)
+            if period == "today" and not _usage_period_has_data(prior, period):
+                prior = old_page.get("magpieUsage")
+            periods_page[period] = (dict(prior, ok=True, stale=True) if _usage_period_has_data(prior, period)
+                                    else {"ok": False})
+        usage_page = periods_page["today"]
+        prior_providers = old_page.get("magpieProviders")
+        providers_page = dict(prior_providers, stale=True) if isinstance(prior_providers, dict) else {"ok": False}
+        if page_summary is not None:
+            try:
+                providers_page = sanitize_magpie_providers_for_public(page_summary["providers"], lang)
+            except Exception:
+                pass
+        extensions_page = extensions_inv
+        prior_inventory = old_page.get("extensionsData")
+        if not extensions_inv["ok"] and isinstance(prior_inventory, dict) and prior_inventory.get("ok") is True:
+            sampled_at = prior_inventory.get("sampledAt")
+            if (isinstance(prior_inventory.get("nodes"), list)
+                    and type(sampled_at) in (int, float) and 0 < sampled_at < math.inf):
+                extensions_page = prior_inventory
         page_vms = clean_vms.get(lang, {})
         page_vms_detail = clean_vms_detail.get(lang, {})
         if page_vms.get("ok") is False and old_page.get("vmsData"):
@@ -537,17 +594,16 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
             "tl": clean_tl.get(lang, {}),
             "vmsData": page_vms,
             "vmsDetail": page_vms_detail,
-            "extensionsData": extensions_inv,
+            "extensionsData": extensions_page,
             "homeQuotas": home_quotas,
             "magpieUsagePeriods": periods_page,
             "magpieUsage": usage_page,
             "magpieRouting": routing_page,
             "magpieProviders": providers_page,
             "magpieGroupPreview": group_preview,
-            "magpieNativeHasRouting": bool((native_magpie or {}).get("trace", {}).get("routes")),
-            "magpieNativeHasUsage": any(
-                (usage or {}).get("calls") or (usage or {}).get("agents") or (usage or {}).get("models")
-                for usage in (native_magpie or {}).get("usage", {}).values()
+            "magpieNativeHasRouting": isinstance(native_trace, dict) and bool(native_trace.get("routes")),
+            "magpieNativeHasUsage": isinstance(native_usage, dict) and any(
+                _usage_period_has_data(row, period) for period, row in native_usage.items()
             ),
         }
     try:
