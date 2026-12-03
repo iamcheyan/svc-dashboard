@@ -62,7 +62,10 @@ const clockAndSnapshots = `(() => {
       {seq:1, agent:'pi', served:'Pending route', done:false}]},
     goalsData:{events:[{kind:'complete',src:'done',ts:stamp-100,text:'PRIVATE GOAL DETAIL'},
       {kind:'other',src:'watchdog',ts:stamp-120,text:'PRIVATE WATCHDOG DETAIL'}]},
-    magpieGroupPreview:[{name:'Snapshot group', routing:'order', members:[], rules:[]}],
+    magpieGroupPreview:[{name:'Snapshot group', routing:'order', members:[
+      {name:'codex/gpt-6-luna',off:false},{name:'deepseek/v4.1',off:true},
+      {name:'group/another',off:false,weight:75}],
+      rules:[{tokens:1000,images:true,targets:['codex/gpt-6-luna']}],ready:true,disabled:false}],
     magpieProviders:{ok:true, providers:[{id:'demo', name:'Snapshot provider', models:[]}]},
     runtimesData:{agents:[{id:'demo', name:'Snapshot agent', installed:true, procs:1}]},
     vmsDetail:{101:{ok:true, vmid:101, name:'Snapshot VM', status:'running', cpu_usage:12}},
@@ -387,10 +390,8 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
     for (const [width, height, mobile] of [[1440,900,false], [390,844,true]]) {
       await send('Emulation.setDeviceMetricsOverride', {width,height,mobile,deviceScaleFactor:1});
       for (const [route, selector, text] of [
-        ['agent&atab=runtimes', '#rt', 'Snapshot route'],
-        ['agent&atab=routing', '#rt', 'Snapshot route'],
+        ['agent&atab=routing', '#magpie-native-routing', 'Snapshot route'],
         ['agent&atab=groups', '#agent-view-groups', 'Snapshot group'],
-        ['agent&atab=providers', '#rt', 'Snapshot route'],
         ['usage&utab=usage', '#mp-kpis', '42'],
         ['extensions', '#extensions-nodes', 'Snapshot node'],
       ]) {
@@ -399,6 +400,14 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
           throw new Error(`${route} at ${width} did not render: ${JSON.stringify(await evaluate('window.fx?.errors'))}`, {cause:error});
         });
         assert.equal(await fits(), true, route);
+        if (route === 'agent&atab=groups') {
+          assert.equal(await evaluate(`document.querySelectorAll('.mp-group-preview-card').length`), 1);
+          assert.equal(await evaluate(`document.querySelectorAll('.mp-group-avatar img').length >= 2 &&
+            document.querySelector('.mp-group-preview-card').textContent.includes('2/3')`), true);
+          await clickVisible('.mp-group-preview-card > summary');
+          assert.equal(await evaluate(`document.querySelector('.mp-group-preview-card').open &&
+            document.querySelector('.mp-group-preview-body').textContent.includes('gpt-6-luna')`), true);
+        }
         assert.deepEqual(await evaluate('fx.errors'), [], route);
         assert.equal(await evaluate(`!!document.querySelector('#btn-refresh-quota, [data-provider-switch], #pr-nudge')`), false, route);
         if (route === 'usage&utab=usage') {
