@@ -3618,7 +3618,7 @@ function openActImageDialog(button) {
     item.type = 'button'; item.className = 'act-img-item'; item.title = file.path;
     item.setAttribute('aria-label', `${index + 1}: ${file.path}`);
     const thumb = document.createElement('img');
-    thumb.alt = ''; thumb.loading = 'lazy'; thumb.referrerPolicy = 'no-referrer';
+    thumb.alt = ''; thumb.loading = 'eager'; thumb.referrerPolicy = 'no-referrer';
     thumb.src = activityImageUrls(target, file).raw;
     item.append(thumb);
     item.addEventListener('click', () => choose(index));
