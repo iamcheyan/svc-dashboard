@@ -14,7 +14,7 @@ SERVICE_USER = os.environ.get("SVC_USER") or SERVICE_HOME.name
 _STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
 _STATIC_CACHE = {}   # relpath -> (raw_bytes, gz_bytes, etag)
 
-_PROTECTED_GET = ("/api/magpie/update", "/api/pullrequests/nudge", "/api/tmux/capture", "/api/goaldetail", "/api/system-log",
+_PROTECTED_GET = ("/api/pullrequests/nudge", "/api/tmux/capture", "/api/goaldetail", "/api/system-log",
                   "/api/agentctl", "/api/agentdetail", "/api/aicleanup", "/api/th/log", "/api/th/run",                   "/api/console/devices", "/api/console/services", "/api/console/subview", "/api/console/desktop", "/api/console/metrics", "/api/console/ollama", "/api/console/updates")
 _AUTH_POST = ("/api/auth/login", "/api/auth/logout")
 

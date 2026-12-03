@@ -81,16 +81,16 @@ class UpdateTest(unittest.TestCase):
         self.assertFalse(update._starting)
         self.assertIsNone(update._cached)
 
-    def test_get_requires_existing_session_before_upstream(self):
+    def test_get_status_can_be_read_without_session(self):
         handler = object.__new__(Handler)
         handler.path = '/api/magpie/update'
         handler.headers = {}
         with patch.object(handler, '_login_origin', return_value=None), \
-             patch.object(handler, '_login_required') as rejected, \
-             patch.object(update, 'status') as upstream:
+             patch.object(handler, '_send_json') as send, \
+             patch.object(update, 'status', return_value={'available': False}) as upstream:
             handler._handle_get(handler.path)
-        rejected.assert_called_once()
-        upstream.assert_not_called()
+        upstream.assert_called_once()
+        send.assert_called_once_with(200, {'available': False})
 
     def test_post_requires_existing_origin_before_start(self):
         handler = object.__new__(Handler)
