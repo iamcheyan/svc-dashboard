@@ -174,7 +174,7 @@ class MachineExportTest(unittest.TestCase):
 
     def test_routing_uses_trace_sample_time_when_usage_is_missing(self):
         self.native.return_value['trace'] = {
-            'now': '2026-12-02T08:00:00.123456+09:00', 'routes': [{'id': 1}],
+            'now': '2026-12-02T08:00:00.123456+09:00', 'routes': [{'id': 1, 'done': True}],
         }
         with patch.object(export.time, 'time', return_value=1796169600):
             export.export_machine_snapshot(self.dest)
@@ -183,11 +183,11 @@ class MachineExportTest(unittest.TestCase):
         self.assertEqual(routing['fetched_at'], 1796166000)
         self.assertNotEqual(routing['fetched_at'], machine['generated_at'])
         self.assertFalse(routing.get('stale', False))
-        self.assertEqual(routing['routes'], [{'id': 1}])
+        self.assertEqual(routing['routes'], [{'id': 1, 'done': True}])
 
     def test_routing_preserves_native_stale_marker_and_retained_sample_time(self):
         self.native.return_value.update(
-            stale=True, trace={'now': '2026-12-01T23:00:00Z', 'routes': [{'id': 1}]},
+            stale=True, trace={'now': '2026-12-01T23:00:00Z', 'routes': [{'id': 1, 'done': True}]},
             usage={'today': {'calls': 12}},
         )
         export.export_machine_snapshot(self.dest)
@@ -198,6 +198,25 @@ class MachineExportTest(unittest.TestCase):
         self.native.return_value = {'usage': {'today': {'calls': 13}}}
         export.export_machine_snapshot(self.dest)
         self.assertEqual(self.read('machine.json')['pages']['en']['magpieRouting'], first_page['magpieRouting'])
+
+    def test_unfinished_routing_reuses_last_completed_sample(self):
+        previous_time = '2026-12-02T08:00:00+09:00'
+        self.native.return_value['usage'] = {'today': {'calls': 12}}
+        self.native.return_value['trace'] = {
+            'now': previous_time,
+            'routes': [{'seq': 7, 'done': True, 'served': 'prior-model', 'time': previous_time}],
+        }
+        export.export_machine_snapshot(self.dest)
+        previous = self.read('machine.json')['pages']['en']['magpieRouting']
+        self.native.return_value['trace'] = {
+            'now': '2026-12-02T09:00:00+09:00',
+            'routes': [{'seq': 8, 'done': False, 'served': '', 'time': '2026-12-02T09:00:00+09:00'}],
+        }
+        export.export_machine_snapshot(self.dest)
+        current = self.read('machine.json')['pages']['en']['magpieRouting']
+        self.assertEqual(current['routes'], previous['routes'])
+        self.assertEqual(current['fetched_at'], previous['fetched_at'])
+        self.assertTrue(current['stale'])
 
     def test_invalid_trace_sample_time_is_not_published(self):
         for value in ('garbage', '2026-12-01T23:00:00', None):

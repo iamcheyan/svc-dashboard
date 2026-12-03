@@ -536,9 +536,10 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
             try:
                 clean_routing = sanitize_magpie_routing_for_public(raw_routing, lang)
                 routes = clean_routing["routes"]
-                if len(routes) > 100:
-                    clean_routing["routes"] = sorted(routes, key=lambda row: row.get("seq", 0), reverse=True)[:100]
-                routing_page = clean_routing
+                completed = [row for row in routes if isinstance(row, dict) and row.get("done") is True]
+                if completed:
+                    clean_routing["routes"] = sorted(completed, key=lambda row: row.get("seq", 0), reverse=True)[:100]
+                    routing_page = clean_routing
             except Exception:
                 pass
         if not magpie_ok:
