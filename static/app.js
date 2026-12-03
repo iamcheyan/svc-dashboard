@@ -2699,6 +2699,23 @@ const VM_CHARTS = {
 };
 let vmPeriod = "hour", vmExpanded = null, vmHistory = Object.create(null);
 
+function sampledInfoText(el, text) {
+  if (!el) return;
+  el.hidden = !text;
+  if (!text) { el.replaceChildren(); return; }
+  el.replaceChildren();
+  const details = document.createElement('details');
+  details.className = 'sample-info';
+  const summary = document.createElement('summary');
+  summary.textContent = 'ⓘ';
+  summary.title = text;
+  summary.setAttribute('aria-label', text);
+  const pop = document.createElement('span');
+  pop.className = 'sample-info-pop';
+  pop.textContent = text;
+  details.append(summary, pop);
+  el.append(details);
+}
 function sampledInfo(el, label, body, time) {
   if (!el) return;
   el.hidden = !time || !Number.isFinite(+time);
@@ -6555,7 +6572,7 @@ async function refreshMagpieUsage(force = false) {
   renderMagpieUsage(data || {ok: false});
   const sameBatch = !data?.stale && machine && machine.generated_at === staticMagpieEnvelope?.generated_at;
   const freshness = $('mp-fresh-time');
-  if (freshness) freshness.textContent = magpieSnapshotFreshnessText(sameBatch ? staticMagpieEnvelope : machine);
+  sampledInfoText(freshness, magpieSnapshotFreshnessText(sameBatch ? staticMagpieEnvelope : machine));
   const nativeQuotas = machine && machine.generated_at === staticMagpieEnvelope?.generated_at ? snapshot?.quotas : null;
   const quotas = Array.isArray(nativeQuotas) && nativeQuotas.length ? nativeQuotas :
     (page?.homeQuotas || []).map(quota => ({ ...quota, windows: (quota.windows || [])
@@ -6854,14 +6871,14 @@ async function ensureNativeMagpie(view,refresh=false) {
     nativeMagpieViews[view]=component;
     if (view === 'usage') {
       const freshness=document.createElement('p');freshness.className='magpie-snapshot-freshness';freshness.id='magpie-native-freshness';
-      freshness.setAttribute('role','note');freshness.textContent=magpieSnapshotFreshnessText();
+      freshness.setAttribute('role','note');sampledInfoText(freshness, magpieSnapshotFreshnessText());
       host.replaceChildren(freshness,component);
     } else host.replaceChildren(component);
     new IntersectionObserver(entries=>{for(const entry of entries)nativeMagpiePost(component,{type:'svc-magpie-active',active:entry.isIntersecting});}).observe(component);
   }
   if (view === 'usage') {
     const freshness=host.querySelector('#magpie-native-freshness');
-    if (freshness) freshness.textContent=magpieSnapshotFreshnessText();
+    sampledInfoText(freshness, magpieSnapshotFreshnessText());
   }
   if (!component.magpieReady || (useSnapshot && component.magpieSnapshot !== snapshot)) {
     component.magpieSnapshot = snapshot;
@@ -7283,10 +7300,10 @@ function renderMasking() {
   if (!body || !sampled) return;
   const stamp = state.data?.sampledAt;
   const date = typeof stamp === 'number' && stamp > 0 ? new Date(stamp * 1000) : null;
-  sampled.hidden = !(date && Number.isFinite(+date));
-  sampled.innerHTML = sampled.hidden ? '' : `${maskingText('sampled')} <time datetime="${date.toISOString()}">${escHtml(date.toLocaleString(LOCALE_TAG, {
+  const sampledText = date && Number.isFinite(+date) ? `${maskingText('sampled')} ${date.toLocaleString(LOCALE_TAG, {
     timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short',
-  }))}</time>`;
+  })}` : '';
+  sampledInfoText(sampled, sampledText);
   const summary = state.data?.periods?.[state.period];
   if (sampled.hidden || !summary || !['masked', 'distinct', 'requests'].every(key => maskingCount(summary[key]))) {
     delete body.dataset.maskingDrawn;
@@ -7554,10 +7571,7 @@ async function refreshHomeUsage(force = false) {
     homeUsageAt = Date.now();
     renderHomeQuotas(projection?.homeQuotas);
     const freshness = $('hp-usage-freshness');
-    if (freshness) {
-      freshness.textContent = magpieSnapshotFreshnessText(machine);
-      freshness.hidden = !freshness.textContent;
-    }
+    sampledInfoText(freshness, magpieSnapshotFreshnessText(machine));
     if (!BOOT.static && projection?.sysData) renderSys(projection.sysData);
     if (!BOOT.static && machine && displayedChartSnapshot !== machine.generated_at) {
       displayedChartSnapshot = machine.generated_at;

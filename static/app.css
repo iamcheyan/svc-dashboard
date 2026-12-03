@@ -10638,9 +10638,11 @@ header :is(.lang-trigger,.theme-toggle,#refresh,.h-login-btn):focus-visible { ou
 .sample-info-pop { display:none; position:absolute; z-index:40; right:0; top:calc(100% + 6px); width:max-content; max-width:min(320px,calc(100vw - 30px)); padding:9px 11px; border:1px solid var(--border); border-radius:8px; background:var(--bg-elev); box-shadow:var(--shadow-sm); color:var(--text); white-space:normal; font-size:12px; line-height:1.5; }
 .sample-info[open] .sample-info-pop { display:block; }
 .sample-info-pop time { white-space:nowrap; font-variant-numeric:tabular-nums; }
-#hp-resource-sampled .sample-info-pop, #hp-routing-note .sample-info-pop { left:0; right:auto; }
+#hp-resource-sampled .sample-info-pop, #hp-routing-note .sample-info-pop, #hp-usage-freshness .sample-info-pop, #magpie-native-freshness .sample-info-pop, #masking-sampled .sample-info-pop { left:0; right:auto; }
 #hp-routing-note { min-height:26px; }
 #hp-resource-sampled { width:max-content; }
+:is(#hp-usage-freshness,#magpie-native-freshness,#mp-fresh-time,#masking-sampled) { margin-block:5px; white-space:nowrap; }
+:is(#hp-usage-freshness,#magpie-native-freshness,#mp-fresh-time,#masking-sampled) .sample-info-pop { white-space:normal; }
 @media(max-width:600px) { .hp-server-total-val { font-size:14px; } }
 .magpie-update-button { position:relative; display:inline-grid; place-items:center; width:32px; height:32px; flex:none; border:1px solid var(--border); border-radius:50%; background:var(--bg-panel); color:var(--accent); cursor:pointer; }
 .magpie-update-dot { position:absolute; top:2px; right:1px; width:6px; height:6px; background:var(--accent); border-radius:50%; }
