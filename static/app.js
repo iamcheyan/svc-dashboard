@@ -105,6 +105,61 @@ async function readPublicGithubSnapshot() {
   }
   return null;
 }
+const magpieUpdateUI = {data:null, timer:null, busy:false, started:false, version:''};
+function renderMagpieUpdateOffer(data) {
+  if (!data || typeof data !== 'object') return;
+  magpieUpdateUI.data = data;
+  const button = $('magpie-update-button');
+  if (button) button.hidden = !data.available;
+  if (magpieUpdateUI.started && data.current && data.current !== magpieUpdateUI.version) magpieUpdateUI.finished = true;
+  const dialog = $('magpie-update-dialog');
+  if (!dialog?.open) return;
+  $('magpie-update-versions').textContent = [data.current, data.latest].filter(Boolean).join(' → ');
+  const running = ['checking','downloading','installing'].includes(data.state) || data.waiting;
+  const completed = magpieUpdateUI.finished === true;
+  $('magpie-update-status').textContent = t(BOOT.static ? 'mp_update_private' : completed ? 'mp_update_done' : data.state === 'error' || data.state === 'unavailable' ? 'mp_update_failed' : !magpieUpdateUI.started && !running ? 'mp_update_ready' : 'mp_update_wait');
+  const progress = $('magpie-update-progress');
+  progress.hidden = BOOT.static || completed || (!running && !magpieUpdateUI.started);
+  if (data.progress?.total > 0) { progress.max = data.progress.total; progress.value = data.progress.done; }
+  else progress.removeAttribute('value');
+  const start = $('magpie-update-start');
+  start.hidden = BOOT.static || completed || !data.available;
+  start.disabled = magpieUpdateUI.busy || running;
+  $('magpie-update-devices').textContent = t('mp_update_models');
+}
+async function pollMagpieUpdate() {
+  clearTimeout(magpieUpdateUI.timer);
+  if (BOOT.static) return renderMagpieUpdateOffer(BOOT.magpieUpdate);
+  try {
+    const response = await fetch('/api/magpie/update', withSessionOptions({cache:'no-store',signal:AbortSignal.timeout(6000)}));
+    if (response.ok) renderMagpieUpdateOffer(await response.json());
+  } catch (_) { /* A restart temporarily drops the connection; do not retry a write. */ }
+  if ($('magpie-update-dialog')?.open) magpieUpdateUI.timer = setTimeout(pollMagpieUpdate, 3000);
+}
+function initMagpieUpdate() {
+  const dialog = $('magpie-update-dialog'), button = $('magpie-update-button');
+  if (!dialog || !button) return;
+  button.addEventListener('click', () => { dialog.showModal(); renderMagpieUpdateOffer(magpieUpdateUI.data); pollMagpieUpdate(); });
+  $('magpie-update-close').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => clearTimeout(magpieUpdateUI.timer));
+  $('magpie-update-start').addEventListener('click', async () => {
+    if (BOOT.static || magpieUpdateUI.busy) return;
+    magpieUpdateUI.busy = true;
+    magpieUpdateUI.version = magpieUpdateUI.data?.current || '';
+    magpieUpdateUI.finished = false;
+    renderMagpieUpdateOffer(magpieUpdateUI.data);
+    try {
+      const response = await apiPost('/api/magpie/update', {});
+      const data = await response.json();
+      if (!response.ok) { $('magpie-update-status').textContent = t(response.status === 401 ? 'auth_required' : 'mp_update_failed'); return; }
+      magpieUpdateUI.started = true;
+      renderMagpieUpdateOffer(data);
+    } catch (_) { $('magpie-update-status').textContent = t('mp_update_failed'); }
+    finally { magpieUpdateUI.busy = false; pollMagpieUpdate(); }
+  });
+  pollMagpieUpdate();
+}
+
 function sharedSnapshotUrl(kind) {
   const configured = BOOT[kind + 'SnapshotUrl'];
   if (configured) return configured;
@@ -130,6 +185,7 @@ async function loadStaticMachineSnapshot(force = false) {
   BOOT.chartData = Array.isArray(value.chartData) ? value.chartData : [];
   BOOT.extensionCatalog = value.extensionCatalog && typeof value.extensionCatalog === 'object' ? value.extensionCatalog : null;
   BOOT.generatedAt = Number(value.generated_at) || 0;
+  if (BOOT.static) renderMagpieUpdateOffer(page.magpieUpdate);
   lastUpdatedTs = BOOT.generatedAt * 1000;
   const updated = $('updated');
   if (updated && BOOT.generatedAt) updated.textContent = new Date(BOOT.generatedAt * 1000).toLocaleString({zh:'zh-CN',en:'en-US',ja:'ja-JP'}[lang]);
@@ -7475,6 +7531,7 @@ async function refreshHomeUsage(force = false) {
       if (publicGithubView() === 'home') renderPublicGithubView('home');
     }
     renderHomeSnapshotTotals(projection);
+    if (BOOT.static || !magpieUpdateUI.data) renderMagpieUpdateOffer(projection?.magpieUpdate);
     const d = projection?.magpieUsagePeriods?.today || projection?.magpieUsage;
     homeUsageAt = Date.now();
     renderHomeQuotas(projection?.homeQuotas);
@@ -9670,6 +9727,7 @@ initLogAgentPicker();   // 延后到这里: escHtml 等 const 已初始化(避�
 initLanguageMenu();
 bindRepoShareDialog();
 initLoginButton();
+initMagpieUpdate();
 setupMagpieLinks();
 renderMonthCalendar();
 bindGithubYearPills();
