@@ -6774,7 +6774,7 @@ async function ensureNativeMagpie(view,refresh=false) {
   }
   if (!component.magpieReady || (useSnapshot && component.magpieSnapshot !== snapshot)) {
     component.magpieSnapshot = snapshot;
-    component.magpieReady=window.mountSvcMagpie(component,{view:routing?'routing':view,groupEditor:groups,lang:LANG,theme:nativeMagpieTheme(),snapshot}).then(()=>{nativeMagpiePost(component,{type:'svc-magpie-active',active:!!component.getClientRects().length});}).catch(error=>{component.magpieReady=null;component.textContent=t('a_fail',{e:error.message});console.error(error);});
+    component.magpieReady=window.mountSvcMagpie(component,{view:routing?'routing':view,groupEditor:groups,lang:LANG,theme:nativeMagpieTheme(),snapshot,showSnapshotFlow:BOOT.static && routing}).then(()=>{nativeMagpiePost(component,{type:'svc-magpie-active',active:!!component.getClientRects().length});}).catch(error=>{component.magpieReady=null;component.textContent=t('a_fail',{e:error.message});console.error(error);});
   } else if (!useSnapshot && refresh && component.magpieReload) component.magpieReady=component.magpieReload();
   return component.magpieReady;
 }
