@@ -14,7 +14,7 @@ SERVICE_USER = os.environ.get("SVC_USER") or SERVICE_HOME.name
 _STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
 _STATIC_CACHE = {}   # relpath -> (raw_bytes, gz_bytes, etag)
 
-_PROTECTED_GET = ("/api/pullrequests/nudge", "/api/tmux/capture", "/api/goaldetail", "/api/system-log",
+_PROTECTED_GET = ("/api/magpie/update", "/api/pullrequests/nudge", "/api/tmux/capture", "/api/goaldetail", "/api/system-log",
                   "/api/agentctl", "/api/agentdetail", "/api/aicleanup", "/api/th/log", "/api/th/run",                   "/api/console/devices", "/api/console/services", "/api/console/subview", "/api/console/desktop", "/api/console/metrics", "/api/console/ollama", "/api/console/updates")
 _AUTH_POST = ("/api/auth/login", "/api/auth/logout")
 
@@ -506,6 +506,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/pullrequests":
             from .pullrequests import read_snapshot
             self._send_json(200, read_snapshot())
+        elif path == '/api/magpie/update':
+            from .magpie_update import status
+            self._send_json(200, status())
         elif path == '/api/magpie/home-quotas':
             from .home_quotas import read
             code, payload = read()
@@ -608,7 +611,7 @@ class Handler(BaseHTTPRequestHandler):
         group_action = path.removeprefix('/api/magpie/groups/') if path.startswith('/api/magpie/groups/') else ''
         if not is_auth and group_action not in GROUP_ACTIONS and path not in ("/api/manage", "/api/cleanup", "/api/aicleanup", "/api/uservice", "/api/svcctl", "/api/runtimes", "/api/models", "/api/goalresume", "/api/tmux/wake", "/api/tmux/new", "/api/tmux/kill", "/api/tmux/send", "/api/tailscale/ping", "/api/tailscale/netcheck", "/api/tasks/run",
                 "/api/th/dispatch", "/api/th/state", "/api/th/cancel", "/api/th/resume", "/api/th/new",
-                "/api/console/ollama/unload", "/api/console/updates/check", "/api/console/updates/start", "/api/console/maintenance", "/api/pullrequests/nudge", "/api/magpie/providers/switch"):
+                "/api/console/ollama/unload", "/api/console/updates/check", "/api/console/updates/start", "/api/console/maintenance", "/api/pullrequests/nudge", "/api/magpie/providers/switch", "/api/magpie/update"):
             self.close_connection = True
             self.send_error(404)
             return
@@ -665,6 +668,10 @@ class Handler(BaseHTTPRequestHandler):
             self._login_required()
             return
         lang = detect_lang(self.headers.get("Accept-Language", ""), urlparse(self.path).query)
+        if path == '/api/magpie/update':
+            from .magpie_update import start
+            self._send_json(*start(body))
+            return
         if path == '/api/magpie/providers/switch':
             from .magpie_native import provider_switch
             self._send_json(*provider_switch(body))

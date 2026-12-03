@@ -68,6 +68,20 @@ class MachineExportTest(unittest.TestCase):
             'hidden': {'mcp': 0, 'skills': 0}, 'skillUsage': {},
         }))
 
+    def test_update_status_is_a_small_read_only_machine_page_projection(self):
+        raw = {'state': 'ready', 'current': '0.1.1', 'latest': '0.1.2',
+               'notes': 'private release notes', 'url': 'https://example.invalid/private'}
+        with patch('svcdash.magpie_update._request', return_value=raw) as upstream:
+            from svcdash import magpie_update
+            with patch.object(magpie_update, '_cached', None), patch.object(magpie_update, '_starting', False):
+                export.export_machine_snapshot(self.dest)
+        machine = self.read('machine.json')
+        for page in machine['pages'].values():
+            self.assertEqual(page['magpieUpdate'], {'available': True, 'current': '0.1.1',
+                                                   'latest': '0.1.2', 'state': 'ready'})
+        self.assertNotIn('private release notes', (self.dest / 'machine.json').read_text())
+        upstream.assert_called_once_with('GET', 'update')
+
     def test_recent_masking_rows_are_exported_only_from_fresh_projected_trace(self):
         snapshot = self.native.return_value
         rows = [{'minute': 1796049480, 'agent': 'pi', 'provider': 'opencode-go', 'count': 4, 'kinds': ['secret']}]

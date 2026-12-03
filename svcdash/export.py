@@ -508,6 +508,8 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
     raw_routing = (raw_magpie_summary or {}).get("routing", {})
     native_usage = (native_magpie or {}).get("usage")
     native_trace = (native_magpie or {}).get("trace")
+    from .magpie_update import status as magpie_update_status
+    update_status = magpie_update_status()
     machine_pages = {}
     repo_identity_markers = _local_git_identity_markers()
     for lang in LANG_KEYS:
@@ -602,6 +604,7 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
             "magpieRouting": routing_page,
             "magpieProviders": providers_page,
             "magpieGroupPreview": group_preview,
+            "magpieUpdate": update_status,
             "magpieNativeHasRouting": isinstance(native_trace, dict) and bool(native_trace.get("routes")),
             "magpieNativeHasUsage": isinstance(native_usage, dict) and any(
                 _usage_period_has_data(row, period) for period, row in native_usage.items()
