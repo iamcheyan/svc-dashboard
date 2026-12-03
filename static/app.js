@@ -1725,15 +1725,16 @@ function publicGithubControl(anchor, id, key, allowRefresh = false) {
   $(id + '-refresh')?.setAttribute('aria-disabled', String(!!publicGithub.pending));
   updatePublicGithubStatus(status, key);
 }
+function isGoalCompletion(event) {
+  return event.src === 'done' || event.kind === 'complete';
+}
 function publicMachineActivity() {
   const source = BOOT.goalsData;
   if (publicGithub.machineActivitySource !== source) {
     publicGithub.machineActivitySource = source;
     publicGithub.machineActivity = (Array.isArray(source?.events) ? source.events : []).flatMap(event => {
       if (!Number.isFinite(event?.ts) || event.ts <= 0 || event.kind === 'commit') return [];
-      if (event.src === 'done' || event.kind === 'complete') {
-        return [{ts: event.ts, kind: 'complete', src: 'done', text: t('act_goals')}];
-      }
+      if (isGoalCompletion(event)) return [];
       if (event.src === 'watchdog') {
         const kind = Object.hasOwn(EV_META, event.kind) ? event.kind : 'other';
         return [{ts: event.ts, kind, src: 'watchdog', text: t('act_watchdog')}];
@@ -2094,8 +2095,9 @@ function renderHomeActivityLog(events, goals) {
   gls.forEach(g => {
     const isRun = g.light === "active" || g.light === "retry";
     const isPaused = g.light === "paused" || g.light === "lost";
-    const statusTxt = isRun ? "Running" : isPaused ? "Paused" : "Done";
-    const statusCls = isRun ? "running" : isPaused ? "warn" : "ok";
+    if (!isRun && !isPaused) return;
+    const statusTxt = isRun ? "Running" : "Paused";
+    const statusCls = isRun ? "running" : "warn";
     items.push({
       ts: g.updated_at || g.created_at || (Date.now() / 1000),
       kind: "goal",
@@ -2109,6 +2111,7 @@ function renderHomeActivityLog(events, goals) {
   });
 
   cleanEvents.forEach(e => {
+    if (isGoalCompletion(e)) return;
     const isCommit = e.kind === "commit";
     const isSync = isCommit && e.origin === "both";
     const kind = isSync ? "sync" : isCommit ? "commit" : "goal";
@@ -3555,7 +3558,7 @@ function renderActivityFeed(d) {
     }, { once: true });
     return;
   }
-  const events = (d && d.events) || [];
+  const events = (d.events || []).filter(e => !isGoalCompletion(e));
   const eligibleEvents = showStaticPublishCommits ? events : withLatestStaticPublishCommit(events);
   const latestTs = eligibleEvents.reduce((latest, e) => Math.max(latest, Number(e.ts) || 0), 0);
   const start = latestTs ? new Date(latestTs * 1000) : null;
@@ -3567,7 +3570,6 @@ function renderActivityFeed(d) {
   const nImg = activityEvents.filter(e => e.kind === "commit" && activityImageFiles(e).length).length;
   const nGithub = activityEvents.filter(isGithubCommit).length;
   const nLocal = activityEvents.filter(e => e.kind === "commit" && e.origin === "local").length;
-  const nDone = activityEvents.filter(e => e.src === "done" || e.kind === "complete").length;
   const nWd = activityEvents.filter(e => e.src === "watchdog").length;
 
   const setCnt = (id, n) => { const el = $(id); if (el) el.textContent = n ? `(${n})` : ""; };
@@ -3576,7 +3578,6 @@ function renderActivityFeed(d) {
   setCnt("n-act-img", nImg);
   setCnt("n-act-github", nGithub);
   setCnt("n-act-local", nLocal);
-  setCnt("n-act-done", nDone);
   setCnt("n-act-watchdog", nWd);
   const autoToggle = $("act-auto-publish-toggle");
   if (autoToggle) {
@@ -3591,7 +3592,6 @@ function renderActivityFeed(d) {
     else if (curActivityFilter === "img") { if (e.kind !== "commit" || !activityImageFiles(e).length) return false; }
     else if (curActivityFilter === "github") { if (!isGithubCommit(e)) return false; }
     else if (curActivityFilter === "local") { if (e.kind !== "commit" || e.origin !== "local") return false; }
-    else if (curActivityFilter === "done") { if (e.src !== "done" && e.kind !== "complete") return false; }
     else if (curActivityFilter === "watchdog") { if (e.src !== "watchdog" && e.kind !== "watchdog") return false; }
     return true;
   });
