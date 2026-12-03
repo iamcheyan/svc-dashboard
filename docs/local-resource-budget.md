@@ -16,7 +16,7 @@
 GitHub 看不到这些，也不能用 Actions 代替：
 
 - `svc-dashboard.service`（root，80 端口）。手机经 Tailscale 看实时状态，并做服务启停、Tmux、模型探活。空闲时约 15MB、1 个任务。限制仍是 `MemoryMax=512M`、`CPUQuota=40%`、`TasksMax=64`。
-- 用户级 `svc-dashboard-static-publish.timer`。每 30 分钟（`RandomizedDelaySec=2min`）跑 oneshot，只推脱敏的 `machine.json` 和 `magpie.json`。单元限制 `MemoryMax=512M`、`CPUQuota=25%`、`TimeoutStartSec=180`。
+- 用户级 `svc-dashboard-static-publish.timer`。每 30 分钟（`RandomizedDelaySec=2min`）跑 oneshot，只推脱敏的 `machine.json` 和 `magpie.json`。单元限制 `MemoryMax=512M`、`CPUQuota=25%`、`TimeoutStartSec=300`。
 - Magpie 网关（`magpie.service`，本机 `127.0.0.1`）。用量、额度、路由只能在这台机器上读。
 - 监听端口、负载、磁盘、PVE、Tmux、本机定时任务。公开页要这些数，就得在这台机器上采样再脱敏推上去。
 
@@ -41,7 +41,7 @@ GitHub 看不到这些，也不能用 Actions 代替：
 ## 这次改了什么
 
 1. **端口扫描复用 45 秒**（`svcdash/procscan.py` 的 `gather`）。没人访问时仍然不扫描。缓存过期后的下一次请求才重新读 `/proc`。改动在常驻进程里，已经 `systemctl restart svc-dashboard`，`/api` 和 `/api/sys` 返回 200。
-2. **发布默认复用 20 小时内的 Magpie 脱敏缓存**。`scripts/publish_static_snapshot.sh` 导出 `SVC_MACHINE_REUSE_MAGPIE=1`。缓存文件是 `~/.cache/svc-dashboard/magpie-native.json`，必须含 `usage`。过期、缺失或没有这个环境变量时，仍走原来的子进程采集。单测不设这个变量，所以继续测真实采集路径。
+2. **发布只复用 20 分钟内的 Magpie 脱敏缓存**。`scripts/publish_static_snapshot.sh` 导出 `SVC_MACHINE_REUSE_MAGPIE=1`。缓存文件是 `~/.cache/svc-dashboard/magpie-native.json`，必须含 `usage`。2026-12-03 复测：端点并发上限生效后完整采集约 39 秒、峰值 144 MB，在 512 MB 限额下导出整段 47 秒；因此每次 30 分钟发布都会重新采样，用量不再停留在清晨。单测不设这个变量，所以继续测真实采集路径。
 3. **发布不再为额度另起进程**。`_collect_runtime_snapshot()` 只读磁盘上已有的额度缓存。在线看板打开运行时页时仍会自己刷新额度。
 4. **公开趋势图每次只追加 1 个采样点**，沿用 `SVC_DASHBOARD_STATIC_STATE/chart.json` 里已有的序列，最多保留 48 点。第一次 CPU 读数没有增量时才再睡 1 秒。
 
@@ -49,7 +49,7 @@ GitHub 看不到这些，也不能用 Actions 代替：
 
 ## 还要接受的本地成本
 
-- 缓存超过 20 小时后的那一次发布仍会做完整 Magpie 采集。那次可能再次顶到 512MB，并在超时后用旧缓存。这是公网用量页的数据来源，不能改到 GitHub。
+- Magpie 采集现在每次发布都做（缓存只复用 20 分钟）。它和系统扫描并行；若采集失败或超预算，仍退回缓存并把快照标为过期，不会阻断发布。
 - 系统与端口扫描在发布时仍在本机做。`ss -tlnp` 在这台机器上会挂住，代码里对 `sudo ss` 有 8 秒超时并杀掉进程组，不要把它改回无超时。
 - 在线图表每秒一个轻量 `/api/sys/chart`。这个接口只读 `/proc/stat` 和内存，不扫进程表。
 - 有人打开私有看板时，服务启停、Tmux、模型测试仍然消耗本机 CPU。这是控制面，不是快照。

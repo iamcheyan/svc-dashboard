@@ -24,7 +24,8 @@ if ! flock -n 9; then
 fi
 
 export TMPDIR="${TMPDIR:-$STATE_DIR}"
-# Same-day Magpie cache is enough. A fresh walk hits the 512M cap and times out.
+# Reuse only a cache younger than 20 minutes; each publication otherwise
+# samples Magpie again (about 40 s, 145 MB) in parallel with system scans.
 export SVC_MACHINE_REUSE_MAGPIE=1
 WORK_DIR=$(mktemp -d "$TMPDIR/svc-machine-publish.XXXXXX")
 trap 'rm -rf -- "$WORK_DIR"' EXIT

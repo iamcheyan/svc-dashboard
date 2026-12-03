@@ -75,9 +75,10 @@ def _collect_runtime_snapshot():
     return scan_runtimes(), inspect_agent_detail
 
 
-# Machine snapshots run every 30 minutes. A full Magpie walk peaks at the
-# 512M cgroup cap and has been timing out, so reuse a same-day cache.
-_MAGPIE_REUSE_SECONDS = 20 * 3600
+# Machine snapshots run every 30 minutes. A fresh walk now takes about 40 s
+# and 145 MB; only reuse a cache younger than 20 minutes, so each publication
+# samples Magpie again instead of showing an hours-old day.
+_MAGPIE_REUSE_SECONDS = 20 * 60
 
 
 def _reusable_native_magpie():
@@ -133,7 +134,7 @@ MAGPIE_MIN_WAIT_SECONDS = 25
 def _magpie_wait_budget(elapsed):
     """Leave the Magpie collector real time even after a slow earlier stage.
 
-    The unit allows 180 s; before this floor a 97 s system collection gave the
+    The unit allows 300 s; before this floor a 97 s system collection gave the
     collector a zero wait, so the day's snapshot silently lost magpie.json.
     """
     return max(MAGPIE_MIN_WAIT_SECONDS, MAGPIE_BUDGET_SECONDS - elapsed)

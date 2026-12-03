@@ -53,7 +53,7 @@ esac
     def test_units(self):
         service = (ROOT / 'systemd/svc-dashboard-static-publish.service').read_text().splitlines()
         timer = (ROOT / 'systemd/svc-dashboard-static-publish.timer').read_text().splitlines()
-        for setting in ('MemoryMax=512M', 'CPUQuota=25%', 'TimeoutStartSec=180'):
+        for setting in ('MemoryMax=512M', 'CPUQuota=25%', 'TimeoutStartSec=300'):
             self.assertIn(setting, service)
         for setting in ('OnCalendar=*-*-* *:00,30:00', 'RandomizedDelaySec=2min', 'Persistent=false'):
             self.assertIn(setting, timer)
