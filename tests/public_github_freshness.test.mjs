@@ -321,10 +321,11 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
     assert.equal(await evaluate('fx.reads'), 2);
     await evaluate(`document.querySelector('[data-acttab=prs]').click()`);
     await until(() => evaluate(`document.querySelector('#pr-list')?.innerText.includes('Browser PR 2')`));
-    await evaluate(`document.querySelector('#pr-search').value = 'Browser'; document.querySelector('#pr-search').dispatchEvent(new Event('input')); document.querySelector('#pr-search').focus()`);
+    assert.equal(await evaluate(`!!document.querySelector('#pr-search, #svc-search, [data-ext-search]')`), false);
+    await evaluate(`document.querySelector('#pr-repo').focus()`);
     await evaluate(`fx.payload = fx.build(3); fx.advance(121000);`);
     await until(() => evaluate(`document.querySelector('#pr-list').innerText.includes('Browser PR 3')`));
-    assert.equal(await evaluate('document.activeElement.id'), 'pr-search');
+    assert.equal(await evaluate('document.activeElement.id'), 'pr-repo');
     await evaluate(`fx.visibility(true); fx.advance(121000); window.dispatchEvent(new Event('focus'));`);
     assert.equal(await evaluate('fx.reads'), 3);
     await evaluate(`fx.payload = null; fx.visibility(false); window.dispatchEvent(new Event('focus'));`);
@@ -445,7 +446,7 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
           assert.equal(await evaluate(`document.querySelectorAll('#extensions-view-mcp .ext-library-entry').length`), 2);
           assert.match(await evaluate(`document.querySelector('#extensions-view-mcp').innerText`), /Names and details for 1 more/);
           assert.equal(await evaluate(`document.querySelectorAll('#extensions-view-mcp .ext-usage-list li').length`), 0);
-          assert.equal(await evaluate(`(() => { const input = document.querySelector('#extensions-view-mcp input'); input.focus(); input.value = 'browser'; input.dispatchEvent(new Event('input')); return document.activeElement === input && document.querySelectorAll('#extensions-view-mcp .ext-library-entry').length === 1; })()`), true);
+          assert.equal(await evaluate(`!document.querySelector('#extensions-view-mcp input[type="search"], #extensions-view-skills input[type="search"]')`), true);
           assert.equal(await fits(), true, 'MCP');
           await clickVisible('[data-ext-tab=skills]');
           assert.equal(await evaluate(`document.querySelectorAll('#extensions-view-skills .ext-library-entry').length`), 2);

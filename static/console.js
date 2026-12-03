@@ -65,7 +65,7 @@
   });
   window.addEventListener('pagehide', () => { desktopRequest++; clearDesktop(); });
   let metricsRequest = 0;
-  let fleet = [], fleetFilter = "all", fleetQuery = "";
+  let fleet = [], fleetFilter = "all";
   const fleetFilters = ["all", "online", "offline", "monitored"];
   let selected = "overview", device = null, loading = false, activeJob = false, timer = null, current = null;
   const subviews = new Set(['services','manage','network','cron','logs','ollama','cindy','hermes']);
@@ -157,9 +157,7 @@
   function renderFleetResults() {
     const grid = $("cx-fleet-results");
     if (!grid) return;
-    const query = fleetQuery.trim().toLowerCase();
-    const results = fleet.filter(d => fleetMatches(d, fleetFilter) &&
-      [d.name, d.dns, d.os, deviceIdentity(d).label, ...(d.addresses || [])].some(value => (value || "").toLowerCase().includes(query)));
+    const results = fleet.filter(d => fleetMatches(d, fleetFilter));
     content.querySelectorAll("[data-fleet-filter]").forEach(button => {
       button.setAttribute("aria-pressed", String(button.dataset.fleetFilter === fleetFilter));
     });
@@ -170,7 +168,7 @@
     fleet = devices;
     content.innerHTML = `<div class="cx-section-head">${heading('devices', t('cx_fleet_title'))}<button class="btn" data-refresh>${esc(t("refresh"))}</button></div>
       <div class="cx-fleet-tools"><div class="cx-fleet-filters">${fleetFilters.map(filter => `<button type="button" class="btn" data-fleet-filter="${filter}" aria-pressed="false">${esc(t(`cx_fleet_${filter}`))} <b>${fleet.filter(d => fleetMatches(d, filter)).length}</b></button>`).join("")}</div>
-      <input class="cx-fleet-search" id="cx-fleet-search" type="search" aria-label="${esc(t("cx_fleet_search"))}" placeholder="${esc(t("cx_fleet_search"))}" value="${esc(fleetQuery)}"></div>
+      </div>
       <p id="cx-fleet-count" class="page-hint" role="status"></p><div id="cx-fleet-results"></div>`;
     renderFleetResults();
   }
@@ -417,9 +415,6 @@
       notice(model ? t(result.status === "unloaded" ? "cx_unloaded" : "cx_scheduled") : t("cx_job_running"));
     } catch (error) { notice(codeText(error.message)); }
     finally { loading = false; load(); }
-  });
-  content.addEventListener("input", e => {
-    if (e.target.id === "cx-fleet-search") { fleetQuery = e.target.value; renderFleetResults(); }
   });
   $("console-device-head").addEventListener("click", e => { if (!loading && e.target.closest("[data-devices]")) location.hash = ""; });
   $("console-logout").addEventListener("click", async () => {

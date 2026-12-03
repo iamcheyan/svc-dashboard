@@ -570,7 +570,7 @@ function applyFilter() {
   else if (["manage", "watchdog"].includes(filter)) svcView.tab = "manage";
   syncSvcView();
   const entries = serviceEntries();
-  const query = svcView.query.toLowerCase().trim();
+  const query = '';
   const shown = (FILTERS[filter] ? entries.filter(FILTERS[filter]) : []).filter(e =>
     !query || [e.name, e.port, e.unit, e.ip, (e.bindings || []).join(" "), svcIdentity(e).main].join(" ").toLowerCase().includes(query));
   shown.sort((a,b) => svcView.sort === "memory" ? (b.res?.mem_mb || 0) - (a.res?.mem_mb || 0) || a.port-b.port : a.port-b.port);
@@ -9435,7 +9435,6 @@ function loadExtensions() {
 
 let extensionSkillAgent = 'all';
 let extensionUsageWindow = '7';
-const extensionCatalogQuery = {mcp: '', skills: ''};
 let extensionUsageData = null;
 
 // Public catalog + real skill usage, read-only. The snapshot carries only
@@ -9515,12 +9514,8 @@ function renderExtensionCatalog(view, tab, mode) {
   const agentChip = (id, label, count, active) =>
     `<button type="button" class="chip${active ? ' active' : ''}" aria-pressed="${active}" data-ext-agent="${escAttr(id)}">${escHtml(label)} <span>${count}</span></button>`;
   if (tab === 'skills' && !mode.rows.some(row => (row.agents || []).includes(extensionSkillAgent))) extensionSkillAgent = 'all';
-  const visible = () => {
-    const query = extensionCatalogQuery[tab].trim().toLocaleLowerCase(LOCALE_TAG);
-    return mode.rows.filter(row =>
-      (tab !== 'skills' || extensionSkillAgent === 'all' || (row.agents || []).includes(extensionSkillAgent)) &&
-      (!query || [row.name, row.description || ''].join(' ').toLocaleLowerCase(LOCALE_TAG).includes(query)));
-  };
+  const visible = () => mode.rows.filter(row =>
+    tab !== 'skills' || extensionSkillAgent === 'all' || (row.agents || []).includes(extensionSkillAgent));
   const chips = () => {
     if (tab !== 'skills' || !mode.agents.length) return '';
     const counts = new Map();
@@ -9544,10 +9539,7 @@ function renderExtensionCatalog(view, tab, mode) {
   const stamp = Number.isSafeInteger(mode.sampledAt) && mode.sampledAt > 0
     ? new Date(mode.sampledAt * 1000).toLocaleString(LOCALE_TAG) : '';
   view.innerHTML = `${tab === 'skills' ? '<div data-ext-ranking></div>' : ''}
-    <div class="ext-catalog-tools">
-      <label class="ext-catalog-search"><input type="search" value="${escAttr(extensionCatalogQuery[tab])}" placeholder="${escAttr(t('extensions_library_search'))}" aria-label="${escAttr(t('extensions_library_search'))}" data-ext-search></label>
-      <p class="page-hint" role="status" data-ext-count></p>
-    </div>
+    <div class="ext-catalog-tools"><p class="page-hint" role="status" data-ext-count></p></div>
     ${mode.static && Number.isSafeInteger(mode.hidden) && mode.hidden > 0 ? `<p class="page-hint">${escHtml(t('extensions_catalog_hidden', {n:mode.hidden}))}</p>` : ''}
     ${tab === 'mcp' ? `<p class="page-hint ext-catalog-note">${escHtml(t('extensions_mcp_note'))}</p>` : ''}
     ${chips()}<ul class="ext-library-list"></ul>`;
@@ -9558,10 +9550,6 @@ function renderExtensionCatalog(view, tab, mode) {
       ? ' · ' + t(mode.static ? 'extensions_catalog_static' : 'extensions_catalog_live', {time:stamp}) : '');
     list.innerHTML = rows.map(rowHtml).join('') || `<li class="gempty">${escHtml(t('extensions_library_empty'))}</li>`;
   };
-  view.querySelector('[data-ext-search]').addEventListener('input', event => {
-    extensionCatalogQuery[tab] = event.target.value;
-    draw();
-  });
   const filters = [...view.querySelectorAll('[data-ext-agent]')];
   for (const chip of filters) chip.addEventListener('click', () => {
     extensionSkillAgent = chip.dataset.extAgent;
@@ -10154,7 +10142,6 @@ function initSvcSubnav() {
   bar.dataset.wired = "1";
   bar.addEventListener("click",e=>{const b=e.target.closest("[data-sv]");if(b)selectSvcView(b.dataset.sv);});
   $("svc-manage-tools")?.addEventListener("click",e=>{const b=e.target.closest("[data-svc-mode]");if(b)selectSvcView(b.dataset.svcMode);});
-  $("svc-search")?.addEventListener("input",e=>{svcView.query=e.target.value;applyFilter();});
   $("svc-refresh")?.addEventListener("click",()=>load(false));
   document.querySelectorAll("[data-svc-sort]").forEach(b=>b.addEventListener("click",()=>{svcView.sort=b.dataset.svcSort;applyFilter();}));
   syncSvcView();
@@ -10314,12 +10301,9 @@ function mountPullRequests(panel, state) {
     <div class="pr-desk-actions"><button class="btn" id="pr-refresh" type="button">${escHtml(t('refresh'))}</button>${BOOT.static ? '' : `<button class="btn pr-primary" id="pr-nudge" type="button">${escHtml(t('pr_nudge'))}</button>`}</div></div>
     ${BOOT.static ? '' : '<p id="pr-nudge-progress" class="page-hint" role="status" hidden></p>'}
     <div id="pr-summary" class="pr-summary"></div>
-    <div class="page-tools pr-tools"><input id="pr-search" type="search" placeholder="${escAttr(t('pr_search'))}" aria-label="${escAttr(t('pr_search'))}">
-    <select id="pr-repo" aria-label="${escAttr(t('pr_repo'))}"></select>
+    <div class="page-tools pr-tools"><select id="pr-repo" aria-label="${escAttr(t('pr_repo'))}"></select>
     </div><div class="pr-filters" id="pr-filters"></div><div id="pr-list"></div>`;
-  $('pr-search').value = state.query;
   svcSelect($('pr-repo'));
-  $('pr-search').addEventListener('input', e=>{state.query=e.target.value;renderPullRequests();});
   $('pr-repo').addEventListener('change', e=>{state.repo=e.target.value;renderPullRequests();});
   $('pr-refresh')?.addEventListener('click', BOOT.static ? () => schedulePublicGithub(true) : loadPullRequests);
   $('pr-nudge')?.addEventListener('click', openPrNudge);
@@ -10344,7 +10328,7 @@ function updatePullRequests() {
 function renderPullRequests() {
   const state=prState(), d=state.data || {}, list=$('pr-list');
   if (!list) return;
-  const items=(d.items || []).filter(p=>(!state.repo || p.repo===state.repo) && `${p.title} ${p.repo} #${p.number}`.toLowerCase().includes(state.query.toLowerCase()));
+  const items=(d.items || []).filter(p=>!state.repo || p.repo===state.repo);
   const matches=(p,c)=> c==='all' || (c==='open' ? !['merged','closed'].includes(p.category) : p.category===c);
   const filterButton = (c, style) => `<button type="button" class="${style}" data-prcat="${c}" aria-pressed="${state.category === c}"><span>${escHtml(t('pr_'+c))}</span><b>${items.filter(p=>matches(p,c)).length.toLocaleString(LANG)}</b></button>`;
   $('pr-summary').innerHTML = d.ok ? ['open','action','review','merged'].map(c=>filterButton(c,'pr-stat')).join('') : '';
