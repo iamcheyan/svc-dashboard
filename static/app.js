@@ -3579,53 +3579,62 @@ function activityCommitTarget(url) {
   return match && !/\/\.{1,2}$/.test(match[1]) ? {full: match[1], sha: match[2]} : null;
 }
 
+function activityImageUrls(target, file) {
+  const revision = /^[a-f0-9]{40}$/.test(file.ref || '') ? file.ref : target.sha;
+  const path = file.path.split('/').map(encodeURIComponent).join('/');
+  return { href:`https://github.com/${target.full}/blob/${revision}/${path}`,
+    raw:`https://raw.githubusercontent.com/${target.full}/${revision}/${path}` };
+}
 function openActImageDialog(button) {
-  const dialog = $("act-img-dialog"), grid = $("act-img-grid");
-  const repoLink = $("act-img-repo"), commitLink = $("act-img-commit");
+  const dialog = $('act-img-dialog'), strip = $('act-img-grid');
   const target = activityCommitTarget(button.dataset.imgCommit);
-  if (!dialog || dialog.open || !grid || !repoLink || !commitLink || !target) return;
-  const { full, sha } = target;
-  const images = JSON.parse(button.dataset.imgFiles || '[]');
-  grid.replaceChildren();
-  dialog.scrollTop = 0;
-  for (const { path, ref } of images) {
-    const revision = /^[a-f0-9]{40}$/.test(ref || '') ? ref : sha;
-    const encoded = path.split('/').map(encodeURIComponent).join('/');
-    const href = `https://github.com/${full}/blob/${revision}/${encoded}`;
-    const raw = `https://raw.githubusercontent.com/${full}/${revision}/${encoded}`;
-    const item = document.createElement("a");
-    item.className = "act-img-item";
-    item.href = href;
-    item.target = "_blank";
-    item.rel = "noopener noreferrer";
-    item.title = path;
-    const img = document.createElement("img");
-    img.loading = "lazy";
-    img.decoding = "async";
-    img.alt = ""; // The link has a visible filename below the preview.
-    img.referrerPolicy = "no-referrer";
-    const fallback = document.createElement("span");
-    fallback.className = "act-img-unavailable";
-    fallback.hidden = true;
-    fallback.textContent = t("act_img_unavailable");
-    img.addEventListener("error", () => { img.hidden = true; fallback.hidden = false; }, {once: true});
-    img.src = raw;
-    const caption = document.createElement("span");
-    caption.className = "act-img-caption";
-    caption.textContent = path;
-    item.append(img, fallback, caption);
-    grid.append(item);
-  }
-  repoLink.href = `https://github.com/${full}`;
-  commitLink.href = `https://github.com/${full}/commit/${sha}`;
+  if (!dialog || dialog.open || !strip || !target) return;
+  let files;
+  try { files = activityImageFiles({image_files:JSON.parse(button.dataset.imgFiles || '[]')}); }
+  catch (_) { return; }
+  if (files.length < 2) return;
+  const main = $('act-img-main'), caption = $('act-img-caption'), link = $('act-img-file');
+  strip.replaceChildren();
+  let selected = 0;
+  const choose = index => {
+    selected = (index + files.length) % files.length;
+    const file = files[selected], urls = activityImageUrls(target, file);
+    main.hidden = false;
+    main.alt = file.path;
+    main.src = urls.raw;
+    main.referrerPolicy = 'no-referrer';
+    caption.textContent = file.path;
+    link.href = urls.href;
+    $('act-img-position').textContent = `${selected + 1} / ${files.length}`;
+    for (const [i, item] of [...strip.children].entries()) {
+      item.setAttribute('aria-pressed', String(i === selected));
+      if (i === selected) item.scrollIntoView({block:'nearest',inline:'nearest'});
+    }
+  };
+  dialog.actChoose = choose;
+  main.onerror = () => { main.hidden = true; caption.textContent = `${files[selected].path} · ${t('act_img_unavailable')}`; };
+  files.forEach((file, index) => {
+    const item = document.createElement('button');
+    item.type = 'button'; item.className = 'act-img-item'; item.title = file.path;
+    item.setAttribute('aria-label', `${index + 1}: ${file.path}`);
+    const thumb = document.createElement('img');
+    thumb.alt = ''; thumb.loading = 'lazy'; thumb.referrerPolicy = 'no-referrer';
+    thumb.src = activityImageUrls(target, file).raw;
+    item.append(thumb);
+    item.addEventListener('click', () => choose(index));
+    strip.append(item);
+  });
+  $('act-img-repo').href = `https://github.com/${target.full}`;
+  $('act-img-commit').href = `https://github.com/${target.full}/commit/${target.sha}`;
   dialog.showModal();
+  choose(0);
 }
 
 function bindActImageDialog(container) {
   if (!container || container.dataset.imgBound) return;
   container.dataset.imgBound = "1";
   container.addEventListener("click", event => {
-    const button = event.target.closest(".act-img-open");
+    const button = event.target.closest('button.act-img-open');
     if (!button) return;
     event.preventDefault();
     openActImageDialog(button);
@@ -3634,7 +3643,17 @@ function bindActImageDialog(container) {
   if (!dialog || dialog.dataset.bound) return;
   dialog.dataset.bound = "1";
   $("act-img-close")?.addEventListener("click", () => dialog.close());
-  dialog.addEventListener("close", () => $("act-img-grid")?.replaceChildren());
+  dialog.addEventListener('close', () => {
+    $('act-img-grid')?.replaceChildren();
+    $('act-img-main')?.removeAttribute('src');
+    dialog.actChoose = null;
+  });
+  dialog.addEventListener('keydown', event => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const current = [...$('act-img-grid').children].findIndex(item => item.getAttribute('aria-pressed') === 'true');
+    dialog.actChoose?.(current + (event.key === 'ArrowRight' ? 1 : -1));
+  });
   dialog.addEventListener("click", event => {
     if (event.target !== dialog) return;
     const { left, right, top, bottom } = dialog.getBoundingClientRect();
@@ -3745,9 +3764,12 @@ function renderActivityFeed(d) {
       if (imgFiles.length) {
         const label = `${icon("img", 14)} <span>${imgFiles.length}</span>`;
         const title = escAttr(t("act_image_count", { n: imgFiles.length }));
-        imgBadge = activityCommitTarget(e.url)
-          ? `<button type="button" class="rc-tag rc-img act-img-open" aria-haspopup="dialog" aria-controls="act-img-dialog" aria-label="${escAttr(t('act_img_title'))}: ${title}" title="${title}" data-img-commit="${escAttr(e.url)}" data-img-files="${escAttr(JSON.stringify(imgFiles))}">${label}</button>`
-          : `<span class="rc-tag rc-img" title="${title}">${label}</span>`;
+        const target = activityCommitTarget(e.url);
+        imgBadge = target && imgFiles.length === 1
+          ? `<a class="rc-tag rc-img act-img-open" href="${escAttr(activityImageUrls(target, imgFiles[0]).href)}" target="_blank" rel="noopener noreferrer" aria-label="${title}" title="${title}">${label}</a>`
+          : target
+            ? `<button type="button" class="rc-tag rc-img act-img-open" aria-haspopup="dialog" aria-controls="act-img-dialog" aria-label="${escAttr(t('act_img_title'))}: ${title}" title="${title}" data-img-commit="${escAttr(e.url)}" data-img-files="${escAttr(JSON.stringify(imgFiles))}">${label}</button>`
+            : `<span class="rc-tag rc-img" title="${title}">${label}</span>`;
       }
 
       let filesHtml = "";
