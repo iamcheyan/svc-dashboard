@@ -207,10 +207,17 @@ function magpieSnapshotFreshnessText(envelope = staticMagpieEnvelope) {
   const generated = date(Number(envelope.generated_at));
   const cached = date(Number(envelope.source_cache_saved_at));
   if (!generated) return '';
-  return t('mp_snapshot_freshness', {
-    generated,
-    cached: cached || t('mp_snapshot_cache_unknown'),
-  });
+  const unknown = t('mp_snapshot_cache_unknown');
+  const cachedLabel = cached || (unknown === 'mp_snapshot_cache_unknown'
+    ? ({zh:'未知', en:'unknown', ja:'不明'}[LANG] || 'unknown') : unknown);
+  const label = t('mp_snapshot_freshness', {generated, cached: cachedLabel});
+  if (label !== 'mp_snapshot_freshness') return label;
+  // A running private server may still have an older translation table in memory.
+  return ({
+    zh: `快照生成 ${generated} · Magpie 缓存写入时间：${cachedLabel}`,
+    en: `Snapshot generated ${generated} · Magpie cache write time: ${cachedLabel}`,
+    ja: `スナップショット生成 ${generated} · Magpie キャッシュ保存時刻：${cachedLabel}`,
+  })[LANG] || `${generated} · ${cachedLabel}`;
 }
 
 async function loadStaticMagpieSnapshot(force = false) {
