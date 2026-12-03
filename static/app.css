@@ -11130,18 +11130,29 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
 .repo-share-legend-button b,.repo-share-legend-button small { font:11px ui-monospace,SFMono-Regular,Menlo,monospace; font-variant-numeric:tabular-nums; color:var(--text-dim); }
 @media(max-width:560px) { .repo-share-dialog { padding:14px; } .repo-share-layout { grid-template-columns:minmax(0,1fr); gap:8px; } .repo-share-chart { width:min(68vw,240px); } .repo-share-detail { min-height:42px; } .repo-share-legend { max-height:210px; } }
 
-/* Static group previews use native disclosure, not the live editor. */
+/* Read-only group overview uses only the closed public member projection. */
 .mp-group-preview > .page-hint { margin: 0 0 12px; }
-.mp-group-preview-card { border-block-start: 1px solid var(--border-soft); }
-.mp-group-preview-card > summary { cursor: pointer; padding: 12px 4px; }
-.mp-group-preview-card > summary > strong { overflow-wrap: anywhere; }
-.mp-group-preview-card > summary > span { display: block; margin: 4px 0 0 17px; font-size: 12px; color: var(--text-dim); }
-.mp-group-preview-body { padding: 0 4px 12px 21px; }
-.mp-group-preview-body h3 { margin: 8px 0 4px; font-size: 13px; }
-.mp-group-preview-body ol { margin: 0; padding-inline-start: 20px; }
-.mp-group-preview-body li { padding: 4px 0; overflow-wrap: anywhere; }
-.mp-group-preview-body small { margin-inline-start: 8px; color: var(--text-dim); }
-.mp-group-preview-card > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mp-group-preview-card { border-block-start:1px solid var(--border-soft); }
+.mp-group-preview-card > summary { display:grid; grid-template-columns:94px minmax(0,1fr) auto; align-items:center; gap:12px; cursor:pointer; padding:15px 4px; list-style:none; }
+.mp-group-preview-card > summary::-webkit-details-marker { display:none; }
+.mp-group-preview-card > summary::after { content:'⌄'; color:var(--text-dim); grid-column:3; }
+.mp-group-avatars { display:flex; align-items:center; min-width:0; padding-left:3px; }
+.mp-group-avatar { display:inline-grid; place-items:center; flex:none; width:27px; height:27px; margin-left:-4px; border:1px solid var(--border); border-radius:50%; background:var(--bg-panel); color:var(--text-dim); }
+.mp-group-avatar img { display:block; width:18px; height:18px; object-fit:contain; }
+.mp-group-avatars > small { margin-left:4px; color:var(--text-dim); font-size:11px; }
+.mp-group-summary { display:flex; min-width:0; align-items:baseline; gap:8px; flex-wrap:wrap; }
+.mp-group-summary strong { color:var(--text-title); font-size:14px; overflow-wrap:anywhere; }
+.mp-group-summary code { color:var(--text-dim); font-size:11px; }
+.mp-group-sub { flex-basis:100%; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--text-dim); font-size:11.5px; }
+.mp-group-status { grid-column:2; color:var(--text-soft); font-size:11px; }
+.mp-group-preview-body { padding:0 4px 16px 110px; }
+.mp-group-preview-body h3 { margin:8px 0 6px; font-size:12px; }
+.mp-group-preview-body ol { margin:0; padding:0; list-style:none; }
+.mp-group-preview-body li { display:flex; align-items:center; gap:9px; padding:5px 0; min-width:0; }
+.mp-group-preview-body li code { overflow-wrap:anywhere; font-size:11.5px; }
+.mp-group-preview-body li small { margin-left:auto; color:var(--text-dim); font-size:11px; }
+.mp-group-preview-card > summary:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+@media(max-width:600px) { .mp-group-preview-card > summary { grid-template-columns:86px minmax(0,1fr); gap:8px; } .mp-group-preview-card > summary::after { grid-column:2; justify-self:end; } .mp-group-status { grid-column:2; } .mp-group-preview-body { padding-left:4px; } }
 
 /* Trend inspection: one chart overlay, RAF-throttled pointer updates, no per-point DOM. */
 #chart-wrap { position: relative; }

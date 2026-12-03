@@ -6708,6 +6708,16 @@ function renderStaticRoutingGroups(host) {
   const modes = t('mp_group_modes').split('|');
   const modeIds = ['', 'order', 'drain', 'rotate', 'usage', 'pace', 'free', 'fast', 'cheap', 'expiring', 'weight', 'manual'];
   const number = n => Number(n).toLocaleString(LOCALE_TAG);
+  const iconNames = {codex:'codex-color.svg',openai:'openai.svg',deepseek:'deepseek-color.svg',
+    'coding-tu-zi':'openai.svg',kiro:'kiro-color.svg',grok:'grok.svg',
+    'workbuddy-ai':'workbuddy-color.svg',opencode:'opencode.svg',
+    antigravity:'antigravity-color.svg',qoder:'qoder.svg'};
+  const providerIcon = member => {
+    const provider = String(member.name || '').split('/')[0].toLowerCase();
+    const filename = iconNames[provider];
+    if (!filename) return `<span class="mp-group-avatar mp-group-avatar-generic" aria-hidden="true">${icon('branch', 14)}</span>`;
+    return `<span class="mp-group-avatar" aria-hidden="true"><img src="/static/icons/${filename}" alt="" loading="lazy"></span>`;
+  };
   host.innerHTML = `<div class="mp-group-preview">
     <p class="page-hint">${escHtml(t('mp_group_preview_hint'))}</p>
     ${groups.map(group => {
@@ -6720,11 +6730,17 @@ function renderStaticRoutingGroups(host) {
         const targets = [rule.pause && t('m_pause'), ...rule.targets, rule.useEffort && `${t('mp_group_effort')}: ${rule.useEffort}`].filter(Boolean);
         return `<li>${escHtml(conditions.join(' · ') || '—')} → <strong>${escHtml(targets.join(' → ') || '—')}</strong></li>`;
       }).join('');
+      const members = group.members || [];
+      const enabled = members.filter(member => !member.off);
+      const shown = members.slice(0, 3);
       return `<details class="mp-group-preview-card">
-        <summary><strong>${escHtml(group.name)}</strong><span>${escHtml(mode)} · ${escHtml(t('mp_group_members', {n: group.members.length}))}${state ? ' · ' + escHtml(state) : ''}</span></summary>
+        <summary><span class="mp-group-avatars">${shown.map(providerIcon).join('')}${members.length > 3 ? `<small>+${members.length - 3}</small>` : ''}</span>
+          <span class="mp-group-summary"><strong>${escHtml(group.name)}</strong><code>group/${escHtml(group.name)}</code>
+            <span class="mp-group-sub">${escHtml(enabled.slice(0, 2).map(member => member.name).join(' → ') || t('mp_snapshot_empty'))}${enabled.length > 2 ? ` · +${enabled.length - 2}` : ''}</span></span>
+          <span class="mp-group-status">${escHtml(mode)} · ${enabled.length}/${members.length}${state ? ' · ' + escHtml(state) : ''}</span></summary>
         <div class="mp-group-preview-body"><h3>${escHtml(t('mp_group_member_order'))}</h3>
-          ${group.members.length ? `<ol>${group.members.map(member => `<li><code>${escHtml(member.name)}</code><small>${[member.weight != null && t('mp_group_weight', {n: number(member.weight)}), member.off ? t('extensions_stopped') : member.selected && t('mp_group_selected')].filter(Boolean).map(escHtml).join(' · ')}</small></li>`).join('')}</ol>` : '<p>—</p>'}
-          ${rules ? `<h3>${escHtml(t('mp_group_rules'))}</h3><ol>${rules}</ol>` : ''}
+          ${members.length ? `<ol>${members.map(member => `<li>${providerIcon(member)}<code>${escHtml(member.name)}</code><small>${[member.weight != null && t('mp_group_weight', {n: number(member.weight)}), member.off ? t('extensions_stopped') : member.selected && t('mp_group_selected')].filter(Boolean).map(escHtml).join(' · ')}</small></li>`).join('')}</ol>` : '<p>—</p>'}
+          ${rules.length ? `<h3>${escHtml(t('mp_group_rules'))}</h3><ol>${rules}</ol>` : ''}
         </div></details>`;
     }).join('')}</div>`;
 }
