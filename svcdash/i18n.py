@@ -128,6 +128,8 @@ L10N = {
         'pr_empty': '没有匹配的 PR',
         'pr_unavailable': 'PR 数据暂不可用，请等待后台同步后刷新',
         'pr_stale': '同步延迟，显示上次数据',
+        'act_live_push': 'GitHub 公开推送',
+        'act_live_source': '含 GitHub 近期公开推送',
         'pr_truncated': '仅显示最近 1000 条',
 
         "nt_need_title": '请先写标题',
@@ -1044,6 +1046,8 @@ L10N = {
         'pr_empty': 'No matching PRs',
         'pr_unavailable': 'PR data unavailable; refresh after the next sync',
         'pr_stale': 'Sync delayed; showing last snapshot',
+        'act_live_push': 'Public GitHub push',
+        'act_live_source': 'Includes recent public GitHub pushes',
         'pr_truncated': 'Latest 1,000 PRs only',
 
         "nt_need_title": 'Add a title first',
@@ -1958,6 +1962,8 @@ L10N = {
         'pr_empty': '該当する PR はありません',
         'pr_unavailable': 'PR データがありません。同期後に更新してください',
         'pr_stale': '同期遅延：前回データを表示',
+        'act_live_push': 'GitHub の公開プッシュ',
+        'act_live_source': 'GitHub の最近の公開プッシュを含む',
         'pr_truncated': '最新 1,000 件のみ',
 
         "nt_need_title": 'タイトルを入力してください',
