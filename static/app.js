@@ -6644,7 +6644,7 @@ function renderMagpieGraph(route, data) {
 
 // Read-only Magpie snapshots. No configuration is mutated in the browser.
 function mpRouteStatus(route) {
-  if (!route.done) return t(BOOT.static ? 'hp_route_pending_at_sample' : 'rt_answering');
+  if (!route.done) return t('rt_answering');
   return route.status ? `HTTP ${route.status}` : '—';
 }
 function mpValue(value, format = String) {
@@ -6662,7 +6662,7 @@ function renderMagpieRouting(data) {
   curMagpieRoutingData=data;
   const mask=$('rtMask');
   if(mask && !mask.dataset.bound){mask.dataset.bound='1';mask.onclick=()=>setGlobalAccountsMask(!routingMaskAccounts);}
-  const routes=(data.routes || []).slice().sort((a,b)=>(Number(b.seq)||0)-(Number(a.seq)||0)), totals=data.totals || {};
+  const routes=(data.routes || []).filter(r=>!BOOT.static || r?.done === true).slice().sort((a,b)=>(Number(b.seq)||0)-(Number(a.seq)||0)), totals=data.totals || {};
   const failed=r=>r.done && Number(r.status)>=400;
   const visible=routes.filter(r=>routingReqTab!=='errors' || failed(r));
   const picked=visible.find(r=>curRoutingPicked && r.seq===curRoutingPicked.seq && r.id===curRoutingPicked.id) || visible[0];
