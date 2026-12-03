@@ -209,7 +209,7 @@
     let ready='loading',disposed=false;
     const timers=new Set(),intervals=new Set(),rafs=new Set(),requests=new Set(),listeners=[];
     const eventWindow=new EventTarget();
-    const own={};
+    const own={SVC_MAGPIE_SNAPSHOT:options.snapshot || null};
     const url=new URL('index.html',base);url.searchParams.set('view',options.view);url.searchParams.set('locale',options.lang);url.searchParams.set('theme',options.theme);
     if(options.view==='usage')url.searchParams.set('tab','usage');
     if(options.groupEditor)url.searchParams.set('groupEditor','1');

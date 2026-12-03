@@ -104,7 +104,7 @@ async function githubDataUrl(url) {
 }
 async function fetchPublicSnapshot(kind, url, force = false) {
   if (publicSnapshotInflight[kind]) return publicSnapshotInflight[kind];
-  if (!force && publicSnapshotState[kind] && Date.now() - publicSnapshotChecked[kind] < 60000) return publicSnapshotState[kind];
+  if (!force && Date.now() - publicSnapshotChecked[kind] < 60000) return publicSnapshotState[kind];
   publicSnapshotInflight[kind] = (async () => {
     try {
       const resolved = await githubDataUrl(url);
@@ -113,7 +113,8 @@ async function fetchPublicSnapshot(kind, url, force = false) {
           const response = await fetch(target, { credentials: 'omit', cache: 'no-cache', signal: AbortSignal.timeout(12000) });
           if (!response.ok) continue;
           const value = await response.json();
-          if (value?.ok === true) {
+          if (value?.ok === true && Number.isFinite(value.generated_at) && value.generated_at > 0 &&
+              value.generated_at > (publicSnapshotState[kind]?.generated_at || 0)) {
             publicSnapshotState[kind] = value;
             break;
           }
@@ -167,12 +168,27 @@ async function readPublicGithubSnapshot() {
   }
   return null;
 }
+function sharedSnapshotUrl(kind) {
+  const configured = BOOT[kind + 'SnapshotUrl'];
+  if (configured) return configured;
+  const repo = BOOT.githubRepo;
+  if (typeof repo !== 'string' || !/^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/.test(repo) || /\/\.{1,2}$/.test(repo)) return null;
+  return `https://raw.githubusercontent.com/${repo}/github-data/${kind}.json`;
+}
+async function readMachineSnapshot(force = false) {
+  const url = sharedSnapshotUrl('machine');
+  if (!url) return null;
+  return fetchPublicSnapshot('machine', url, force).catch(() => null);
+}
+function machineSnapshotPage(value) {
+  const page = value?.pages?.[BOOT.lang || 'zh'];
+  return page && typeof page === 'object' ? page : null;
+}
 async function loadStaticMachineSnapshot(force = false) {
-  if (!BOOT.static || !BOOT.machineSnapshotUrl) return null;
-  const value = await fetchPublicSnapshot('machine', BOOT.machineSnapshotUrl, force).catch(() => null);
+  const value = await readMachineSnapshot(force);
   const lang = BOOT.lang || 'zh';
-  const page = value?.pages?.[lang];
-  if (!page || typeof page !== 'object') return null;
+  const page = machineSnapshotPage(value);
+  if (!page) return null;
   Object.assign(BOOT, page);
   BOOT.chartData = Array.isArray(value.chartData) ? value.chartData : [];
   BOOT.extensionCatalog = value.extensionCatalog && typeof value.extensionCatalog === 'object' ? value.extensionCatalog : null;
@@ -198,13 +214,7 @@ function magpieSnapshotFreshnessText(envelope = staticMagpieEnvelope) {
 }
 
 async function loadStaticMagpieSnapshot(force = false) {
-  let url = BOOT.magpieSnapshotUrl;
-  if (!BOOT.static) {
-    // Both shells read the same public snapshot; never fetch private masking data.
-    const repo = BOOT.githubRepo;
-    if (typeof repo !== 'string' || repo !== repo.trim() || !/^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/.test(repo) || /\/\.{1,2}$/.test(repo)) return null;
-    url = `https://raw.githubusercontent.com/${repo}/github-data/magpie.json`;
-  }
+  const url = sharedSnapshotUrl('magpie');
   if (!url) return window.SVC_MAGPIE_SNAPSHOT || null;
   const value = await fetchPublicSnapshot('magpie', url, force).catch(() => null);
   if (value?.snapshot && typeof value.snapshot === 'object') {
@@ -681,7 +691,7 @@ function renderSys(s) {
   if (sampled) {
     const time = monitorTime(s.sampled_at);
     sampled.hidden = !time;
-    sampled.innerHTML = time ? `${escHtml(t(BOOT.static ? "monitor_snapshot" : "monitor_sample"))} ${time}` : "";
+    sampled.innerHTML = time ? `${escHtml(t("monitor_sample"))} ${time}` : "";
   }
   const upEl = $("hp-server-uptime-val");
   if (upEl && s.uptime) upEl.textContent = fmtUp(s.uptime);
@@ -1600,7 +1610,10 @@ async function load(alsoSys) {
   const btns = [$("refresh"), $("fab-refresh")].filter(Boolean);
   btns.forEach(b => { b.classList.add("spinning"); b.setAttribute("aria-disabled", "true"); });
 
-  if (!BOOT.static) { refreshHomeUsage(); refreshGithubHeatmap(); }
+  if (!BOOT.static) {
+    refreshHomeUsage();
+    refreshGithubHeatmap();
+  }
   refreshInFlight = (async () => {
     try {
       if (BOOT.static) {
@@ -1640,19 +1653,7 @@ async function load(alsoSys) {
       } catch (err) {
         console.error("refresh failed", err);
       }
-      if (alsoSys) {
-        const ss = snapGet("sys");
-        if (ss && ss.data) { try { renderSys(ss.data); } catch (e) {} }
-        loadVms(true);
-        try {
-          const r = await fetch("/api/sys", { cache: "no-store" });
-          const d = await r.json();
-          renderSys(d);
-          snapSet("sys", { data: d });
-        } catch (err) {
-          console.error("sys refresh failed", err);
-        }
-      }
+      if (alsoSys) loadVms(true);
     } finally {
       btns.forEach(b => { b.classList.remove("spinning"); b.setAttribute("aria-disabled", "false"); });
       refreshInFlight = null;
@@ -5279,7 +5280,7 @@ function setPage(i, opts = {}) {
   schedulePublicGithub();
 }
 function activatePage(i) {
-  if (i === 0) { requestAnimationFrame(drawChart); refreshHomeUsage(); refreshGithubHeatmap(); if (!BOOT.static) refreshHomeQuotas(true); }
+  if (i === 0) { requestAnimationFrame(drawChart); refreshHomeUsage(); refreshGithubHeatmap(); }
   if (i === 1) { const ap = $("activity-page"); if (ap) ap.hidden = false; renderActivityPage(); }
   if (i === 2) {
     const ap = $("agents-page");
@@ -5778,7 +5779,6 @@ let curAccountMasked = true;
 let curMagpieData = null;
 let curMagpieRoutingData = null;
 let curMagpieProvidersData = null;
-let magpieUsageCache = {};
 let magpieRoutingCache = null;
 let magpieProvidersCache = null;
 
@@ -5854,28 +5854,6 @@ function fmtRelTime(isoStr) {
   }
 }
 
-
-async function loadMagpieUsage(period = "today", force = false) {
-  if (BOOT.static) {
-    if (BOOT.magpieUsagePeriods?.[period]) return BOOT.magpieUsagePeriods[period];
-    if (period === "today") return BOOT.magpieUsage || { ok: false, static: true };
-    return { ok: false, static: true, calls: 0, cost: 0, agents: [], models: [], series: [] };
-  }
-  if (!force && magpieUsageCache[period] && Date.now() / 1000 - magpieUsageCache[period].fetched_at < 15) {
-    return magpieUsageCache[period];
-  }
-  try {
-    const r = await tlGet(`/api/magpie/usage?period=${encodeURIComponent(period)}${force ? "&refresh=1" : ""}`);
-    if (r?.ok && !r.stale) {
-      magpieUsageCache[period] = r;
-      return r;
-    }
-    return magpieUsageCache[period] ? { ...magpieUsageCache[period], stale: true } : r;
-  } catch (e) {
-    console.warn("loadMagpieUsage error:", e);
-  }
-  return magpieUsageCache[period] ? { ...magpieUsageCache[period], stale: true } : { ok: false };
-}
 
 function magpieKpisHtml(d) {
     const totalCalls = d.calls || 0;
@@ -6363,33 +6341,15 @@ function renderMagpieQuotas(quotas, container) {
   container.innerHTML = cardsHtml;
 }
 
-async function loadMagpieUsageLegacy(period = "today", force = false) {
-  if (BOOT.static && BOOT.magpieUsage) {
-    if (period === "today") return BOOT.magpieUsage;
-    return { ok: false, static: true, calls: 0, cost: 0, agents: [], models: [], series: [] };
-  }
-  if (!force && magpieUsageCache[period]) {
-    return magpieUsageCache[period];
-  }
-  try {
-    const r = await tlGet(`/api/magpie/usage?period=${encodeURIComponent(period)}`);
-    if (r) {
-      magpieUsageCache[period] = r;
-      return r;
-    }
-  } catch (e) {
-    console.warn("loadMagpieUsage error:", e);
-  }
-  return magpieUsageCache[period] || { ok: false, calls: 0, cost: 0, agents: [], models: [], series: [] };
-}
-
 function renderMagpieUsage(d) {
   const el = $("agent-view-usage");
   if (!el || !d) return;
   curMagpieData = d;
 
   const kpisEl = $("mp-kpis");
-  if (kpisEl) {
+  if (kpisEl && !d.ok) {
+    kpisEl.innerHTML = `<div class="gempty">${escHtml(t("mp_not_running"))}</div>`;
+  } else if (kpisEl) {
     const totalCalls = d.calls || 0;
     const estCost = fmtCost(d.cost);
     const totalTokens = (d.input || 0) + (d.output || 0) + (d.reasoning || 0) + (d.cache_read || 0);
@@ -6541,11 +6501,6 @@ function renderMagpieUsage(d) {
     }
   }
 
-  const freshEl = $("mp-fresh-time");
-  if (freshEl && d.fetched_at) {
-    const dateStr = new Date(d.fetched_at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    freshEl.textContent = BOOT.static ? magpieSnapshotFreshnessText() : `Updated ${dateStr}`;
-  }
 }
 
 async function refreshMagpieUsage(force = false) {
@@ -6554,18 +6509,16 @@ async function refreshMagpieUsage(force = false) {
   const kpis = $("mp-kpis");
   if(kpis && !kpis.children.length) kpis.innerHTML=`<div class="gempty mp-loading">${escHtml(t("a_loading"))}</div>`;
   const requestedPeriod = curMagpiePeriod;
-  const dataPromise = loadMagpieUsage(requestedPeriod, force);
-  const snapshotPromise = BOOT.static ? loadStaticMagpieSnapshot(force) : Promise.resolve(null);
-  const [d, snapshot] = await Promise.all([dataPromise, snapshotPromise]);
-  if(curMagpiePeriod === requestedPeriod) renderMagpieUsage(d);
-  if (BOOT.static) {
-    const freshness = $('mp-fresh-time');
-    if (freshness) freshness.textContent = magpieSnapshotFreshnessText();
-  }
-  if(curMagpiePeriod === requestedPeriod) {
-    const quotas = BOOT.static ? (snapshot?.quotas || BOOT.homeQuotas || []) : (d?.quotas || []);
-    renderMagpieQuotas(Array.isArray(quotas) ? quotas : [], $("mp-quota-grid"));
-  }
+  const [machine, snapshot] = await Promise.all([readMachineSnapshot(force), loadStaticMagpieSnapshot(force)]);
+  if (curMagpiePeriod !== requestedPeriod) return;
+  const page = machineSnapshotPage(machine);
+  const data = page?.magpieUsagePeriods?.[requestedPeriod] || (requestedPeriod === 'today' ? page?.magpieUsage : null);
+  renderMagpieUsage(data || {ok: false});
+  const sameBatch = !data?.stale && machine && machine.generated_at === staticMagpieEnvelope?.generated_at;
+  const freshness = $('mp-fresh-time');
+  if (freshness) freshness.textContent = magpieSnapshotFreshnessText(sameBatch ? staticMagpieEnvelope : machine);
+  const quotas = (sameBatch ? snapshot?.quotas : null) || page?.homeQuotas;
+  renderMagpieQuotas(Array.isArray(quotas) ? quotas : [], $("mp-quota-grid"));
 }
 
 async function loadMagpieRouting(force = false) {
@@ -6825,10 +6778,12 @@ async function ensureNativeMagpie(view,refresh=false) {
     renderMagpieRouting(BOOT.magpieRouting || {ok:false,routes:[],totals:{}});
     return;
   }
-  const snapshot = BOOT.static ? await loadStaticMagpieSnapshot(refresh) : null;
-  if (BOOT.static && !snapshot) {
+  const useSnapshot = BOOT.static || view === 'usage';
+  const snapshot = useSnapshot ? await loadStaticMagpieSnapshot(refresh) : null;
+  if (useSnapshot && !snapshot) {
     if (view==='usage') {
-      const data=BOOT.magpieUsagePeriods?.all?.ok?BOOT.magpieUsagePeriods.all:BOOT.magpieUsage;
+      const page = machineSnapshotPage(await readMachineSnapshot());
+      const data = page?.magpieUsagePeriods?.all?.ok ? page.magpieUsagePeriods.all : page?.magpieUsage;
       if (data?.ok && (data.calls || data.agents?.length || data.models?.length)) {
         const ranking=(rows,label)=>`<section class="mp-column-card"><h4 class="title-with-icon">${icon(label === 'mp_agent_ranking' ? 'bot' : 'spark', 14)} ${escHtml(t(label))}</h4><div class="mp-list">${(rows||[]).slice(0,12).map(row=>`<div class="mp-item"><span>${escHtml(row.name||row.model||row.id||'—')}</span><b>${Number(row.calls||0).toLocaleString()}</b></div>`).join('')}</div></section>`;
         host.innerHTML=`<div class="agent-kpi-grid mp-kpis">${magpieKpisHtml(data)}</div><div class="mp-grid-columns">${ranking(data.agents,'mp_agent_ranking')}${ranking(data.models,'mp_model_ranking')}</div>`;
@@ -6844,25 +6799,21 @@ async function ensureNativeMagpie(view,refresh=false) {
     component.setAttribute('aria-label',t(routing?'agent_sub_routing':groups?'agent_sub_groups':'agent_sub_magpie_usage'));
     component.textContent=t('a_loading');
     nativeMagpieViews[view]=component;
-    if (BOOT.static && view === 'usage') {
+    if (view === 'usage') {
       const freshness=document.createElement('p');freshness.className='magpie-snapshot-freshness';freshness.id='magpie-native-freshness';
       freshness.setAttribute('role','note');freshness.textContent=magpieSnapshotFreshnessText();
       host.replaceChildren(freshness,component);
     } else host.replaceChildren(component);
     new IntersectionObserver(entries=>{for(const entry of entries)nativeMagpiePost(component,{type:'svc-magpie-active',active:entry.isIntersecting});}).observe(component);
   }
-  if (BOOT.static && view === 'usage') {
+  if (view === 'usage') {
     const freshness=host.querySelector('#magpie-native-freshness');
     if (freshness) freshness.textContent=magpieSnapshotFreshnessText();
   }
-  if (!component.magpieReady || (BOOT.static && component.magpieSnapshot !== snapshot)) {
-    if (BOOT.static) {
-      // The vendored snapshot bootstrap reads this value when each view mounts.
-      window.SVC_MAGPIE_SNAPSHOT = snapshot;
-      component.magpieSnapshot = snapshot;
-    }
-    component.magpieReady=window.mountSvcMagpie(component,{view:routing?'routing':view,groupEditor:groups,lang:LANG,theme:nativeMagpieTheme()}).then(()=>{nativeMagpiePost(component,{type:'svc-magpie-active',active:!!component.getClientRects().length});}).catch(error=>{component.textContent=t('a_fail',{e:error.message});console.error(error);});
-  } else if (!BOOT.static && refresh && component.magpieReload) component.magpieReady=component.magpieReload();
+  if (!component.magpieReady || (useSnapshot && component.magpieSnapshot !== snapshot)) {
+    component.magpieSnapshot = snapshot;
+    component.magpieReady=window.mountSvcMagpie(component,{view:routing?'routing':view,groupEditor:groups,lang:LANG,theme:nativeMagpieTheme(),snapshot}).then(()=>{nativeMagpiePost(component,{type:'svc-magpie-active',active:!!component.getClientRects().length});}).catch(error=>{component.magpieReady=null;component.textContent=t('a_fail',{e:error.message});console.error(error);});
+  } else if (!useSnapshot && refresh && component.magpieReload) component.magpieReady=component.magpieReload();
   return component.magpieReady;
 }
 window.addEventListener('pagehide',()=>Object.values(nativeMagpieViews).forEach(view=>view.magpieDispose?.()));
@@ -7373,7 +7324,7 @@ function initUsagePage() {
     if (maskingView) maskingView.hidden = tab !== 'masking';
   };
   if(!nav.dataset.bound){nav.dataset.bound="1";nav.addEventListener('click',e=>{const btn=e.target.closest('[data-utab]');if(!USAGE_TABS.includes(btn?.dataset.utab))return;select(btn.dataset.utab);saveDashboardRoute('usage');refreshUsagePage();});
-    $("btn-refresh-usage").addEventListener('click',async e=>{const btn=e.currentTarget;if(btn.disabled)return;btn.disabled=true;try{if(BOOT.static && curUsageTab !== 'masking')await load(true);else await refreshUsagePage(true);}finally{btn.disabled=false;}});
+    $("btn-refresh-usage").addEventListener('click',async e=>{const btn=e.currentTarget;if(btn.disabled)return;btn.disabled=true;try{await refreshUsagePage(true);}finally{btn.disabled=false;}});
     const periods = $('masking-view')?.querySelectorAll('[data-masking-period]');
     periods?.forEach(button => button.addEventListener('click', () => {
       maskingState.period = button.dataset.maskingPeriod;
@@ -7438,8 +7389,7 @@ function startHomeRoutes() {
   document.addEventListener('visibilitychange', refresh);
   setInterval(refresh, 4000);
 }
-let homeQuotaBusy = false, homeQuotaAt = 0;
-function renderHomeQuotas(accounts, live) {
+function renderHomeQuotas(accounts) {
   const list = $('hp-quota-list'), note = $('hp-quota-note');
   if (!list || !note) return;
   const valid = Array.isArray(accounts) ? accounts.filter(row => row && typeof row.name === 'string' && row.provider) : [];
@@ -7478,38 +7428,30 @@ function renderHomeQuotas(accounts, live) {
       ${balance}${windows ? `<ul class="hp-quota-windows">${windows}</ul>` : ''}${nextReset}${resets}
     </section></li>`;
   }).join('');
-  note.textContent = BOOT.static ? t('hp_quota_snapshot') : dataNote(live);
-}
-function dataNote(live) {
-  const at = live && lastUpdatedTs ? new Date(lastUpdatedTs).toLocaleString(LOCALE_TAG) : '';
-  return at ? t('hp_quota_live', {time: at}) : '';
-}
-async function refreshHomeQuotas(force = false) {
-  if (homeQuotaBusy || (!force && Date.now() - homeQuotaAt < 30000)) return;
-  homeQuotaBusy = true;
-  try {
-    const response = await fetch('/api/magpie/home-quotas', {cache:'no-store', signal:AbortSignal.timeout(20000)});
-    if (!response.ok) throw new Error();
-    const data = await response.json();
-    if (!data?.ok || !Array.isArray(data.accounts)) throw new Error();
-    homeQuotaAt = Date.now();
-    renderHomeQuotas(data.accounts, true);
-  } catch (_) {
-    homeQuotaAt = Date.now();
-    renderHomeQuotas([], false);
-  } finally { homeQuotaBusy = false; }
+  note.textContent = t('hp_quota_snapshot');
 }
 let homeUsageForcePending = false;
 async function refreshHomeUsage(force = false) {
   startHomeRoutes();
-  if (BOOT.static) {
-    renderHomeQuotas(BOOT.homeQuotas, false);
-  } else if (!document.hidden && (isMobile() ? page === 0 : curCat === 'home')) refreshHomeQuotas();
   const target=$("hp-usage-kpis");if(!target)return;
   if(homeUsageBusy){if(force)homeUsageForcePending=true;return;}
   if(!force && Date.now()-homeUsageAt<15000)return;
   homeUsageBusy=true;
-  try {const d=await loadMagpieUsage('today');homeUsageAt=Date.now();target.innerHTML=d?.ok?magpieKpisHtml(d):`<div class="gempty">${escHtml(t('mp_not_running'))}</div>`;}
+  try {
+    const machine = await readMachineSnapshot(force);
+    const projection = machineSnapshotPage(machine);
+    const d = projection?.magpieUsagePeriods?.today || projection?.magpieUsage;
+    homeUsageAt = Date.now();
+    renderHomeQuotas(projection?.homeQuotas);
+    if (!BOOT.static && projection?.sysData) renderSys(projection.sysData);
+    if (!BOOT.static && machine && displayedChartSnapshot !== machine.generated_at) {
+      displayedChartSnapshot = machine.generated_at;
+      staticChartOffset = 0;
+      syncStaticChartReplay();
+      drawChart();
+    }
+    target.innerHTML = d?.ok ? magpieKpisHtml(d) : `<div class="gempty">${escHtml(t('mp_not_running'))}</div>`;
+  }
   finally {homeUsageBusy=false;if(homeUsageForcePending){homeUsageForcePending=false;queueMicrotask(()=>refreshHomeUsage(true));}}
 }
 
@@ -8541,7 +8483,7 @@ let staticChartOffset = 0;
 let chartReplayTimer = null;
 const chartReplayMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 function syncStaticChartReplay() {
-  if (BOOT.static && chartVisible && !document.hidden && !chartReplayMotionQuery.matches && chartData().length > chartWin) {
+  if (chartVisible && !document.hidden && !chartReplayMotionQuery.matches && chartData().length > chartWin) {
     if (!chartReplayTimer) {
       chartReplayTimer = setInterval(() => {
         const lastOffset = chartData().length - chartWin;
@@ -8555,46 +8497,10 @@ function syncStaticChartReplay() {
   }
 }
 let chartVisible = false;
-let chartSampleTimer = null;
-let chartSampleInFlight = false;
-async function updateChartSample() {
-  if (!chartVisible || document.hidden || BOOT.static || chartSampleInFlight) return;
-  chartSampleInFlight = true;
-  try {
-    const r = await fetch("/api/sys/chart", { cache: "no-store" });
-    if (r.ok) chartSample(await r.json());
-  } catch (e) {
-    // Keep the last real samples visible; the next one-second tick retries.
-  } finally {
-    chartSampleInFlight = false;
-  }
-}
-function syncChartSampling() {
-  if (chartVisible && !document.hidden && !BOOT.static) {
-    if (!chartSampleTimer) {
-      updateChartSample();
-      chartSampleTimer = setInterval(updateChartSample, 1000);
-    }
-  } else if (chartSampleTimer) {
-    clearInterval(chartSampleTimer);
-    chartSampleTimer = null;
-  }
-}
+let displayedChartSnapshot = null;
 function chartData() {
-  if (BOOT.static) return Array.isArray(BOOT.chartData) ? BOOT.chartData : [];
-  try { return JSON.parse(localStorage.getItem("svc-chart") || "[]"); }
-  catch (e) { return []; }
-}
-function chartSave(arr) { try { localStorage.setItem("svc-chart", JSON.stringify(arr)); } catch (e) {} }
-function chartSample(s) {
-  if (!chart || BOOT.static || !Number.isFinite(s.cpu_usage)) return;
-  const arr = chartData();
-  const m = s.mem || {};
-  arr.push({ t: Date.now(), load: (s.loadavg || [null])[0] ?? (s.loadavg || [])[2] ?? null,
-             cpu: s.cpu_usage, mem: m.percent ?? null, swap: m.swap_percent ?? null });
-  while (arr.length > 24) arr.shift();
-  chartSave(arr);
-  drawChart();
+  const points = publicSnapshotState.machine?.chartData;
+  return Array.isArray(points) ? points : [];
 }
 let chartWin = 24;
 function chartIndexAt(clientX) {
@@ -8659,8 +8565,7 @@ function drawChart(now = performance.now()) {
 
   const maxOffset = Math.max(0, all.length - chartWin);
   const offset = chartReplayMotionQuery.matches ? maxOffset : Math.min(staticChartOffset, maxOffset);
-  const data = BOOT.static ? all.slice(offset, offset + chartWin)
-    : all.length === 1 ? [all[0], all[0]] : all.slice(-chartWin);
+  const data = all.slice(offset, offset + chartWin);
   const maxL = Math.max(2, ...data.map(d => d.load || 0));
   const step = (w - 24) / Math.max(chartWin - 1, 1);
   const X = i => (w - 12) - (data.length - 1 - i) * step;
@@ -8764,18 +8669,16 @@ if (chart) {
       const visible = entries.some(entry => entry.isIntersecting);
       if (visible !== chartVisible) {
         chartVisible = visible;
-        syncChartSampling();
         syncStaticChartReplay();
       }
     });
     chartObserver.observe(chart);
   } else {
     chartVisible = true;
-    syncChartSampling();
     syncStaticChartReplay();
   }
   chartReplayMotionQuery.addEventListener("change", () => { syncStaticChartReplay(); drawChart(); });
-  document.addEventListener("visibilitychange", () => { syncChartSampling(); syncStaticChartReplay(); });
+  document.addEventListener("visibilitychange", syncStaticChartReplay);
   requestAnimationFrame(drawChart);
   setTimeout(drawChart, 150);
   // 捏合调整时间窗: 两指距离变化 → chartWin 4..24
@@ -9670,6 +9573,14 @@ if (BOOT.static) {
 
 // --- 启动 ---
 mountActivityTasks();
+setInterval(() => {
+  if (document.hidden) return;
+  if (isMobile() ? page === 0 : curCat === 'home') {
+    if (BOOT.static) load(false);
+    else refreshHomeUsage();
+  }
+  if (isMobile() ? page === 3 : curCat === 'usage') refreshUsagePage();
+}, PUBLIC_GITHUB_INTERVAL);
 if (BOOT.static) {
   window.addEventListener('focus', () => {
     if (!document.hidden) load(false);
