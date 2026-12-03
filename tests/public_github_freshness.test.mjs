@@ -303,7 +303,9 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
     await checkPieDialogs();
     await evaluate(`location.hash = 'cat=activity&tab=feed'`);
     await until(() => evaluate(`document.querySelector('#activity-body').innerText.includes('Push 1')`));
-    await until(() => evaluate(`document.querySelectorAll('#activity-body .act-card-event').length === 2`));
+    await until(() => evaluate(`document.querySelectorAll('#activity-body .act-card-event').length === 1 &&
+      document.querySelector('#activity-body .act-card-event').textContent.includes('Watchdog') &&
+      !document.querySelector('[data-af=done], #hp-activity-log [data-filter=goal]')`));
     assert.equal(await evaluate(`!document.querySelector('#activity-body').textContent.includes('PRIVATE GOAL DETAIL') && document.querySelector('[data-af=local]').hidden`), true);
     assert.deepEqual(imageRequests, []);
     await checkImageDialog(true);
