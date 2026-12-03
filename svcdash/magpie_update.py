@@ -99,7 +99,7 @@ def start(body):
         return 400, {'ok': False, 'code': 'invalid_update_request'}
     current = status()
     with _lock:
-        if _starting or current['state'] in {'checking', 'downloading'}:
+        if _starting or current.get('waiting') or current['state'] in {'checking', 'downloading', 'installing'}:
             return 409, {'ok': False, 'code': 'update_busy'}
         if not current['available']:
             return 409, {'ok': False, 'code': 'update_not_available'}
