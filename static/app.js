@@ -21,6 +21,69 @@ const PUBLIC_GITHUB_OWNER = PUBLIC_GITHUB_REPO.split('/')[0];
 const PUBLIC_GITHUB_INTERVAL = 120_000;
 const PUBLIC_GITHUB_STALE_AFTER = 45 * 60_000; // Actions targets 15 minutes, but can run late.
 const publicGithub = { pending: null, timer: null, checkedAt: null, delayed: new Set(), home: {}, feed: undefined, fetchedUrl: null, snapshot: null };
+// Four repository requests plus one discovery request per 15-minute window.
+const publicPushes = { checkedAt: -Infinity, pending: null, rows: [], merged: null, base: null, source: null };
+const PUBLIC_PUSH_INTERVAL = 15 * 60_000;
+async function publicPushGet(path) {
+  const response = await fetch(`https://api.github.com${path}`, {credentials: 'omit', signal: AbortSignal.timeout(5000)});
+  if (!response.ok) throw new Error('Public GitHub activity unavailable');
+  const rows = await response.json();
+  if (!Array.isArray(rows)) throw new Error('Unexpected GitHub activity response');
+  return rows;
+}
+function refreshPublicPushes() {
+  if (publicPushes.pending || Date.now() - publicPushes.checkedAt < PUBLIC_PUSH_INTERVAL) return;
+  publicPushes.checkedAt = Date.now();
+  const owner = PUBLIC_GITHUB_OWNER;
+  if (!/^[a-z0-9-]{1,39}$/i.test(owner)) return;
+  const now = Date.now() / 1000;
+  // Allow for propagation lag between repository activity and snapshot collection.
+  const cutoff = Math.max(now - 7 * 86400, (publicGithubKeys.activity?.updated_at ?? now - 86400) - 900);
+  const repositoriesPath = ['', 'users', owner, 'repos'].join('/');
+  publicPushes.pending = publicPushGet(`${repositoriesPath}?type=owner&sort=pushed&direction=desc&per_page=10`)
+    .then(async repos => {
+      const candidates = repos.filter(r => r?.private === false && r.visibility === 'public' &&
+        typeof r.name === 'string' && /^[\w.-]{1,100}$/.test(r.name) && !/^\.{1,2}$/.test(r.name) &&
+        r.full_name === `${owner}/${r.name}` && Date.parse(r.pushed_at) / 1000 >= cutoff).slice(0, 4);
+      const batches = await Promise.allSettled(candidates.map(async ({name, full_name}) => {
+        const rows = await publicPushGet(`/repos/${full_name}/activity?time_period=week&direction=desc&per_page=30&actor=${owner}`);
+        return rows.flatMap(row => {
+          const ts = Date.parse(row?.timestamp) / 1000;
+          const sha = row?.after;
+          if (!(ts >= cutoff && ts <= now + 300) || typeof sha !== 'string' || !/^[a-f0-9]{40}$/.test(sha) || /^0+$/.test(sha) ||
+              row.actor?.login !== owner || !['push', 'force_push', 'branch_creation'].includes(row.activity_type) ||
+              typeof row.ref !== 'string' || !row.ref.startsWith('refs/heads/') || row.ref.length <= 11 ||
+              ['refs/heads/github-data', 'refs/heads/gh-pages'].includes(row.ref)) return [];
+          // Don't copy raw branch names, messages, or file paths into the page.
+          return [{ ts, sha, short_sha: sha.slice(0, 7), gid: sha.slice(0, 7), repo: name, name,
+            kind: 'commit', src: 'github', origin: 'github', author: owner, subject: t('act_live_push'),
+            url: `https://github.com/${full_name}/commit/${sha}` }];
+        });
+      }));
+      const rows = new Map();
+      for (const row of [...publicPushes.rows, ...batches.flatMap(b => b.status === 'fulfilled' ? b.value : [])]) {
+        if (row.ts >= now - 7 * 86400 && (!rows.has(row.url) || row.ts > rows.get(row.url).ts)) rows.set(row.url, row);
+      }
+      const next = [...rows.values()].sort((a, b) => b.ts - a.ts).slice(0, 100);
+      if (next.length !== publicPushes.rows.length || next.some((e, i) => e.url !== publicPushes.rows[i].url || e.ts !== publicPushes.rows[i].ts)) {
+        publicPushes.rows = next;
+      }
+    }).catch(() => { /* Keep the last successful data when offline or rate limited. */ })
+    .finally(() => {
+      publicPushes.pending = null;
+      const view = publicGithubView();
+      if (!document.hidden && (view === 'home' || view === 'feed')) renderPublicGithubView(view);
+    });
+}
+function publicActivity() {
+  const base = publicGithubKeys.activity;
+  if (publicPushes.base === base && publicPushes.source === publicPushes.rows) return publicPushes.merged;
+  const saved = new Set((base?.events || []).map(e => e.url));
+  const extra = publicPushes.rows.filter(e => !saved.has(e.url));
+  const merged = extra.length ? { ...base, events: [...extra, ...(base?.events || [])].sort((a,b) => b.ts - a.ts).slice(0, 100) } : base;
+  Object.assign(publicPushes, { base, source: publicPushes.rows, merged });
+  return merged;
+}
 const SERVICE_USER = BOOT.tl?.hosts?.ssh_user || BOOT.tl?.ssh_user || 'user';
 async function githubDataUrl(url) {
   if (!url) throw new Error('snapshot URL unavailable');
@@ -1675,6 +1738,7 @@ function schedulePublicGithub(force = false) {
     if (!force && dueIn > 0) publicGithub.timer = setTimeout(schedulePublicGithub, dueIn);
     else refreshPublicGithub();
   }
+  if (view === 'feed' || view === 'home') refreshPublicPushes();
   renderPublicGithubView(view);
   return publicGithub.pending;
 }
@@ -1689,6 +1753,7 @@ function updatePublicGithubStatus(el, key, truncated = false) {
     text = [t('footer_updated', {time}), stale && t('pr_stale'), truncated && section.truncated && t('pr_truncated')]
       .filter(Boolean).join(' · ');
   }
+  if (key === 'activity' && publicActivity() !== section) text = section ? `${text} · ${t('act_live_source')}` : t('act_live_source');
   if (el.textContent !== text) el.textContent = text;
 }
 function publicGithubControl(anchor, id, key, allowRefresh = false) {
@@ -1717,10 +1782,10 @@ function publicGithubControl(anchor, id, key, allowRefresh = false) {
   updatePublicGithubStatus(status, key);
 }
 function renderPublicFeed(force = false) {
-  const activity = publicGithubKeys.activity;
+  const activity = publicActivity();
   publicGithubControl($('act-filters'), 'act-github-fresh', 'activity', true);
   if ($('act-github-fresh')) $('act-github-fresh').parentElement.hidden = false;
-  if (publicGithub.checkedAt !== null && (force || publicGithub.feed !== activity)) {
+  if ((activity || publicGithub.checkedAt !== null) && (force || publicGithub.feed !== activity)) {
     publicGithub.feed = activity;
     renderActivityFeed(activity);
   }
@@ -1740,11 +1805,12 @@ function renderPublicPullRequests() {
 function renderPublicGithubView(view) {
   if (view === 'feed') return renderPublicFeed();
   if (view === 'prs') return renderPublicPullRequests();
-  const { activity, pullrequests, githubContributions } = publicGithubKeys;
+  const { pullrequests, githubContributions } = publicGithubKeys;
+  const activity = publicActivity();
   publicGithubControl($('hp-pr-body'), 'hp-pr-fresh', 'pullrequests', true);
   publicGithubControl($('hp-activity-list'), 'hp-activity-fresh', 'activity');
   publicGithubControl($('hp-github-chart'), 'hp-github-fresh', 'githubContributions');
-  if (publicGithub.checkedAt === null) return;
+  if (!activity && publicGithub.checkedAt === null) return;
   const previous = publicGithub.home;
   if (previous.pullrequests !== pullrequests) {
     homePrData = pullrequests;
