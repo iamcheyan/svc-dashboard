@@ -217,17 +217,20 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
     const checkImageDialog = async closeWithEscape => {
       assert.equal(await evaluate(`document.querySelectorAll('.act-img-open').length`), 1);
       await clickVisible('.act-img-open');
-      await until(() => evaluate(`!!document.querySelector('#act-img-dialog:modal .act-img-item img')?.naturalWidth`));
+      await until(() => evaluate(`!!document.querySelector('#act-img-dialog:modal #act-img-main')?.naturalWidth`));
       assert.equal(await evaluate(`(() => { const d=document.querySelector('#act-img-dialog'); const r=d.getBoundingClientRect();
         return r.left >= 0 && r.right <= innerWidth && d.scrollWidth <= d.clientWidth; })()`), true);
-      assert.deepEqual(await evaluate(`[...document.querySelectorAll('.act-img-item,#act-img-commit,#act-img-repo')].map(a=>a.href)`), [
-        shotUrl.replace(imageRoot, 'https://github.com/example-owner/demo/blob/'),
-        removedUrl.replace(imageRoot, 'https://github.com/example-owner/demo/blob/'),
+      assert.equal(await evaluate(`document.querySelectorAll('.act-img-item').length`), 2);
+      assert.equal(await evaluate(`document.querySelector('#act-img-file').href`), shotUrl.replace(imageRoot, 'https://github.com/example-owner/demo/blob/'));
+      await evaluate(`document.querySelectorAll('.act-img-item')[1].click()`);
+      await until(() => evaluate(`document.querySelector('#act-img-position').textContent === '2 / 2'`));
+      assert.equal(await evaluate(`document.querySelector('#act-img-file').href`), removedUrl.replace(imageRoot, 'https://github.com/example-owner/demo/blob/'));
+      assert.deepEqual(await evaluate(`[...document.querySelectorAll('#act-img-commit,#act-img-repo')].map(a=>a.href)`), [
         'https://github.com/example-owner/demo/commit/'+'b'.repeat(40),
         'https://github.com/example-owner/demo',
       ]);
       if (closeWithEscape) {
-        await until(() => evaluate(`!document.querySelectorAll('.act-img-unavailable')[1].hidden`));
+        await until(() => evaluate(`document.querySelector('#act-img-main').hidden`));
         await send('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27});
       } else await clickVisible('#act-img-close');
       await until(() => evaluate(`!document.querySelector('#act-img-dialog').open && document.activeElement.matches('.act-img-open')`));
