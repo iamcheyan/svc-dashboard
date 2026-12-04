@@ -50,6 +50,17 @@ esac
                 self.assertTrue(any(line.endswith('pull -q --rebase origin github-data') for line in lines))
                 self.assertNotIn('gh-pages', calls.read_text())
 
+    def test_delayed_github_activity_dispatch_is_bounded_and_fail_open(self):
+        """The existing publisher may request a hosted recollection, never write GitHub events locally."""
+        text = SCRIPT.read_text()
+        self.assertIn('github-snapshots.json', text)
+        helper = (ROOT / 'scripts/request_stale_github_activity.py').read_text()
+        self.assertIn('workflow run', helper.replace("', '", ' '))
+        self.assertIn('github-snapshots.yml', helper)
+        self.assertIn('request_stale_github_activity.py', text)
+        self.assertIn('timeout 24', text)
+        self.assertIn('||', text[text.index('request_stale_github_activity.py'):])
+
     def test_units(self):
         service = (ROOT / 'systemd/svc-dashboard-static-publish.service').read_text().splitlines()
         timer = (ROOT / 'systemd/svc-dashboard-static-publish.timer').read_text().splitlines()

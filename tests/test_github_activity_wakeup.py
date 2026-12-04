@@ -1,0 +1,35 @@
+import tempfile
+import unittest
+from unittest.mock import patch
+from scripts.request_stale_github_activity import request_if_stale
+
+
+class GithubActivityWakeupTest(unittest.TestCase):
+    def test_fresh_activity_does_not_request_action(self):
+        with tempfile.TemporaryDirectory() as path:
+            requested = []
+            result = request_if_stale(path, now=10000,
+                fetch=lambda: {'activity': {'ok': True, 'updated_at': 9900}},
+                dispatch=lambda: requested.append(True) or True)
+            self.assertEqual(result, 'fresh')
+            self.assertFalse(requested)
+
+    def test_old_activity_requests_once_until_cooldown(self):
+        with tempfile.TemporaryDirectory() as path:
+            requested = []
+            fetch = lambda: {'activity': {'ok': True, 'updated_at': 1000}}
+            dispatch = lambda: requested.append(True) or True
+            self.assertEqual(request_if_stale(path, now=10000, fetch=fetch, dispatch=dispatch), 'requested')
+            self.assertEqual(request_if_stale(path, now=11000, fetch=fetch, dispatch=dispatch), 'cooldown')
+            self.assertEqual(len(requested), 1)
+
+    def test_unreadable_snapshot_does_not_send_and_does_not_block(self):
+        with tempfile.TemporaryDirectory() as path:
+            requested = []
+            self.assertEqual(request_if_stale(path, now=10000, fetch=lambda: (_ for _ in ()).throw(OSError()),
+                dispatch=lambda: requested.append(True) or True), 'unknown')
+            self.assertFalse(requested)
+
+
+if __name__ == '__main__':
+    unittest.main()

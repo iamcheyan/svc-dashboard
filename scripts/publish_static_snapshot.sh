@@ -150,3 +150,7 @@ fi
 printf '%s\n' "$HASH" > "$LAST_HASH_FILE.tmp"
 mv -- "$LAST_HASH_FILE.tmp" "$LAST_HASH_FILE"
 echo '[machine-publish] github-data up to date'
+# GitHub Actions schedules are best-effort. Request a hosted recollection only
+# when the public activity sample is old; this step never collects events here.
+(timeout 24 python3 -B "$REPO_DIR/scripts/request_stale_github_activity.py" "$STATE_DIR" \
+  || echo '[machine-publish] GitHub activity request unavailable')
