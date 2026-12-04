@@ -13,6 +13,9 @@ import time
 import urllib.error
 import urllib.request
 
+# This file is invoked by absolute path from the systemd publisher; Python
+# otherwise puts scripts/ (rather than the repository root) on sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from svcdash.config import github_repository
 
 MAX_AGE = 20 * 60

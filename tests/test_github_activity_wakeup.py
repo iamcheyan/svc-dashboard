@@ -1,10 +1,20 @@
 import tempfile
 import unittest
+import subprocess
+import sys
+from pathlib import Path
 from unittest.mock import patch
 from scripts.request_stale_github_activity import request_if_stale
 
 
 class GithubActivityWakeupTest(unittest.TestCase):
+    def test_absolute_script_can_load_project_package(self):
+        script = Path(__file__).resolve().parents[1] / 'scripts/request_stale_github_activity.py'
+        result = subprocess.run([sys.executable, '-B', str(script)], cwd='/',
+                                capture_output=True, text=True, timeout=3)
+        self.assertIn('usage: request_stale_github_activity.py', result.stderr)
+        self.assertNotIn('ModuleNotFoundError', result.stderr)
+
     def test_fresh_activity_does_not_request_action(self):
         with tempfile.TemporaryDirectory() as path:
             requested = []
