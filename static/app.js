@@ -117,7 +117,10 @@ function renderMagpieUpdateOffer(data) {
   $('magpie-update-versions').textContent = [data.current, data.latest].filter(Boolean).join(' → ');
   const running = ['checking','downloading','installing'].includes(data.state) || data.waiting;
   const completed = magpieUpdateUI.finished === true;
-  $('magpie-update-status').textContent = t(BOOT.static ? 'mp_update_private' : completed ? 'mp_update_done' : data.state === 'error' || data.state === 'unavailable' ? 'mp_update_failed' : !magpieUpdateUI.started && !running ? 'mp_update_ready' : 'mp_update_wait');
+  $('magpie-update-status').textContent = BOOT.static ? t('mp_update_private') : completed ? t('mp_update_done') :
+    data.state === 'error' || data.state === 'unavailable' ? t('mp_update_failed') :
+    data.waiting ? t('mp_update_wait_busy', {requests:data.busy?.requests || 0, tools:data.busy?.tools || 0}) :
+    !magpieUpdateUI.started && !running ? t('mp_update_ready') : t('mp_update_wait');
   const progress = $('magpie-update-progress');
   progress.hidden = BOOT.static || completed || (!running && !magpieUpdateUI.started);
   if (data.progress?.total > 0) { progress.max = data.progress.total; progress.value = data.progress.done; }
