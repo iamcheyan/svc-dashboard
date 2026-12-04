@@ -780,7 +780,8 @@ function renderSys(s) {
   }).join("");
   const sampled = $('hp-resource-sampled');
   const at = Number(s.sampled_at);
-  sampledInfo(sampled, t('monitor_sample'), t('monitor_sample'), Number.isFinite(at) && at > 0 ? new Date(at * 1000) : null);
+  if (BOOT.static) { sampled.hidden = true; sampled.replaceChildren(); }
+  else sampledInfo(sampled, t('monitor_sample'), t('monitor_sample'), Number.isFinite(at) && at > 0 ? new Date(at * 1000) : null);
   const upEl = $("hp-server-uptime-val");
   if (upEl && s.uptime) upEl.textContent = fmtUp(s.uptime);
 }
@@ -2795,6 +2796,7 @@ let vmPeriod = "hour", vmExpanded = null, vmHistory = Object.create(null);
 function sampledInfoText(el, text) {
   if (!el) return;
   el.hidden = !text;
+  el.classList.toggle('has-sample-info', !!text);
   if (!text) { el.replaceChildren(); return; }
   el.replaceChildren();
   const details = document.createElement('details');
@@ -2807,11 +2809,12 @@ function sampledInfoText(el, text) {
   pop.className = 'sample-info-pop';
   pop.textContent = text;
   details.append(summary, pop);
-  el.append(details);
+  el.append(document.createTextNode(text + ' '), details);
 }
 function sampledInfo(el, label, body, time) {
   if (!el) return;
   el.hidden = !time || !Number.isFinite(+time);
+  el.classList.toggle('has-sample-info', !el.hidden);
   if (el.hidden) { el.replaceChildren(); return; }
   el.replaceChildren();
   const details = document.createElement('details');
@@ -2823,14 +2826,18 @@ function sampledInfo(el, label, body, time) {
   const pop = document.createElement('span');
   pop.className = 'sample-info-pop';
   pop.textContent = body;
+  const inline = document.createElement('span');
+  inline.className = 'sample-info-text';
+  inline.textContent = label;
   if (time) {
     const value = document.createElement('time');
     value.dateTime = time.toISOString();
     value.textContent = time.toLocaleString(LOCALE_TAG);
-    pop.append(' ', value);
+    pop.append(' ', value.cloneNode(true));
+    inline.append(' ', value);
   }
   details.append(summary, pop);
-  el.append(details);
+  el.append(inline, document.createTextNode(' '), details);
 }
 
 function monitorTime(ts) {
