@@ -35,6 +35,12 @@ def project(value):
               'current': current, 'latest': latest, 'state': state}
     if value.get('waiting') is True:
         result['waiting'] = True
+    busy = value.get('busy')
+    if isinstance(busy, dict):
+        counts = {key: busy[key] for key in ('requests', 'tools')
+                  if type(busy.get(key)) is int and 0 <= busy[key] <= 1000000}
+        if counts:
+            result['busy'] = counts
     done, total = value.get('done'), value.get('total')
     if state == 'downloading' and type(done) is int and type(total) is int and 0 <= done <= total <= 2**53 - 1 and total:
         result['progress'] = {'done': done, 'total': total}

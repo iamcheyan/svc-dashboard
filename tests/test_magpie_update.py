@@ -37,6 +37,9 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(row, {'available': True, 'current': '0.1.1', 'latest': '0.1.2',
                               'state': 'downloading', 'progress': {'done': 5, 'total': 10}})
         self.assertEqual(update.project(row), row)
+        waiting = update.project({'state':'ready','current':'0.1.1','latest':'0.1.2','waiting':True,
+                                  'busy':{'requests':3,'tools':1,'path':'private'}})
+        self.assertEqual(waiting['busy'], {'requests':3,'tools':1})
         malformed = update.project({'state': [], 'current': '/private/path', 'latest': 'secret'})
         self.assertEqual(malformed, {'available': False, 'current': '', 'latest': '', 'state': 'unavailable'})
         self.assertNotIn('progress', update.project({'state': 'downloading', 'done': True, 'total': 4}))
