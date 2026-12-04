@@ -10,6 +10,18 @@ class Response(io.BytesIO):
     status = 200
 
 
+class Headers:
+    def __init__(self, **values):
+        self.values = values
+
+    def get_all(self, key):
+        value = self.values.get(key)
+        return [value] if value is not None else []
+
+    def get(self, key, default=None):
+        return self.values.get(key, default)
+
+
 class UpdateTest(unittest.TestCase):
     def setUp(self):
         self.saved = update._cached, update._cached_at, update._starting
@@ -92,16 +104,48 @@ class UpdateTest(unittest.TestCase):
         upstream.assert_called_once()
         send.assert_called_once_with(200, {'available': False})
 
-    def test_post_requires_existing_origin_before_start(self):
+    def test_local_same_origin_magpie_update_does_not_require_svc_login(self):
         handler = object.__new__(Handler)
         handler.path = '/api/magpie/update'
-        handler.headers = {}
+        handler.headers = Headers(Origin='http://192.168.3.82', Host='192.168.3.82',
+                                  **{'Content-Type':'application/json', 'Content-Length':'2'})
+        handler.client_address = ('192.168.3.10', 45000)
+        handler.rfile = io.BytesIO(b'{}')
+        handler.close_connection = False
         with patch.object(handler, '_login_origin', return_value=None), \
-             patch.object(handler, '_reject_post') as rejected, \
-             patch.object(update, 'start') as upstream:
+             patch.object(handler, '_session_cookie', return_value=''), \
+             patch.object(Handler, '_send_json') as send, \
+             patch('svcdash.handler.auth.valid', return_value=None), \
+             patch.object(update, 'start', return_value=(202, {'state':'installing'})) as start:
             handler.do_POST()
-        rejected.assert_called_once_with(403, 'origin_rejected')
-        upstream.assert_not_called()
+        start.assert_called_once_with({})
+        send.assert_called_once_with(202, {'state':'installing'})
+
+    def test_magpie_update_origin_rejects_public_or_cross_origin_peers(self):
+        handler = object.__new__(Handler)
+        handler.path = '/api/magpie/update'
+        handler.client_address = ('192.168.3.10', 45000)
+        handler.headers = Headers(Origin='https://svc.example.com', Host='svc.example.com')
+        self.assertEqual(handler._private_magpie_update_origin(), 'https://svc.example.com')
+        handler.headers = Headers(Origin='https://evil.example', Host='svc.example.com')
+        self.assertIsNone(handler._private_magpie_update_origin())
+        handler.headers = Headers(Origin='https://svc.example.com', Host='svc.example.com')
+        handler.client_address = ('8.8.8.8', 45000)
+        self.assertIsNone(handler._private_magpie_update_origin())
+
+    def test_other_mutations_still_require_svc_login(self):
+        handler = object.__new__(Handler)
+        handler.path = '/api/magpie/groups/save'
+        handler.headers = Headers(Origin='http://127.0.0.1', Host='127.0.0.1', **{'Content-Type':'application/json','Content-Length':'2'})
+        handler.client_address = ('127.0.0.1', 45000)
+        handler.rfile = io.BytesIO(b'{}')
+        handler.close_connection = False
+        with patch.object(handler, '_login_origin', return_value='http://127.0.0.1'), \
+             patch.object(handler, '_session_cookie', return_value=''), \
+             patch.object(Handler, '_login_required') as rejected, \
+             patch('svcdash.handler.auth.valid', return_value=None):
+            handler.do_POST()
+        rejected.assert_called_once()
 
 
 if __name__ == '__main__':

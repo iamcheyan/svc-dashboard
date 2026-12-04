@@ -579,6 +579,32 @@ class Handler(BaseHTTPRequestHandler):
             return origin
         return None
 
+    def _private_magpie_update_origin(self):
+        """Allow only same-origin Magpie update clicks from loopback/LAN/Tailscale peers."""
+        origins = self.headers.get_all("Origin") or []
+        hosts = self.headers.get_all("Host") or []
+        if len(origins) != 1 or len(hosts) != 1:
+            return None
+        parsed = urlparse(origins[0])
+        if (parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.netloc != hosts[0]
+                or parsed.path or parsed.params or parsed.query or parsed.fragment
+                or parsed.username or parsed.password):
+            return None
+        try:
+            peer = ipaddress.ip_address(self.client_address[0])
+            forwarded = self.headers.get_all("X-Forwarded-For") or []
+            if peer.is_loopback and forwarded:
+                if len(forwarded) != 1:
+                    return None
+                peer = ipaddress.ip_address(forwarded[0].split(",")[0].strip())
+            allowed = (ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("::1/128"),
+                       ipaddress.ip_network("10.0.0.0/8"), ipaddress.ip_network("172.16.0.0/12"),
+                       ipaddress.ip_network("192.168.0.0/16"), ipaddress.ip_network("100.64.0.0/10"),
+                       ipaddress.ip_network("fd7a:115c:a1e0::/48"))
+        except (ValueError, IndexError):
+            return None
+        return origins[0] if any(peer in network for network in allowed) else None
+
     def _session_cookie(self):
         cookies = self.headers.get_all("Cookie") or []
         return _cookie_value(cookies[0]) if len(cookies) == 1 else ""
@@ -616,6 +642,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         origin = self._login_origin()
+        private_update_origin = self._private_magpie_update_origin() if path == "/api/magpie/update" else None
+        local_magpie_update = private_update_origin is not None
+        if local_magpie_update:
+            origin = private_update_origin
         if not origin and path == "/api/auth/login" and self._loopback_peer() and not auth.origin():
             self._reject_post(503, "auth_unavailable")
             return
@@ -623,7 +653,7 @@ class Handler(BaseHTTPRequestHandler):
             self._reject_post(403, "origin_rejected")
             return
         session_value = self._session_cookie()
-        if not is_auth and not auth.valid(session_value, origin):
+        if not is_auth and not local_magpie_update and not auth.valid(session_value, origin):
             self.close_connection = True
             self._login_required()
             return
@@ -664,7 +694,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(status, {"ok": False, "code": code})
             return
         # The session may have expired or been revoked while reading the body.
-        if not auth.valid(session_value, origin):
+        if not local_magpie_update and not auth.valid(session_value, origin):
             self._login_required()
             return
         lang = detect_lang(self.headers.get("Accept-Language", ""), urlparse(self.path).query)

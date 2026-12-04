@@ -124,8 +124,9 @@ function renderMagpieUpdateOffer(data) {
   else progress.removeAttribute('value');
   const start = $('magpie-update-start');
   start.hidden = BOOT.static || completed || !data.available;
-  start.disabled = magpieUpdateUI.busy || running || !authState.authenticated;
-  start.title = !BOOT.static && !authState.authenticated ? t('auth_required') : '';
+  start.disabled = magpieUpdateUI.busy || running;
+  start.textContent = t('mp_update_start');
+  start.title = '';
   $('magpie-update-devices').textContent = t('mp_update_models');
 }
 async function pollMagpieUpdate() {
@@ -142,13 +143,11 @@ function initMagpieUpdate() {
   if (!dialog || !button) return;
   button.addEventListener('click', () => {
     dialog.showModal(); renderMagpieUpdateOffer(magpieUpdateUI.data); pollMagpieUpdate();
-    if (!BOOT.static && !authState.authenticated) requestAuth('session').catch(() => {});
   });
   $('magpie-update-close').addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => clearTimeout(magpieUpdateUI.timer));
   $('magpie-update-start').addEventListener('click', async () => {
     if (BOOT.static || magpieUpdateUI.busy) return;
-    if (!authState.authenticated) { await showLoginRequired(); return; }
     magpieUpdateUI.busy = true;
     magpieUpdateUI.version = magpieUpdateUI.data?.current || '';
     magpieUpdateUI.finished = false;
@@ -156,7 +155,7 @@ function initMagpieUpdate() {
     try {
       const response = await apiPost('/api/magpie/update', {});
       const data = await response.json();
-      if (!response.ok) { $('magpie-update-status').textContent = t(response.status === 401 ? 'auth_required' : 'mp_update_failed'); return; }
+      if (!response.ok) { $('magpie-update-status').textContent = t(response.status === 403 ? 'mp_update_network' : response.status === 401 ? 'auth_required' : 'mp_update_failed'); return; }
       magpieUpdateUI.started = true;
       renderMagpieUpdateOffer(data);
     } catch (_) { $('magpie-update-status').textContent = t('mp_update_failed'); }
