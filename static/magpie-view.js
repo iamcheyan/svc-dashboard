@@ -7,17 +7,26 @@
   const rawFetch=window.fetch.bind(window);
   const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   const retryable=status=>status===408||status===425||status===429||status>=500;
-  // These assets are large and served while the dashboard also polls. One
-  // transient 429/503/reset used to blank the whole routing view, so retry a
-  // few times and let the browser reuse a cached copy on the retry.
+  const assetCache=window.caches?.open('svc-magpie-native-assets-v1').catch(()=>null);
+  // Asset URLs carry content hashes, so a persisted copy is both safe to show
+  // immediately and replaced automatically when a new Magpie build is deployed.
   const text=url=>{
     if(!sourceCache.has(url))sourceCache.set(url,(async()=>{
       const path=new URL(url).pathname;
+      try{
+        const cache=await assetCache;
+        const saved=await cache?.match(url);
+        if(saved?.ok)return await saved.text();
+      }catch(_){}
       let failure;
       for(let attempt=0;attempt<3;attempt++){
         try{
           const response=await rawFetch(url,{cache:attempt===0?'no-cache':'force-cache'});
-          if(response.ok)return await response.text();
+          if(response.ok){
+            const copy=response.clone(),body=await response.text();
+            try{const cache=await assetCache;if(cache)cache.put(url,copy).catch(()=>{});}catch(_){}
+            return body;
+          }
           failure=new Error('Magpie asset unavailable: '+path);
           failure.status=response.status;
           if(!retryable(response.status))break;

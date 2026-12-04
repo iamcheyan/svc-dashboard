@@ -4,6 +4,8 @@ function withSessionOptions(options = {}) {
   return options;
 }
 const publicSnapshotState = { machine: null, magpie: null, ref: null };
+const publicSnapshotCacheHydrate = { machine: null, magpie: null };
+let publicSnapshotDBPromise = null;
 let staticMagpieEnvelope = null;
 const publicSnapshotInflight = { machine: null, magpie: null, ref: null };
 const publicSnapshotChecked = { machine: 0, magpie: 0, ref: 0 };
@@ -22,6 +24,50 @@ const PUBLIC_GITHUB_INTERVAL = 120_000;
 const PUBLIC_GITHUB_STALE_AFTER = 45 * 60_000; // Actions targets 15 minutes, but can run late.
 const publicGithub = { pending: null, timer: null, checkedAt: null, delayed: new Set(), home: {}, feed: undefined, fetchedUrl: null, snapshot: null };
 const SERVICE_USER = BOOT.tl?.hosts?.ssh_user || BOOT.tl?.ssh_user || 'user';
+function publicSnapshotCacheKey(kind, url) {
+  try { const target = new URL(url, location.href); return `${kind}:${target.origin}${target.pathname}`; }
+  catch (_) { return `${kind}:${url}`; }
+}
+function openPublicSnapshotDB() {
+  if (!window.indexedDB) return Promise.resolve(null);
+  if (!publicSnapshotDBPromise) publicSnapshotDBPromise = new Promise(resolve => {
+    try {
+      const request = window.indexedDB.open('svc-dashboard-public-snapshots', 1);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains('snapshots')) request.result.createObjectStore('snapshots', {keyPath:'key'});
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = request.onblocked = () => resolve(null);
+    } catch (_) { resolve(null); }
+  });
+  return publicSnapshotDBPromise;
+}
+function validCachedSnapshot(kind, value) {
+  return value?.ok === true && Number.isFinite(value.generated_at) && value.generated_at > 0 &&
+    (kind === 'magpie' ? value.snapshot && typeof value.snapshot === 'object' : value.pages && typeof value.pages === 'object');
+}
+async function readPersistentSnapshot(kind, url) {
+  if (publicSnapshotCacheHydrate[kind]) return publicSnapshotCacheHydrate[kind];
+  publicSnapshotCacheHydrate[kind] = (async () => {
+    try {
+      const db = await openPublicSnapshotDB();
+      if (!db) return null;
+      const row = await new Promise((resolve, reject) => {
+        const request = db.transaction('snapshots', 'readonly').objectStore('snapshots').get(publicSnapshotCacheKey(kind, url));
+        request.onsuccess = () => resolve(request.result || null);
+        request.onerror = () => reject(request.error);
+      });
+      return validCachedSnapshot(kind, row?.value) ? row.value : null;
+    } catch (_) { return null; }
+  })();
+  return publicSnapshotCacheHydrate[kind];
+}
+function persistPublicSnapshot(kind, url, value) {
+  openPublicSnapshotDB().then(db => {
+    if (!db) return;
+    db.transaction('snapshots', 'readwrite').objectStore('snapshots').put({key:publicSnapshotCacheKey(kind, url), value});
+  }).catch(() => {});
+}
 async function githubDataUrl(url) {
   if (!url) throw new Error('snapshot URL unavailable');
   if (!publicSnapshotInflight.ref && Date.now() - publicSnapshotChecked.ref >= 60000) {
@@ -40,9 +86,14 @@ async function githubDataUrl(url) {
   return sha ? url.replace('/github-data/', '/' + sha + '/') : url;
 }
 async function fetchPublicSnapshot(kind, url, force = false) {
-  if (publicSnapshotInflight[kind]) return publicSnapshotInflight[kind];
+  let cached = publicSnapshotState[kind];
+  if (!cached && ['machine','magpie'].includes(kind)) {
+    cached = await readPersistentSnapshot(kind, url);
+    if (cached) publicSnapshotState[kind] = cached;
+  }
+  if (publicSnapshotInflight[kind]) return cached || publicSnapshotInflight[kind];
   if (!force && Date.now() - publicSnapshotChecked[kind] < 60000) return publicSnapshotState[kind];
-  publicSnapshotInflight[kind] = (async () => {
+  const pending = (async () => {
     try {
       const resolved = await githubDataUrl(url);
       for (const target of new Set([resolved, url])) {
@@ -50,16 +101,24 @@ async function fetchPublicSnapshot(kind, url, force = false) {
           const response = await fetch(target, { credentials: 'omit', cache: 'no-cache', signal: AbortSignal.timeout(12000) });
           if (!response.ok) continue;
           const value = await response.json();
+          const previous = publicSnapshotState[kind];
           if (value?.ok === true && Number.isFinite(value.generated_at) && value.generated_at > 0 &&
-              value.generated_at > (publicSnapshotState[kind]?.generated_at || 0)) {
+              value.generated_at > (previous?.generated_at || 0)) {
             publicSnapshotState[kind] = value;
+            if (['machine','magpie'].includes(kind)) persistPublicSnapshot(kind, url, value);
+            if (kind === 'machine' || kind === 'magpie') window.dispatchEvent(new CustomEvent('svc-magpie-snapshot-updated', {detail:{kind,value}}));
             break;
           }
         } catch (_) { /* Try the raw branch after a failed pinned read. */ }
       }
     } finally { publicSnapshotChecked[kind] = Date.now(); }
     return publicSnapshotState[kind];
-  })().finally(() => { publicSnapshotInflight[kind] = null; });
+  })();
+  publicSnapshotInflight[kind] = pending.finally(() => { publicSnapshotInflight[kind] = null; });
+  if (cached) {
+    publicSnapshotInflight[kind].catch(() => {});
+    return cached;
+  }
   return publicSnapshotInflight[kind];
 }
 const publicGithubValidators = {
@@ -444,6 +503,30 @@ let filter = "user"; // 默认只显示用户服务, 隐藏系统服务
 let services = [];
 const svcView = { tab: "svc", query: "", sort: "port", systemLogTimer: null, systemLogBusy: false };
 const nativeMagpieViews = {};
+window.addEventListener('svc-magpie-snapshot-updated', event => {
+  if (!BOOT.static) return;
+  const {kind,value} = event.detail || {};
+  if (kind === 'machine') {
+    const component = nativeMagpieViews.routing;
+    if (component?.magpieMachineFallback && staticRoutingFallback(value)) {
+      component.magpieSnapshot = null;
+      component.magpieReady = null;
+      ensureNativeMagpie('routing').catch(() => {});
+    }
+    return;
+  }
+  const snapshot = value?.snapshot;
+  if (kind !== 'magpie' || !snapshot) return;
+  staticMagpieEnvelope = value;
+  for (const view of ['routing','usage']) {
+    const component = nativeMagpieViews[view];
+    if (!component || !component.magpieSnapshot || component.magpieSnapshot === snapshot) continue;
+    component.magpieSnapshot = null;
+    component.magpieMachineFallback = false;
+    component.magpieReady = null;
+    ensureNativeMagpie(view).catch(() => {});
+  }
+});
 const USAGE_TABS = ['magpie-usage', 'usage', 'masking'];
 let curUsageTab="magpie-usage";
 let homeUsageBusy=false,homeUsageAt=0;
@@ -6821,6 +6904,20 @@ function nativeMagpiePost(view,message) { view.magpieControl?.(message); }
 function staticMagpieEmpty() {
   return t("mp_snapshot_empty") || t('mp_empty');
 }
+function staticRoutingFallback(machine) {
+  const page = machineSnapshotPage(machine), routing = page?.magpieRouting;
+  const routes = Array.isArray(routing?.routes) ? routing.routes.filter(row => row && row.done === true) : [];
+  if (!routing?.ok || !routes.length) return null;
+  const at = Number(routing.fetched_at || machine?.generated_at);
+  return {
+    stale:true,
+    trace:{mine:true, seq:Math.max(0,...routes.map(row=>Number(row.seq)||0)),
+      now:Number.isFinite(at)&&at>0?new Date(at*1000).toISOString():new Date().toISOString(),
+      routes, totals:routing.totals||{}, stale:true},
+    days:[],groups:{groups:[],pools:[],models:[],deciders:[]},providers:{providers:[]},
+    usage:{},state:{agents:[],clients:[],settings:{}},settings:{},quotas:[],ranges:{},ledgers:{}
+  };
+}
 function renderStaticRoutingGroups(host) {
   const groups = BOOT.magpieGroupPreview || [];
   if (!groups.length) {
@@ -6881,7 +6978,25 @@ async function ensureNativeMagpie(view,refresh=false) {
     $('btn-atab-routing')?.querySelector('span')?.replaceChildren(t('hp_route_snapshot_title'));
   }
   const useSnapshot = BOOT.static || view === 'usage';
-  const snapshot = useSnapshot ? await loadStaticMagpieSnapshot(refresh) : null;
+  let snapshot = null, usingRouteFallback = false, snapshotPromise = null;
+  if (useSnapshot && BOOT.static && routing) {
+    const magpieUrl = sharedSnapshotUrl('magpie');
+    const cachedMagpie = publicSnapshotState.magpie || (magpieUrl ? await readPersistentSnapshot('magpie', magpieUrl) : null);
+    if (cachedMagpie) snapshot = await loadStaticMagpieSnapshot(refresh);
+    else {
+      snapshotPromise = loadStaticMagpieSnapshot(refresh);
+      const outcome = await Promise.race([
+        snapshotPromise.then(value => ({kind:'magpie', value})),
+        readMachineSnapshot().then(value => ({kind:'machine', value})),
+      ]);
+      if (outcome.kind === 'magpie') snapshot = outcome.value;
+      else {
+        snapshot = staticRoutingFallback(outcome.value);
+        usingRouteFallback = !!snapshot;
+        if (!snapshot) snapshot = await snapshotPromise;
+      }
+    }
+  } else snapshot = useSnapshot ? await loadStaticMagpieSnapshot(refresh) : null;
   if (useSnapshot && !snapshot) {
     if (view==='usage') {
       const page = machineSnapshotPage(await readMachineSnapshot());
@@ -6914,8 +7029,16 @@ async function ensureNativeMagpie(view,refresh=false) {
   }
   if (!component.magpieReady || (useSnapshot && component.magpieSnapshot !== snapshot)) {
     component.magpieSnapshot = snapshot;
+    component.magpieMachineFallback = usingRouteFallback;
     component.magpieReady=window.mountSvcMagpie(component,{view:routing?'routing':view,groupEditor:groups,lang:LANG,theme:nativeMagpieTheme(),snapshot,showSnapshotFlow:BOOT.static && routing}).then(()=>{nativeMagpiePost(component,{type:'svc-magpie-active',active:!!component.getClientRects().length});}).catch(error=>{component.magpieReady=null;component.textContent=t('a_fail',{e:error.message});console.error(error);});
   } else if (!useSnapshot && refresh && component.magpieReload) component.magpieReady=component.magpieReload();
+  if (usingRouteFallback) snapshotPromise.then(fresh => {
+    if (fresh && component.magpieSnapshot === snapshot) {
+      component.magpieSnapshot = null;
+      component.magpieReady = null;
+      ensureNativeMagpie(view).catch(() => {});
+    }
+  }).catch(() => {});
   return component.magpieReady;
 }
 window.addEventListener('pagehide',()=>Object.values(nativeMagpieViews).forEach(view=>view.magpieDispose?.()));
