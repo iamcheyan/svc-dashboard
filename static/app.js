@@ -3595,9 +3595,10 @@ function openActImageDialog(button) {
   let files;
   try { files = activityImageFiles({image_files:JSON.parse(button.dataset.imgFiles || '[]')}); }
   catch (_) { return; }
-  if (files.length < 2) return;
+  if (!files.length) return;
   const main = $('act-img-main'), caption = $('act-img-caption'), link = $('act-img-file');
   strip.replaceChildren();
+  strip.hidden = files.length === 1;
   let selected = 0;
   const choose = index => {
     selected = (index + files.length) % files.length;
@@ -3608,7 +3609,8 @@ function openActImageDialog(button) {
     main.referrerPolicy = 'no-referrer';
     caption.textContent = file.path;
     link.href = urls.href;
-    $('act-img-position').textContent = `${selected + 1} / ${files.length}`;
+    $('act-img-main-link').href = urls.href;
+    $('act-img-position').textContent = files.length > 1 ? `${selected + 1} / ${files.length}` : '';
     for (const [i, item] of [...strip.children].entries()) {
       item.setAttribute('aria-pressed', String(i === selected));
       if (i === selected) item.scrollIntoView({block:'nearest',inline:'nearest'});
@@ -3616,7 +3618,7 @@ function openActImageDialog(button) {
   };
   dialog.actChoose = choose;
   main.onerror = () => { main.hidden = true; caption.textContent = `${files[selected].path} · ${t('act_img_unavailable')}`; };
-  files.forEach((file, index) => {
+  if (files.length > 1) files.forEach((file, index) => {
     const item = document.createElement('button');
     item.type = 'button'; item.className = 'act-img-item'; item.title = file.path;
     item.setAttribute('aria-label', `${index + 1}: ${file.path}`);
@@ -3768,11 +3770,9 @@ function renderActivityFeed(d) {
         const label = `${icon("img", 14)} <span>${imgFiles.length}</span>`;
         const title = escAttr(t("act_image_count", { n: imgFiles.length }));
         const target = activityCommitTarget(e.url);
-        imgBadge = target && imgFiles.length === 1
-          ? `<a class="rc-tag rc-img act-img-open" href="${escAttr(activityImageUrls(target, imgFiles[0]).href)}" target="_blank" rel="noopener noreferrer" aria-label="${title}" title="${title}">${label}</a>`
-          : target
-            ? `<button type="button" class="rc-tag rc-img act-img-open" aria-haspopup="dialog" aria-controls="act-img-dialog" aria-label="${escAttr(t('act_img_title'))}: ${title}" title="${title}" data-img-commit="${escAttr(e.url)}" data-img-files="${escAttr(JSON.stringify(imgFiles))}">${label}</button>`
-            : `<span class="rc-tag rc-img" title="${title}">${label}</span>`;
+        imgBadge = target
+          ? `<button type="button" class="rc-tag rc-img act-img-open" aria-haspopup="dialog" aria-controls="act-img-dialog" aria-label="${escAttr(t('act_img_title'))}: ${title}" title="${title}" data-img-commit="${escAttr(e.url)}" data-img-files="${escAttr(JSON.stringify(imgFiles))}">${label}</button>`
+          : `<span class="rc-tag rc-img" title="${title}">${label}</span>`;
       }
 
       let filesHtml = "";

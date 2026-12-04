@@ -17,12 +17,19 @@ function setup(){const nodes=new Map(), node=id=>{if(!nodes.has(id))nodes.set(id
  const button=files=>({dataset:{imgCommit:commit,imgFiles:JSON.stringify(files)}});
  return {node,context,button,run:expr=>vm.runInContext(expr,context)};
 }
-test('single image badge links directly to its commit file including removed-file parent',()=>{
+test('image URLs retain commit and removed-file parent',()=>{
  const x=setup();x.run(`var target=activityCommitTarget(${JSON.stringify(commit)})`);
  assert.equal(x.run(`activityImageUrls(target,{path:'docs/one #1.png'}).href`),`https://github.com/example/demo/blob/${sha}/docs/one%20%231.png`);
  assert.equal(x.run(`activityImageUrls(target,{path:'old.png',ref:${JSON.stringify(ref)}}).href`),`https://github.com/example/demo/blob/${ref}/old.png`);
 });
-test('gallery selects a thumbnail and updates the GitHub file link',()=>{
+test('single image opens the large preview without thumbnails',()=>{
+ const x=setup();x.run(`openActImageDialog(${JSON.stringify(x.button([{path:'one.png'}]))})`);
+ assert.equal(x.node('act-img-dialog').open,true);
+ assert.equal(x.node('act-img-grid').hidden,true);
+ assert.equal(x.node('act-img-grid').children.length,0);
+ assert.equal(x.node('act-img-main-link').href,`https://github.com/example/demo/blob/${sha}/one.png`);
+});
+test('gallery selects a thumbnail and updates both large-image and icon links',()=>{
  const x=setup();x.run(`openActImageDialog(${JSON.stringify(x.button([{path:'one.png'},{path:'old.png',ref}]))})`);
  assert.equal(x.node('act-img-dialog').open,true);
  assert.equal(x.node('act-img-grid').children.length,2);
@@ -30,5 +37,6 @@ test('gallery selects a thumbnail and updates the GitHub file link',()=>{
  x.node('act-img-grid').children[1].listeners.click();
  assert.equal(x.node('act-img-position').textContent,'2 / 2');
  assert.equal(x.node('act-img-file').href,`https://github.com/example/demo/blob/${ref}/old.png`);
+ assert.equal(x.node('act-img-main-link').href,x.node('act-img-file').href);
  assert.equal(x.node('act-img-grid').children[1].getAttribute('aria-pressed'),'true');
 });
