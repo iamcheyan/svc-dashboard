@@ -15,7 +15,7 @@ import urllib.request
 
 from svcdash.config import github_repository
 
-MAX_AGE = 45 * 60
+MAX_AGE = 20 * 60
 MIN_RETRY = 30 * 60
 
 

@@ -29,7 +29,7 @@ github-data/github-snapshots.json
 github-data/machine.json + magpie.json
 ```
 
-Pages workflow 只在页面资源或构建相关源码变化时运行，不使用本机数据。GitHub snapshot workflow 按 `7,22,37,52 * * * *` 运行，也可手动 dispatch；GitHub 托管调度可能晚于或漏掉 cron。本机每 30 分钟的 oneshot 在成功发布机器 JSON 后，只读 GitHub 上的活动快照时间；若超过 45 分钟且最近 30 分钟未请求过，则向现有 GitHub 托管 workflow 发送一次重新采集信号，最长等待 24 秒。它不读取提交正文或采集 GitHub 活动，故障时也不阻断机器快照。`repository_dispatch` 只能触发重新采集，不能把外部 payload 直接写进公开文件。
+Pages workflow 只在页面资源或构建相关源码变化时运行，不使用本机数据。GitHub snapshot workflow 按 `7,22,37,52 * * * *` 运行，也可手动 dispatch；GitHub 托管调度可能晚于或漏掉 cron。本机每 30 分钟的 oneshot 在成功发布机器 JSON 后，只读 GitHub 上的活动快照时间；若超过 20 分钟且最近 30 分钟未请求过，则向现有 GitHub 托管 workflow 发送一次重新采集信号，最长等待 24 秒。它不读取提交正文或采集 GitHub 活动，故障时也不阻断机器快照。`repository_dispatch` 只能触发重新采集，不能把外部 payload 直接写进公开文件。
 
 ## 隐私与安全
 

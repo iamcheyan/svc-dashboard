@@ -14,10 +14,10 @@ class GithubActivityWakeupTest(unittest.TestCase):
             self.assertEqual(result, 'fresh')
             self.assertFalse(requested)
 
-    def test_old_activity_requests_once_until_cooldown(self):
+    def test_twenty_minute_old_sample_requests_once_until_cooldown(self):
         with tempfile.TemporaryDirectory() as path:
             requested = []
-            fetch = lambda: {'activity': {'ok': True, 'updated_at': 1000}}
+            fetch = lambda: {'activity': {'ok': True, 'updated_at': 10000 - 21 * 60}}
             dispatch = lambda: requested.append(True) or True
             self.assertEqual(request_if_stale(path, now=10000, fetch=fetch, dispatch=dispatch), 'requested')
             self.assertEqual(request_if_stale(path, now=11000, fetch=fetch, dispatch=dispatch), 'cooldown')
