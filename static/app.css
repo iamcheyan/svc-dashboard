@@ -11293,20 +11293,23 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
   :root {
     --app-bg: #141418; --app-card: #222228; --app-ink: #f6f5fa; --app-muted: #aaa8b7;
     --app-line: #3a3843; --app-control: #303038; --app-accent: #bdb2ff; --app-tint: #393151;
-    --app-glass: rgba(35, 34, 42, .92); --app-shadow: rgba(0, 0, 0, .32);
+    --app-glass: rgba(35, 37, 46, .68); --app-glass-edge: rgba(255,255,255,.24);
+    --app-glass-spec: rgba(255,255,255,.64); --app-glass-shadow: rgba(189,178,255,.3); --app-shadow: rgba(0, 0, 0, .42);
     --app-radius: 22px; --app-gutter: 16px; --app-nav-space: calc(90px + env(safe-area-inset-bottom, 0px));
     --app-tab-icon-cutout: var(--app-bg);
   }
   :root[data-theme="light"] {
     --app-bg: #f1f0f5; --app-card: #fff; --app-ink: #171622; --app-muted: #635f70;
     --app-line: #e9e7ef; --app-control: #e9e7ef; --app-accent: #5140b5; --app-tint: #eae5fc;
-    --app-glass: rgba(255, 255, 255, .91); --app-shadow: rgba(29, 24, 51, .12);
+    --app-glass: rgba(255, 255, 255, .68); --app-glass-edge: rgba(255,255,255,.88);
+    --app-glass-spec: rgba(255,255,255,.94); --app-glass-shadow: rgba(81,64,181,.18); --app-shadow: rgba(29, 24, 51, .2);
   }
   @media (prefers-color-scheme: light) {
     :root:not([data-theme]) {
       --app-bg: #f1f0f5; --app-card: #fff; --app-ink: #171622; --app-muted: #635f70;
       --app-line: #e9e7ef; --app-control: #e9e7ef; --app-accent: #5140b5; --app-tint: #eae5fc;
-      --app-glass: rgba(255, 255, 255, .91); --app-shadow: rgba(29, 24, 51, .12);
+      --app-glass: rgba(255, 255, 255, .68); --app-glass-edge: rgba(255,255,255,.88);
+      --app-glass-spec: rgba(255,255,255,.94); --app-glass-shadow: rgba(81,64,181,.18); --app-shadow: rgba(29, 24, 51, .2);
     }
   }
   html:has(> body > #tabbar), body:has(> #tabbar) { background: var(--app-bg); }
@@ -11358,19 +11361,57 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
   #tabbar {
     left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right));
     bottom: calc(9px + env(safe-area-inset-bottom, 0px)); gap: 3px; padding: 4px;
-    border-radius: 999px; border: 1px solid var(--app-line);
-    background: var(--app-card); box-shadow: 0 4px 18px var(--app-shadow);
+    overflow: visible; isolation: isolate; border-radius: 999px;
+    border: 1px solid var(--app-glass-edge); background: var(--app-glass);
+    box-shadow: 0 14px 36px var(--app-shadow), 0 3px 10px rgba(0,0,0,.12),
+      inset 0 1px 0 var(--app-glass-spec), inset 0 -1px 0 rgba(0,0,0,.09);
     -webkit-backdrop-filter: none; backdrop-filter: none;
   }
-  @supports ((backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px))) {
-    #tabbar { background: var(--app-glass); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+  #tabbar::before, #tabbar::after { content:""; position:absolute; pointer-events:none; border-radius:inherit; }
+  #tabbar::before {
+    inset:0; z-index:0;
+    background:radial-gradient(110% 150% at 3% 0%, rgba(255,255,255,.22), transparent 48%),
+      radial-gradient(70% 140% at 100% 100%, color-mix(in srgb, var(--app-accent) 17%, transparent), transparent 66%),
+      linear-gradient(180deg, rgba(255,255,255,.12), transparent 54%);
+  }
+  #tabbar::after {
+    z-index:3; left:12%; right:12%; top:1px; height:1px;
+    background:linear-gradient(90deg, transparent, var(--app-glass-spec) 18%, rgba(255,255,255,.25) 82%, transparent);
+    opacity:.82;
+  }
+  @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    #tabbar { background:var(--app-glass); -webkit-backdrop-filter:blur(26px) saturate(1.8); backdrop-filter:blur(26px) saturate(1.8); }
+  }
+  #tabbar .tabbar-liquid {
+    position:absolute; z-index:1; top:0; left:0; width:0; height:0; pointer-events:none;
+    border:1px solid rgba(255,255,255,.3); border-radius:999px;
+    background:var(--app-tint);
+    box-shadow:0 4px 16px var(--app-glass-shadow), inset 0 1px 0 rgba(255,255,255,.7),
+      inset 0 -1px 0 rgba(255,255,255,.12);
+    transition:transform .54s cubic-bezier(.2,.85,.22,1), width .34s cubic-bezier(.2,.85,.22,1), height .34s ease;
+  }
+  #tabbar .tabbar-liquid::before {
+    content:""; position:absolute; inset:1px 2px auto; height:48%; border-radius:inherit; pointer-events:none;
+    background:linear-gradient(180deg, rgba(255,255,255,.34), rgba(255,255,255,.06) 70%, transparent);
+    opacity:.72;
+  }
+  @supports (background:color-mix(in srgb, white 50%, transparent)) {
+    #tabbar .tabbar-liquid {
+      background:radial-gradient(110% 180% at 14% 0%, color-mix(in srgb, white 34%, var(--app-accent) 22%), transparent 62%),
+        linear-gradient(135deg, color-mix(in srgb, var(--app-accent) 23%, transparent), rgba(255,255,255,.08) 52%, color-mix(in srgb, var(--app-accent) 13%, transparent));
+      border-color:color-mix(in srgb, var(--app-glass-spec) 55%, transparent);
+    }
   }
   #tabbar .tab:is(button, [role="button"]) {
-    min-width: 0; min-height: 56px; display: flex; justify-content: center; gap: 3px;
-    padding: 5px 2px; border-radius: 999px; color: var(--app-ink); font-size: 11px; font-weight: 650;
+    position:relative; z-index:2; min-width:0; min-height:56px; display:flex; justify-content:center; gap:3px;
+    padding:5px 2px; border:1px solid transparent; border-radius:999px;
+    background:transparent; color:var(--app-ink); font-size:11px; font-weight:650;
+    -webkit-tap-highlight-color:transparent; transition:color .24s ease, transform .24s cubic-bezier(.2,.8,.2,1);
   }
-  #tabbar .tab:is(button, [role="button"])[aria-current="page"] { background: var(--app-tint); color: var(--app-accent); }
-  #tabbar .tab svg { width: 23px; height: 23px; flex: none; }
+  #tabbar .tab:is(button, [role="button"])[aria-current="page"] { background:transparent; color:var(--app-accent); }
+  #tabbar .tab:is(button, [role="button"]):active { transform:scale(.94); }
+  #tabbar .tab[aria-current="page"] svg { filter:drop-shadow(0 1px 5px var(--app-glass-shadow)); }
+  #tabbar .tab svg { width:23px; height:23px; flex:none; transition:filter .24s ease; }
   #tabbar .tlabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
   #mobile-public-more:not([hidden]) { display: grid; gap: 12px; }
   .mobile-more-card {
@@ -11385,7 +11426,7 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
   header .mobile-refresh[aria-busy="true"] svg { animation: mobile-refresh-spin .75s linear infinite; }
   @keyframes mobile-refresh-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) {
-    #track, #tabbar button.tab { transition: none !important; }
+    #track, #tabbar button.tab, #tabbar .tabbar-liquid { transition: none !important; }
     header .mobile-refresh[aria-busy="true"] svg { animation: none; opacity: .5; }
   }
 }

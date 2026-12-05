@@ -5431,6 +5431,16 @@ function watchPageHeights() {
 // 字体加载完成与整页资源 load 后各补测一次(RO 兜底其余异步时机)
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(remeasureTrack);
 window.addEventListener("load", remeasureTrack);
+function syncTabbarLiquid() {
+  const bar = $('tabbar'), indicator = $('tabbar-liquid'), active = bar?.querySelector('.tab[aria-current="page"]');
+  if (!bar || !indicator || !active) return;
+  const bounds = bar.getBoundingClientRect(), tab = active.getBoundingClientRect();
+  indicator.style.width = `${tab.width}px`;
+  indicator.style.height = `${tab.height}px`;
+  indicator.style.transform = `translate3d(${tab.left - bounds.left - bar.clientLeft}px,${tab.top - bounds.top - bar.clientTop}px,0)`;
+}
+window.addEventListener('resize', () => requestAnimationFrame(syncTabbarLiquid), {passive:true});
+window.visualViewport?.addEventListener('resize', () => requestAnimationFrame(syncTabbarLiquid), {passive:true});
 function setPage(i, opts = {}) {
   if (!mobileTabs.includes(i)) i = 0;
   const previous = page;
@@ -5452,6 +5462,7 @@ function setPage(i, opts = {}) {
     if (active) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   });
+  requestAnimationFrame(syncTabbarLiquid);
   if (changed) activatePage(i);
   applyPagesX(true);
   if (i !== previous) scroller.scrollTop = opts.restoreScroll ? (mobileScroll.get(i) ?? 0) : 0;
