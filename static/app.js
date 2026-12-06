@@ -9507,7 +9507,7 @@ const CAT_SELS = {
 var curCat = "all";
 const EXTENSION_TABS = BOOT.static || BOOT.readonly ? ['nodes', 'mcp', 'skills'] : ['nodes', 'local-models', 'files', 'mcp', 'skills'];
 let extensionTab = 'nodes', extensionNodesBusy = false, extensionLibraryRequest = null;
-let nasPath = '', nasFilesBusy = false, nasTrashMode = false, nasTrashPath = '', nasColumns = [];
+let nasPath = '', nasFilesBusy = false, nasTrashMode = false, nasTrashPath = '', nasColumns = [], nasCleanupPoll = null;
 function setCat(c, save) {
   if(c === "tmux" || c === "goal") { prState().tab="tasks"; c="activity"; }
   if (c === "network") {
@@ -9719,6 +9719,15 @@ function renderNasBreadcrumbs() {
 function renderNasToolbar() {
   $('nas-upload').hidden = nasTrashMode; $('nas-new-folder').hidden = nasTrashMode; $('nas-trash-view').hidden = nasTrashMode; $('nas-trash-back').hidden = !nasTrashMode; $('nas-empty-trash').hidden = !nasTrashMode;
 }
+function renderNasCleanup(cleanup) {
+  const button = $('nas-empty-trash'), status = $('nas-files-status');
+  if (!button) return;
+  const running = cleanup?.state === 'running';
+  button.disabled = running;
+  button.setAttribute('aria-busy', running ? 'true' : 'false');
+  if (running && status) status.textContent = t('nas_trash_cleaning', {removed: cleanup.removed || 0, total: cleanup.total || 0});
+  if (cleanup?.state === 'failed' && status) status.textContent = t('nas_trash_failed');
+}
 function renderNasColumn(data, index) {
   const columnPath = data.path || '';
   const title = columnPath ? columnPath.split('/').pop() : (nasTrashMode ? t('nas_trash_title') : t('nas_root'));
@@ -9764,12 +9773,43 @@ async function loadNasFiles(path = (nasTrashMode ? nasTrashPath : nasPath)) {
     else { list.innerHTML = `<p class="gempty">${escHtml(t('nas_unavailable'))}</p>`; status.textContent = ''; }
   } finally { list.setAttribute('aria-busy', 'false'); nasFilesBusy = false; }
 }
-async function loadNasTrash(path = '') { nasTrashMode = true; nasTrashPath = path; await loadNasFiles(path); }
-function leaveNasTrash() { nasTrashMode = false; nasTrashPath = ''; loadNasFiles(nasPath); }
+async function loadNasTrash(path = '') {
+  nasTrashMode = true; nasTrashPath = path; await loadNasFiles(path);
+  const response = await fetch('/api/nas/trash/status?lang=' + encodeURIComponent(LANG), withSessionOptions({cache:'no-store'})).catch(() => null);
+  const data = response?.ok ? await response.json().catch(() => null) : null;
+  if (data?.cleanup?.state === 'running') waitNasCleanup(false).catch(() => {});
+}
+function leaveNasTrash() { nasTrashMode = false; nasTrashPath = ''; if (nasCleanupPoll) { clearTimeout(nasCleanupPoll); nasCleanupPoll = null; } loadNasFiles(nasPath); }
 async function emptyNasTrash() {
-  if (!await uiConfirm(t('nas_empty_trash_confirm'))) return;
-  try { await nasAction({action:'empty_trash', confirm:true}); await loadNasFiles(''); uiNotice(t('nas_trash_emptied')); }
-  catch (error) { uiNotice(nasErrorMessage(error)); }
+  if ($('nas-empty-trash')?.disabled || !await uiConfirm(t('nas_empty_trash_confirm'))) return;
+  try {
+    const data = await nasAction({action:'empty_trash', confirm:true});
+    if (data.state === 'running') await waitNasCleanup(true);
+    await loadNasFiles('');
+    uiNotice(t('nas_trash_emptied'));
+  } catch (error) {
+    renderNasCleanup({state:'failed'});
+    uiNotice(error.message === 'cleanup_failed' ? t('nas_trash_failed') : nasErrorMessage(error));
+  }
+}
+async function waitNasCleanup(notify = true) {
+  if (nasCleanupPoll) return nasCleanupPoll;
+  nasCleanupPoll = (async () => {
+    for (let attempt = 0; attempt < 1800; attempt++) {
+      const response = await fetch('/api/nas/trash/status?lang=' + encodeURIComponent(LANG), withSessionOptions({cache:'no-store'}));
+      const data = await response.json();
+      const cleanup = data.cleanup;
+      renderNasCleanup(cleanup);
+      if (!cleanup || cleanup.state !== 'running') {
+        if (cleanup?.state === 'failed') throw new Error('cleanup_failed');
+        return cleanup;
+      }
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+    throw new Error('cleanup_timeout');
+  })();
+  try { return await nasCleanupPoll; }
+  finally { nasCleanupPoll = null; }
 }
 function nasErrorMessage(error) {
   const code = error?.code || error?.message || '';

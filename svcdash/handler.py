@@ -16,7 +16,7 @@ _STATIC_CACHE = {}   # relpath -> (raw_bytes, gz_bytes, etag)
 
 _PROTECTED_GET = ("/api/pullrequests/nudge", "/api/tmux/capture", "/api/goaldetail", "/api/system-log",
                   "/api/agentctl", "/api/agentdetail", "/api/aicleanup", "/api/th/log", "/api/th/run",                   "/api/console/devices", "/api/console/services", "/api/console/subview", "/api/console/desktop", "/api/console/metrics", "/api/console/ollama", "/api/console/updates",
-                  "/api/extensions/local-models", "/api/nas/files", "/api/nas/trash", "/api/nas/download")
+                  "/api/extensions/local-models", "/api/nas/files", "/api/nas/trash", "/api/nas/trash/status", "/api/nas/download")
 _AUTH_POST = ("/api/auth/login", "/api/auth/logout")
 
 
@@ -401,6 +401,9 @@ class Handler(BaseHTTPRequestHandler):
             from . import nas_files
             relative = (parse_qs(urlparse(self.path).query).get('path') or [''])[0]
             self._send_json(*nas_files.trash_listing(relative), extra=[('Vary', 'Cookie')])
+        elif path == '/api/nas/trash/status':
+            from . import nas_files
+            self._send_json(*nas_files.cleanup_status(), extra=[('Vary', 'Cookie')])
         elif path == '/api/nas/download':
             from . import nas_files
             query = parse_qs(urlparse(self.path).query)
