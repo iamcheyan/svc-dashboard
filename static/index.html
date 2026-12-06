@@ -432,6 +432,7 @@ try{var _tm=localStorage.getItem("svc-theme");if(_tm==="dark"||_tm==="light")doc
   <nav id="extensions-subnav" class="page-subnav" role="tablist" aria-label="{{T:tab_extensions}}">
     <button id="extensions-tab-nodes" class="page-subnav-btn active" type="button" role="tab" aria-selected="true" aria-controls="extensions-view-nodes" data-ext-tab="nodes">{{ICO:server:13}} {{T:extensions_nodes}}</button>
     <button id="extensions-tab-local-models" class="page-subnav-btn" type="button" role="tab" aria-selected="false" aria-controls="extensions-view-local-models" data-ext-tab="local-models" tabindex="-1" hidden>{{ICO:cpu:13}} {{T:extensions_local_models}}</button>
+    <button id="extensions-tab-files" class="page-subnav-btn" type="button" role="tab" aria-selected="false" aria-controls="extensions-view-files" data-ext-tab="files" tabindex="-1" hidden>{{ICO:folder:13}} {{T:extensions_files}}</button>
     <button id="extensions-tab-mcp" class="page-subnav-btn" type="button" role="tab" aria-selected="false" aria-controls="extensions-view-mcp" data-ext-tab="mcp" tabindex="-1">{{ICO:tool:13}} MCP</button>
     <button id="extensions-tab-skills" class="page-subnav-btn" type="button" role="tab" aria-selected="false" aria-controls="extensions-view-skills" data-ext-tab="skills" tabindex="-1">{{ICO:spark:13}} Skills</button>
   </nav>
@@ -440,6 +441,10 @@ try{var _tm=localStorage.getItem("svc-theme");if(_tm==="dark"||_tm==="light")doc
   </div>
   <div id="extensions-view-local-models" role="tabpanel" aria-labelledby="extensions-tab-local-models" hidden>
     <p id="local-models-status" class="page-hint" role="status"></p><div id="local-models-list"></div>
+  </div>
+  <div id="extensions-view-files" role="tabpanel" aria-labelledby="extensions-tab-files" hidden>
+    <div class="nas-toolbar"><div><p id="nas-files-status" class="page-hint" role="status"></p><p class="nas-files-note">{{T:nas_hidden_note}}</p></div><div class="nas-actions"><button id="nas-upload" class="btn" type="button">{{ICO:box:13}} {{T:nas_upload}}</button><button id="nas-new-folder" class="btn" type="button">{{ICO:folder:13}} {{T:nas_new_folder}}</button><button id="nas-refresh" class="btn" type="button">{{ICO:retry:13}} {{T:nas_refresh}}</button></div></div>
+    <div id="nas-disk" class="nas-disk" hidden></div><nav id="nas-breadcrumbs" class="nas-breadcrumbs" aria-label="{{T:nas_root}}"></nav><div id="nas-files-list" class="nas-files-list"></div>
   </div>
   <div id="extensions-view-mcp" role="tabpanel" aria-labelledby="extensions-tab-mcp" hidden></div>
   <div id="extensions-view-skills" role="tabpanel" aria-labelledby="extensions-tab-skills" hidden></div>
@@ -508,6 +513,7 @@ try{var _tm=localStorage.getItem("svc-theme");if(_tm==="dark"||_tm==="light")doc
   <div class="ui-dialog" role="dialog" aria-modal="true" aria-labelledby="ui-dialog-title">
     <div class="ui-dialog-title" id="ui-dialog-title">{{ICO:warn:17}} <span>{{T:m_confirm_title}}</span></div>
     <div class="ui-dialog-msg" id="ui-dialog-msg"></div>
+    <input class="ui-dialog-input" id="ui-dialog-input" type="text" autocomplete="off" hidden>
     <div class="ui-dialog-actions"><span class="ui-action" id="ui-cancel" role="button" tabindex="0">{{T:m_cancel}}</span><span class="ui-action primary" id="ui-ok" role="button" tabindex="0">{{T:m_ok}}</span></div>
   </div>
 </div>

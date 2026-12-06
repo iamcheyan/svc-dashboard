@@ -1533,10 +1533,24 @@ async function fillCtl() {
 }
 
   document.querySelectorAll(".ctl-btn").forEach(b => b.addEventListener("click", () => doCtl(b)));
+function uiPrompt(message) {
+  const modal = $("ui-modal"), msg = $("ui-dialog-msg"), input = $("ui-dialog-input"), ok = $("ui-ok"), cancel = $("ui-cancel");
+  if (!modal || !msg || !input || !ok || !cancel) return Promise.resolve('');
+  msg.textContent = message; input.value = ''; input.hidden = false; modal.hidden = false; document.body.classList.add("modal-open");
+  return new Promise(resolve => {
+    let done = false;
+    const finish = value => { if (done) return; done = true; modal.hidden = true; input.hidden = true; document.body.classList.remove("modal-open"); cleanup(); resolve(value); };
+    const onKey = e => { if (e.key === "Escape") finish(''); if (e.key === "Enter") finish(input.value.trim()); };
+    const cleanup = () => { ok.removeEventListener("click", yes); cancel.removeEventListener("click", no); modal.removeEventListener("click", outside); document.removeEventListener("keydown", onKey); };
+    const yes = () => finish(input.value.trim()), no = () => finish(''), outside = e => { if (e.target === modal) finish(''); };
+    ok.addEventListener("click", yes); cancel.addEventListener("click", no); modal.addEventListener("click", outside); document.addEventListener("keydown", onKey); input.focus();
+  });
+}
 function uiConfirm(message) {
-  const modal = $("ui-modal"), msg = $("ui-dialog-msg"), ok = $("ui-ok"), cancel = $("ui-cancel");
+  const modal = $("ui-modal"), msg = $("ui-dialog-msg"), input = $("ui-dialog-input"), ok = $("ui-ok"), cancel = $("ui-cancel");
   if (!modal || !msg || !ok || !cancel) return Promise.resolve(false);
   msg.textContent = message;
+  if (input) { input.value = ''; input.hidden = true; }
   modal.hidden = false;
   document.body.classList.add("modal-open");
   return new Promise(resolve => {
@@ -9491,8 +9505,9 @@ const CAT_SELS = {
   network: ["#svc-page"],
 };
 var curCat = "all";
-const EXTENSION_TABS = BOOT.static || BOOT.readonly ? ['nodes', 'mcp', 'skills'] : ['nodes', 'local-models', 'mcp', 'skills'];
+const EXTENSION_TABS = BOOT.static || BOOT.readonly ? ['nodes', 'mcp', 'skills'] : ['nodes', 'local-models', 'files', 'mcp', 'skills'];
 let extensionTab = 'nodes', extensionNodesBusy = false, extensionLibraryRequest = null;
+let nasPath = '', nasFilesBusy = false;
 function setCat(c, save) {
   if(c === "tmux" || c === "goal") { prState().tab="tasks"; c="activity"; }
   if (c === "network") {
@@ -9578,6 +9593,7 @@ function loadExtensions() {
   panel.hidden = false;
   button.hidden = false;
   $('extensions-tab-local-models').hidden = !EXTENSION_TABS.includes('local-models');
+  $('extensions-tab-files').hidden = !EXTENSION_TABS.includes('files');
   if (!nav.dataset.bound) {
     nav.dataset.bound = '1';
     const select = tab => {
@@ -9619,6 +9635,7 @@ function loadExtensions() {
   }
   if (extensionTab === 'nodes') loadExtensionNodes();
   else if (extensionTab === 'local-models') loadLocalModels();
+  else if (extensionTab === 'files') { initNasFiles(); loadNasFiles(); }
   else loadExtensionLibrary(extensionTab);
 }
 
@@ -9681,6 +9698,77 @@ async function loadLocalModels() {
     list.setAttribute('aria-busy', 'false');
     localModelsBusy = false;
   }
+}
+
+function nasPathUrl(path) { return '/api/nas/files?path=' + encodeURIComponent(path || '') + '&lang=' + encodeURIComponent(LANG); }
+function nasJoin(path, name) { return [path, name].filter(Boolean).join('/'); }
+function nasDate(seconds) { return seconds ? new Date(seconds * 1000).toLocaleString(LOCALE_TAG) : '—'; }
+function renderNasDisk(disk) {
+  const el = $('nas-disk'); if (!el || !disk) return;
+  el.hidden = false;
+  el.innerHTML = `<div><strong>${escHtml(t('nas_disk'))}</strong><span>${fmtBytes(disk.used)} / ${fmtBytes(disk.total)}</span></div><div class="nas-disk-track"><i style="width:${Math.min(100, Math.max(0, Number(disk.percent) || 0))}%"></i></div><small>${escHtml(t('nas_used'))} ${Number(disk.percent || 0).toLocaleString(LOCALE_TAG)}% · ${escHtml(t('nas_free'))} ${fmtBytes(disk.free)}</small>`;
+}
+function renderNasBreadcrumbs() {
+  const nav = $('nas-breadcrumbs'); if (!nav) return;
+  const parts = nasPath ? nasPath.split('/') : [];
+  const links = [['', t('nas_root')], ...parts.map((part, i) => [parts.slice(0, i + 1).join('/'), part])];
+  nav.innerHTML = links.map(([path, label], i) => `${i ? '<span aria-hidden="true">/</span>' : ''}<button type="button" data-nas-path="${escAttr(path)}"${i === links.length - 1 ? ' aria-current="page"' : ''}>${escHtml(label)}</button>`).join('');
+}
+function renderNasFiles(data) {
+  const list = $('nas-files-list'); if (!list) return;
+  renderNasDisk(data.disk); nasPath = data.path || ''; renderNasBreadcrumbs();
+  if (!data.entries.length) { list.innerHTML = `<p class="gempty">${escHtml(t('nas_empty'))}</p>`; return; }
+  list.innerHTML = data.entries.map(row => {
+    const path = nasJoin(nasPath, row.name), isDir = row.kind === 'directory';
+    const meta = isDir ? t('nas_folder') : `${t('nas_file')} · ${fmtBytes(row.size)}`;
+    const actions = isDir ? '' : `<a class="btn nas-file-action" href="/api/nas/download?path=${encodeURIComponent(path)}" download title="${escAttr(t('nas_download'))}">${icon('download',13)}</a>`;
+    return `<article class="nas-file-row" data-nas-entry="${escAttr(path)}"><button type="button" class="nas-file-main"${isDir ? ` data-nas-open="${escAttr(path)}"` : ''}><span class="nas-file-icon">${icon(isDir ? 'folder' : 'file', 17)}</span><span class="nas-file-name"><strong>${escHtml(row.name)}</strong><small>${escHtml(meta)} · ${escHtml(nasDate(row.modified))}</small></span></button><div class="nas-file-actions">${actions}<button type="button" class="btn nas-file-action" data-nas-rename="${escAttr(path)}" title="${escAttr(t('nas_rename'))}">${icon('edit',13)}</button><button type="button" class="btn nas-file-action danger" data-nas-trash="${escAttr(path)}" title="${escAttr(t('nas_delete'))}">${icon('trash',13)}</button></div></article>`;
+  }).join('');
+}
+async function loadNasFiles(path = nasPath) {
+  if (nasFilesBusy) return;
+  const list = $('nas-files-list'), status = $('nas-files-status'); if (!list || !status) return;
+  nasFilesBusy = true; list.setAttribute('aria-busy', 'true'); status.textContent = t('nas_loading');
+  try {
+    const response = await fetch(nasPathUrl(path), withSessionOptions({cache:'no-store', signal:AbortSignal.timeout(20000)}));
+    if (response.status === 401) { status.textContent = t('auth_required'); list.innerHTML = authReadNotice(); list.querySelector('[data-auth-open]')?.addEventListener('click', () => requestAuth('login')); return; }
+    const data = await response.json(); if (!response.ok || !data.ok) throw new Error();
+    renderNasFiles(data); status.textContent = `${t('extensions_sampled', {time:nasDate(data.sampledAt)})} · ${t('nas_files_hint')}`;
+  } catch (_) { list.innerHTML = `<p class="gempty">${escHtml(t('nas_unavailable'))}</p>`; status.textContent = ''; }
+  finally { list.setAttribute('aria-busy', 'false'); nasFilesBusy = false; }
+}
+async function nasAction(body) {
+  const r = await apiPost('/api/nas/files/action', body), data = await r.json().catch(() => ({}));
+  if (!r.ok || !data.ok) throw new Error(data.code || t('nas_action_failed'));
+}
+async function nasPrompt(label) { return await uiPrompt(label); }
+async function nasUpload() {
+  const input = document.createElement('input'); input.type = 'file'; input.multiple = true;
+  input.onchange = async () => {
+    let uploaded = true;
+    for (const file of input.files || []) {
+      $('nas-files-status').textContent = t('nas_uploading');
+      const url = '/api/nas/upload?path=' + encodeURIComponent(nasPath) + '&name=' + encodeURIComponent(file.name);
+      try {
+        const response = await fetch(url, withSessionOptions({method:'PUT', headers:{'Content-Type':'application/octet-stream'}, body:file}));
+        if (!response.ok) { uploaded = false; break; }
+      } catch (_) { uploaded = false; break; }
+    }
+    await loadNasFiles();
+    uiNotice(t(uploaded ? 'nas_uploaded' : 'nas_action_failed'));
+  };
+  input.click();
+}
+function initNasFiles() {
+  const panel = $('extensions-view-files'); if (!panel || panel.dataset.bound) return;
+  panel.dataset.bound = '1'; $('nas-refresh')?.addEventListener('click', () => loadNasFiles()); $('nas-upload')?.addEventListener('click', nasUpload);
+  $('nas-new-folder')?.addEventListener('click', async () => { const name = await nasPrompt(t('nas_prompt_folder')); if (!name) return; try { await nasAction({action:'mkdir', path:nasPath, name}); await loadNasFiles(); } catch (_) { uiNotice(t('nas_action_failed')); } });
+  panel.addEventListener('click', async event => {
+    const open = event.target.closest('[data-nas-open]'); if (open) { loadNasFiles(open.dataset.nasOpen); return; }
+    const crumb = event.target.closest('[data-nas-path]'); if (crumb) { loadNasFiles(crumb.dataset.nasPath); return; }
+    const rename = event.target.closest('[data-nas-rename]'); if (rename) { const name = await nasPrompt(t('nas_prompt_rename')); if (!name) return; try { await nasAction({action:'rename', path:rename.dataset.nasRename, name}); await loadNasFiles(); } catch (_) { uiNotice(t('nas_action_failed')); } return; }
+    const trash = event.target.closest('[data-nas-trash]'); if (trash) { const name = trash.dataset.nasTrash.split('/').pop(); if (!await uiConfirm(t('nas_confirm_delete', {name}))) return; try { await nasAction({action:'trash', path:trash.dataset.nasTrash, confirm:true}); await loadNasFiles(); } catch (_) { uiNotice(t('nas_action_failed')); } }
+  });
 }
 
 let extensionSkillAgent = 'all';
