@@ -45,6 +45,25 @@ class NasFilesTest(unittest.TestCase):
         self.assertFalse((self.root / 'upload.txt').exists())
         self.assertTrue(any((self.root / nas_files.TRASH_NAME).iterdir()))
 
+    def test_trash_listing_and_empty_require_confirmation(self):
+        self.assertEqual(nas_files.action({'action': 'trash', 'path': 'a.txt', 'confirm': True})[0], 200)
+        status, payload = nas_files.trash_listing('')
+        self.assertEqual(status, 200)
+        self.assertEqual(len(payload['entries']), 1)
+        trash_name = payload['entries'][0]['name']
+        self.assertEqual(nas_files.download(trash_name)[0], 404)
+        self.assertEqual(nas_files.download(trash_name, trash=True)[0], 200)
+        self.assertEqual(nas_files.action({'action': 'empty_trash'})[0], 400)
+        status, payload = nas_files.action({'action': 'empty_trash', 'confirm': True})
+        self.assertEqual(status, 200)
+        self.assertEqual(payload['removed'], 1)
+        self.assertEqual(nas_files.trash_listing('')[1]['entries'], [])
+
+    def test_trash_paths_cannot_be_used_as_normal_paths(self):
+        self.assertNotEqual(nas_files.listing(nas_files.TRASH_NAME)[0], 200)
+        self.assertNotEqual(nas_files.upload(nas_files.TRASH_NAME, 'x.txt', io.BytesIO(b'x'), 1)[0], 200)
+        self.assertNotEqual(nas_files.action({'action': 'mkdir', 'path': nas_files.TRASH_NAME, 'name': 'x'})[0], 200)
+
     def test_incomplete_upload_is_removed(self):
         status, payload = nas_files.upload('', 'partial.txt', io.BytesIO(b'abc'), 5)
         self.assertEqual(status, 503)

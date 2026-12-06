@@ -59,12 +59,51 @@ def _public_entry(path):
     }
 
 
+def _trash_dir(*, create=False):
+    root = _mounted_root()
+    trash = root / TRASH_NAME
+    if os.path.lexists(trash):
+        info = trash.lstat()
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+            raise OSError("trash is unavailable")
+        return trash
+    if not create:
+        return None
+    trash.mkdir(mode=0o700)
+    return trash
+
+
+def _trash_target(relative=""):
+    trash = _trash_dir()
+    if trash is None:
+        return None
+    parts = _parts(relative)
+    current = trash
+    for part in parts:
+        current = current / part
+        info = current.lstat()
+        if stat.S_ISLNK(info.st_mode):
+            raise ValueError("symbolic links are not supported")
+    resolved = current.resolve(strict=True)
+    if not resolved.is_relative_to(trash):
+        raise ValueError("path outside trash")
+    return resolved
+
+
+def _disk_payload():
+    disk = shutil.disk_usage(ROOT)
+    return {"total": disk.total, "used": disk.used, "free": disk.free,
+            "percent": round(disk.used * 100 / disk.total, 1) if disk.total else 0}
+
+
 def listing(relative=""):
     try:
+        if TRASH_NAME in _parts(relative):
+            raise ValueError("trash is a separate view")
         current = _target(relative)
         if not current.is_dir():
             return 400, {"ok": False, "code": "not_directory"}
-        disk = shutil.disk_usage(ROOT)
+        disk = _disk_payload()
         with os.scandir(current) as iterator:
             entries = []
             for item in iterator:
@@ -85,8 +124,7 @@ def listing(relative=""):
             "path": "/".join(_parts(relative)),
             "entries": entries,
             "truncated": len(entries) >= MAX_ENTRIES,
-            "disk": {"total": disk.total, "used": disk.used, "free": disk.free,
-                     "percent": round(disk.used * 100 / disk.total, 1) if disk.total else 0},
+            "disk": disk,
             "sampledAt": int(time.time()),
         }
     except FileNotFoundError:
@@ -95,9 +133,41 @@ def listing(relative=""):
         return 503, {"ok": False, "code": "nas_unavailable"}
 
 
-def download(relative):
+def trash_listing(relative=""):
     try:
-        path = _target(relative, allow_root=False)
+        current = _trash_target(relative)
+        if current is None:
+            return 200, {"ok": True, "path": "/".join(_parts(relative)), "entries": [],
+                         "disk": _disk_payload(), "sampledAt": int(time.time())}
+        if not current.is_dir():
+            return 400, {"ok": False, "code": "not_directory"}
+        entries = []
+        with os.scandir(current) as iterator:
+            for item in iterator:
+                if len(entries) >= MAX_ENTRIES:
+                    break
+                try:
+                    if item.is_symlink():
+                        continue
+                    entries.append(_public_entry(Path(item.path)))
+                except OSError:
+                    continue
+        entries.sort(key=lambda row: (row["kind"] != "directory", row["name"].casefold()))
+        return 200, {"ok": True, "path": "/".join(_parts(relative)), "entries": entries,
+                     "disk": _disk_payload(), "sampledAt": int(time.time())}
+    except FileNotFoundError:
+        return 404, {"ok": False, "code": "not_found"}
+    except (OSError, ValueError):
+        return 503, {"ok": False, "code": "nas_unavailable"}
+
+
+def download(relative, *, trash=False):
+    try:
+        if not trash and TRASH_NAME in _parts(relative):
+            raise ValueError("trash is a separate view")
+        path = _trash_target(relative) if trash else _target(relative, allow_root=False)
+        if path is None:
+            return 404, None
         if not path.is_file():
             return 400, None
         return 200, path
@@ -119,7 +189,10 @@ def action(body):
     operation = body.get("action")
     try:
         with _lock:
+            result = {"ok": True}
             if operation == "mkdir":
+                if TRASH_NAME in _parts(body.get("path", "")):
+                    return 400, {"ok": False, "code": "invalid_path"}
                 parent = _target(body.get("path", ""))
                 name = body.get("name")
                 if not parent.is_dir() or not _safe_name(name):
@@ -129,6 +202,8 @@ def action(body):
                     return 409, {"ok": False, "code": "already_exists"}
                 target.mkdir()
             elif operation == "rename":
+                if TRASH_NAME in _parts(body.get("path", "")):
+                    return 400, {"ok": False, "code": "invalid_path"}
                 source = _target(body.get("path", ""), allow_root=False)
                 name = body.get("name")
                 if not _safe_name(name) or source.name == TRASH_NAME:
@@ -137,17 +212,28 @@ def action(body):
                 if os.path.lexists(target):
                     return 409, {"ok": False, "code": "already_exists"}
                 source.rename(target)
+            elif operation == "empty_trash":
+                if body.get("confirm") is not True:
+                    return 400, {"ok": False, "code": "confirmation_required"}
+                trash = _trash_dir()
+                removed = 0
+                if trash is not None:
+                    with os.scandir(trash) as iterator:
+                        for item in iterator:
+                            child = Path(item.path)
+                            if item.is_symlink() or not item.is_dir(follow_symlinks=False):
+                                child.unlink()
+                            else:
+                                shutil.rmtree(child)
+                            removed += 1
+                result["removed"] = removed
             elif operation == "trash":
                 source = _target(body.get("path", ""), allow_root=False)
                 if source.name == TRASH_NAME or TRASH_NAME in source.relative_to(ROOT).parts:
                     return 400, {"ok": False, "code": "invalid_path"}
                 if body.get("confirm") is not True:
                     return 400, {"ok": False, "code": "confirmation_required"}
-                trash = ROOT / TRASH_NAME
-                if not trash.exists():
-                    trash.mkdir(mode=0o700)
-                if trash.is_symlink() or not trash.is_dir():
-                    return 503, {"ok": False, "code": "nas_unavailable"}
+                trash = _trash_dir(create=True)
                 stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
                 target = trash / f"{stamp}-{source.name}"
                 suffix = 1
@@ -157,7 +243,7 @@ def action(body):
                 source.rename(target)
             else:
                 return 400, {"ok": False, "code": "invalid_action"}
-        return 200, {"ok": True}
+        return 200, result
     except FileNotFoundError:
         return 404, {"ok": False, "code": "not_found"}
     except FileExistsError:
@@ -172,6 +258,8 @@ def upload(relative, name, stream, length):
     target = None
     completed = False
     try:
+        if TRASH_NAME in _parts(relative):
+            return 400, {"ok": False, "code": "invalid_path"}
         parent = _target(relative)
         if not parent.is_dir():
             return 400, {"ok": False, "code": "not_directory"}

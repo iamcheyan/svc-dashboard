@@ -12051,6 +12051,7 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
 .nas-file-actions { display:flex; flex:none; gap:5px; }
 .nas-file-action { display:grid; place-items:center; min-width:30px; min-height:30px; padding:5px; }
 .nas-file-action.danger { color:var(--danger, #c44); }
+.nas-actions #nas-empty-trash { color:var(--danger, #c44); }
 .ui-dialog-input { display:block; width:100%; box-sizing:border-box; margin:10px 0 0; padding:9px 10px; border:1px solid var(--border-soft); border-radius:7px; background:var(--bg-elev); color:var(--text-title); font:inherit; }
 @media(max-width:600px) {
   .nas-toolbar { display:grid; }
