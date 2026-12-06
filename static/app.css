@@ -8743,15 +8743,17 @@ body.is-static #tmux-panel .th-detail-body { padding-top: 2px; }
 #activity-tasks > #tmux-panel { border:0; padding:0; background:transparent; box-shadow:none; }
 .magpie-native-view { display:block; min-width:0; min-height:240px; color:var(--text-title); }
 #agent-view-routing,#agent-view-magpie-usage { min-width:0; }
-.magpie-connection-card { margin:0 0 16px; padding:14px 16px; border:1px solid var(--border); border-radius:var(--card-radius); background:var(--bg-panel); }
+.magpie-connection-card { margin:0 !important; padding:14px 16px; }
 .magpie-connection-head { display:grid; gap:6px; margin-bottom:12px; }
-.magpie-connection-head h3 { margin:0; color:var(--text-title); font-size:14px; }
+.magpie-connection-head h2 { margin:0; color:var(--text-title); font-size:14px; }
 .magpie-connection-head p { margin:3px 0 0; color:var(--text-dim); font-size:11.5px; }
 .magpie-connection-lock { color:var(--text-dim); font-size:10.5px; }
 .magpie-connection-grid { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; }
-.magpie-connection-row { display:grid; grid-template-columns:minmax(0,1fr); gap:3px; padding:9px 10px; border:1px solid var(--border-soft); border-radius:7px; background:var(--bg-elev); }
+.magpie-connection-row { display:grid; grid-template-columns:minmax(0,1fr); gap:4px; min-width:0; padding:9px 10px; border:1px solid var(--border-soft); border-radius:7px; background:var(--bg-elev); }
 .magpie-connection-row strong { color:var(--text-title); font-size:12px; }
-.magpie-connection-row code { overflow-wrap:anywhere; color:var(--link-blue); font-size:11px; }
+.magpie-connection-address { display:flex; align-items:center; gap:8px; min-width:0; }
+.magpie-connection-address code { display:block; flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--link-blue); font-size:11px; }
+.magpie-connection-copy.svc-act { width:34px; height:34px; }
 .magpie-connection-note { margin:10px 0 0; color:var(--text-dim); font-size:11px; line-height:1.45; }
 
 #usage-page { min-width:0; }

@@ -164,6 +164,18 @@ try{var _tm=localStorage.getItem("svc-theme");if(_tm==="dark"||_tm==="light")doc
       <div id="hp-resource-sampled" class="hp-resource-sampled" hidden></div>
     </div>
 
+    <section class="gpanel hp-side-card magpie-connection-card" id="magpie-connection-card" aria-labelledby="magpie-connection-title">
+      <div class="magpie-connection-head">
+        <div><h2 id="magpie-connection-title">{{T:mp_connection_title}}</h2><p>{{T:mp_connection_hint}}</p></div>
+        <span class="magpie-connection-lock">{{T:mp_connection_private}}</span>
+      </div>
+      <div class="magpie-connection-grid">
+        <div class="magpie-connection-row"><strong>Codex</strong><div class="magpie-connection-address"><code id="magpie-codex-url">https://••••••:8443/v1</code><button class="svc-act magpie-connection-copy" id="magpie-codex-copy" type="button" data-copy="" aria-label="{{T:mp_connection_copy_codex}}" title="{{T:mp_connection_copy_codex}}" hidden>{{ICO:copy:14}}</button></div></div>
+        <div class="magpie-connection-row"><strong>Claude Code</strong><div class="magpie-connection-address"><code id="magpie-claude-url">https://••••••:8443</code><button class="svc-act magpie-connection-copy" id="magpie-claude-copy" type="button" data-copy="" aria-label="{{T:mp_connection_copy_claude}}" title="{{T:mp_connection_copy_claude}}" hidden>{{ICO:copy:14}}</button></div></div>
+      </div>
+      <p class="magpie-connection-note">{{T:mp_connection_key_note}}</p>
+    </section>
+
     <section class="gpanel hp-side-card" id="hp-quotas" aria-labelledby="hp-quotas-title">
       <div class="page-head">
         <h2 id="hp-quotas-title" class="title-with-icon">{{ICO:gauge:16}} <span>{{T:hp_quota_title}}</span></h2>
@@ -330,17 +342,6 @@ try{var _tm=localStorage.getItem("svc-theme");if(_tm==="dark"||_tm==="light")doc
       {{ICO:branch:13}} <span>{{T:agent_sub_groups}}</span>
     </button>
   </div>
-  <section class="magpie-connection-card" id="magpie-connection-card" hidden aria-labelledby="magpie-connection-title">
-    <div class="magpie-connection-head">
-      <div><h3 id="magpie-connection-title">{{T:mp_connection_title}}</h3><p>{{T:mp_connection_hint}}</p></div>
-      <span class="magpie-connection-lock">{{T:mp_connection_private}}</span>
-    </div>
-    <div class="magpie-connection-grid">
-      <div class="magpie-connection-row"><strong>Codex</strong><code id="magpie-codex-url">https://••••••:8443/v1</code></div>
-      <div class="magpie-connection-row"><strong>Claude Code</strong><code id="magpie-claude-url">https://••••••:8443</code></div>
-    </div>
-    <p class="magpie-connection-note">{{T:mp_connection_key_note}}</p>
-  </section>
   <div id="agent-view-routing"></div>
   <div id="agent-view-groups" hidden></div>
 </div>
@@ -430,11 +431,15 @@ try{var _tm=localStorage.getItem("svc-theme");if(_tm==="dark"||_tm==="light")doc
   <button id="extensions-refresh" class="btn" type="button">{{ICO:retry:13}} {{T:refresh}}</button></div>
   <nav id="extensions-subnav" class="page-subnav" role="tablist" aria-label="{{T:tab_extensions}}">
     <button id="extensions-tab-nodes" class="page-subnav-btn active" type="button" role="tab" aria-selected="true" aria-controls="extensions-view-nodes" data-ext-tab="nodes">{{ICO:server:13}} {{T:extensions_nodes}}</button>
+    <button id="extensions-tab-local-models" class="page-subnav-btn" type="button" role="tab" aria-selected="false" aria-controls="extensions-view-local-models" data-ext-tab="local-models" tabindex="-1" hidden>{{ICO:cpu:13}} {{T:extensions_local_models}}</button>
     <button id="extensions-tab-mcp" class="page-subnav-btn" type="button" role="tab" aria-selected="false" aria-controls="extensions-view-mcp" data-ext-tab="mcp" tabindex="-1">{{ICO:tool:13}} MCP</button>
     <button id="extensions-tab-skills" class="page-subnav-btn" type="button" role="tab" aria-selected="false" aria-controls="extensions-view-skills" data-ext-tab="skills" tabindex="-1">{{ICO:spark:13}} Skills</button>
   </nav>
   <div id="extensions-view-nodes" role="tabpanel" aria-labelledby="extensions-tab-nodes">
     <p id="extensions-status" class="page-hint" role="status"></p><div id="extensions-nodes"></div>
+  </div>
+  <div id="extensions-view-local-models" role="tabpanel" aria-labelledby="extensions-tab-local-models" hidden>
+    <p id="local-models-status" class="page-hint" role="status"></p><div id="local-models-list"></div>
   </div>
   <div id="extensions-view-mcp" role="tabpanel" aria-labelledby="extensions-tab-mcp" hidden></div>
   <div id="extensions-view-skills" role="tabpanel" aria-labelledby="extensions-tab-skills" hidden></div>
