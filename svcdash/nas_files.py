@@ -1,0 +1,202 @@
+"""Private, path-confined NAS file inventory and reversible file actions."""
+from datetime import datetime, timezone
+import mimetypes
+import os
+from pathlib import Path, PurePosixPath
+import shutil
+import stat
+import threading
+import time
+
+ROOT = Path(os.environ.get("SVC_NAS_ROOT", "/data/NAS")).resolve()
+TRASH_NAME = "._svc_trash"
+MAX_ENTRIES = 1000
+_lock = threading.RLock()
+
+
+def _mounted_root():
+    if not ROOT.is_dir() or not os.path.ismount(ROOT):
+        raise OSError("NAS mount is unavailable")
+    return ROOT
+
+
+def _parts(value):
+    if not isinstance(value, str) or len(value) > 2048 or "\\" in value or "\x00" in value:
+        raise ValueError("invalid path")
+    path = PurePosixPath(value)
+    parts = tuple(part for part in path.parts if part not in ("", "/"))
+    if any(part in (".", "..") or len(part) > 255 or "/" in part for part in parts):
+        raise ValueError("invalid path")
+    return parts
+
+
+def _target(value="", *, allow_root=True):
+    root = _mounted_root()
+    parts = _parts(value)
+    if not allow_root and not parts:
+        raise ValueError("root operation is not allowed")
+    current = root
+    for part in parts:
+        current = current / part
+        info = current.lstat()
+        if stat.S_ISLNK(info.st_mode):
+            raise ValueError("symbolic links are not supported")
+    resolved = current.resolve(strict=True)
+    if not resolved.is_relative_to(root):
+        raise ValueError("path outside NAS root")
+    return resolved
+
+
+def _public_entry(path):
+    info = path.stat(follow_symlinks=False)
+    is_dir = stat.S_ISDIR(info.st_mode)
+    return {
+        "name": path.name,
+        "kind": "directory" if is_dir else "file",
+        "size": None if is_dir else info.st_size,
+        "modified": int(info.st_mtime),
+        "mime": None if is_dir else (mimetypes.guess_type(path.name)[0] or "application/octet-stream"),
+    }
+
+
+def listing(relative=""):
+    try:
+        current = _target(relative)
+        if not current.is_dir():
+            return 400, {"ok": False, "code": "not_directory"}
+        disk = shutil.disk_usage(ROOT)
+        with os.scandir(current) as iterator:
+            entries = []
+            for item in iterator:
+                if item.name.startswith(".") or item.name == TRASH_NAME:
+                    continue
+                if len(entries) >= MAX_ENTRIES:
+                    break
+                try:
+                    if item.is_symlink():
+                        continue
+                    entries.append(_public_entry(Path(item.path)))
+                except OSError:
+                    continue
+        entries.sort(key=lambda row: (row["kind"] != "directory", row["name"].casefold()))
+        return 200, {
+            "ok": True,
+            "root": str(ROOT),
+            "path": "/".join(_parts(relative)),
+            "entries": entries,
+            "truncated": len(entries) >= MAX_ENTRIES,
+            "disk": {"total": disk.total, "used": disk.used, "free": disk.free,
+                     "percent": round(disk.used * 100 / disk.total, 1) if disk.total else 0},
+            "sampledAt": int(time.time()),
+        }
+    except FileNotFoundError:
+        return 404, {"ok": False, "code": "not_found"}
+    except (OSError, ValueError):
+        return 503, {"ok": False, "code": "nas_unavailable"}
+
+
+def download(relative):
+    try:
+        path = _target(relative, allow_root=False)
+        if not path.is_file():
+            return 400, None
+        return 200, path
+    except FileNotFoundError:
+        return 404, None
+    except (OSError, ValueError):
+        return 400, None
+
+
+def _safe_name(value):
+    if not isinstance(value, str) or not value or value in (".", "..") or len(value) > 255:
+        return False
+    return not any(ch in value for ch in ("/", "\\", "\x00")) and not value.startswith(".")
+
+
+def action(body):
+    if not isinstance(body, dict):
+        return 400, {"ok": False, "code": "bad_request"}
+    operation = body.get("action")
+    try:
+        with _lock:
+            if operation == "mkdir":
+                parent = _target(body.get("path", ""))
+                name = body.get("name")
+                if not parent.is_dir() or not _safe_name(name):
+                    return 400, {"ok": False, "code": "invalid_name"}
+                target = parent / name
+                if os.path.lexists(target):
+                    return 409, {"ok": False, "code": "already_exists"}
+                target.mkdir()
+            elif operation == "rename":
+                source = _target(body.get("path", ""), allow_root=False)
+                name = body.get("name")
+                if not _safe_name(name) or source.name == TRASH_NAME:
+                    return 400, {"ok": False, "code": "invalid_name"}
+                target = source.parent / name
+                if os.path.lexists(target):
+                    return 409, {"ok": False, "code": "already_exists"}
+                source.rename(target)
+            elif operation == "trash":
+                source = _target(body.get("path", ""), allow_root=False)
+                if source.name == TRASH_NAME or TRASH_NAME in source.relative_to(ROOT).parts:
+                    return 400, {"ok": False, "code": "invalid_path"}
+                if body.get("confirm") is not True:
+                    return 400, {"ok": False, "code": "confirmation_required"}
+                trash = ROOT / TRASH_NAME
+                if not trash.exists():
+                    trash.mkdir(mode=0o700)
+                if trash.is_symlink() or not trash.is_dir():
+                    return 503, {"ok": False, "code": "nas_unavailable"}
+                stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                target = trash / f"{stamp}-{source.name}"
+                suffix = 1
+                while os.path.lexists(target):
+                    target = trash / f"{stamp}-{suffix}-{source.name}"
+                    suffix += 1
+                source.rename(target)
+            else:
+                return 400, {"ok": False, "code": "invalid_action"}
+        return 200, {"ok": True}
+    except FileNotFoundError:
+        return 404, {"ok": False, "code": "not_found"}
+    except FileExistsError:
+        return 409, {"ok": False, "code": "already_exists"}
+    except (OSError, ValueError):
+        return 503, {"ok": False, "code": "nas_unavailable"}
+
+
+def upload(relative, name, stream, length):
+    if type(length) is not int or length < 0 or length > 5 * 1024**3 or not _safe_name(name):
+        return 400, {"ok": False, "code": "invalid_upload"}
+    target = None
+    completed = False
+    try:
+        parent = _target(relative)
+        if not parent.is_dir():
+            return 400, {"ok": False, "code": "not_directory"}
+        target = parent / name
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o664)
+        written = 0
+        with os.fdopen(fd, "wb") as output:
+            while written < length:
+                chunk = stream.read(min(1024 * 1024, length - written))
+                if not chunk:
+                    raise OSError("incomplete upload")
+                output.write(chunk)
+                written += len(chunk)
+            output.flush()
+            os.fsync(output.fileno())
+        completed = True
+        return 200, {"ok": True, "size": written}
+    except FileExistsError:
+        return 409, {"ok": False, "code": "already_exists"}
+    except FileNotFoundError:
+        return 404, {"ok": False, "code": "not_found"}
+    except (OSError, ValueError):
+        if target is not None and not completed:
+            try:
+                target.unlink()
+            except OSError:
+                pass
+        return 503, {"ok": False, "code": "upload_failed"}

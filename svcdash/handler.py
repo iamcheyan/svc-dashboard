@@ -16,7 +16,7 @@ _STATIC_CACHE = {}   # relpath -> (raw_bytes, gz_bytes, etag)
 
 _PROTECTED_GET = ("/api/pullrequests/nudge", "/api/tmux/capture", "/api/goaldetail", "/api/system-log",
                   "/api/agentctl", "/api/agentdetail", "/api/aicleanup", "/api/th/log", "/api/th/run",                   "/api/console/devices", "/api/console/services", "/api/console/subview", "/api/console/desktop", "/api/console/metrics", "/api/console/ollama", "/api/console/updates",
-                  "/api/extensions/local-models")
+                  "/api/extensions/local-models", "/api/nas/files", "/api/nas/download")
 _AUTH_POST = ("/api/auth/login", "/api/auth/logout")
 
 
@@ -393,6 +393,33 @@ class Handler(BaseHTTPRequestHandler):
         elif path == '/api/extensions/local-models':
             from .local_models import inventory
             self._send_json(*inventory(), extra=[('Vary', 'Cookie')])
+        elif path == '/api/nas/files':
+            from . import nas_files
+            relative = (parse_qs(urlparse(self.path).query).get('path') or [''])[0]
+            self._send_json(*nas_files.listing(relative), extra=[('Vary', 'Cookie')])
+        elif path == '/api/nas/download':
+            from . import nas_files
+            relative = (parse_qs(urlparse(self.path).query).get('path') or [''])[0]
+            status, file_path = nas_files.download(relative)
+            if not file_path:
+                self._send_json(status, {'ok': False, 'code': 'download_unavailable'})
+                return
+            size = file_path.stat().st_size
+            name = file_path.name
+            from urllib.parse import quote
+            self.send_response(200)
+            self.send_header('Content-Type', __import__('mimetypes').guess_type(name)[0] or 'application/octet-stream')
+            self.send_header('Content-Length', str(size))
+            self.send_header('Content-Disposition', "attachment; filename*=UTF-8''" + quote(name, safe=''))
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.end_headers()
+            try:
+                with file_path.open('rb') as source:
+                    while chunk := source.read(1024 * 1024):
+                        self.wfile.write(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
         elif path == '/api/extensions/library':
             from .extension_library import read
             self._send_json(*read(), extra=[('Vary', 'Cookie')])
@@ -640,7 +667,7 @@ class Handler(BaseHTTPRequestHandler):
         from .magpie_native import GROUP_ACTIONS
         group_action = path.removeprefix('/api/magpie/groups/') if path.startswith('/api/magpie/groups/') else ''
         if not is_auth and group_action not in GROUP_ACTIONS and path not in ("/api/manage", "/api/cleanup", "/api/aicleanup", "/api/uservice", "/api/svcctl", "/api/runtimes", "/api/models", "/api/goalresume", "/api/tmux/wake", "/api/tmux/new", "/api/tmux/kill", "/api/tmux/send", "/api/tailscale/ping", "/api/tailscale/netcheck", "/api/tasks/run",
-                "/api/th/dispatch", "/api/th/state", "/api/th/cancel", "/api/th/resume", "/api/th/new",
+                "/api/th/dispatch", "/api/th/state", "/api/th/cancel", "/api/th/resume", "/api/th/new", "/api/nas/files/action",
                 "/api/console/ollama/unload", "/api/console/updates/check", "/api/console/updates/start", "/api/console/maintenance", "/api/pullrequests/nudge", "/api/magpie/providers/switch", "/api/magpie/update"):
             self.close_connection = True
             self.send_error(404)
@@ -702,6 +729,10 @@ class Handler(BaseHTTPRequestHandler):
             self._login_required()
             return
         lang = detect_lang(self.headers.get("Accept-Language", ""), urlparse(self.path).query)
+        if path == "/api/nas/files/action":
+            from . import nas_files
+            self._send_json(*nas_files.action(body))
+            return
         if path == '/api/magpie/update':
             from .magpie_update import start
             self._send_json(*start(body))
@@ -940,6 +971,39 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(200 if ok else 400, {"ok": ok, "msg": msg})
             except Exception as e:
                 self._send_json(500, {"ok": False, "msg": f"server error: {e}"})
+
+    def do_PUT(self):
+        if urlparse(self.path).path != "/api/nas/upload":
+            self.close_connection = True
+            self.send_error(404)
+            return
+        origin = self._login_origin()
+        session_value = self._session_cookie()
+        if not origin or self.headers.get_all("Origin") != [origin] or not auth.valid(session_value, origin):
+            self.close_connection = True
+            self._login_required()
+            return
+        types = self.headers.get_all("Content-Type") or []
+        lengths = self.headers.get_all("Content-Length") or []
+        if (len(types) != 1 or types[0].split(";", 1)[0].strip().lower() != "application/octet-stream" or
+                self.headers.get_all("Transfer-Encoding") or len(lengths) != 1 or
+                not re.fullmatch(r"[0-9]{1,10}", lengths[0])):
+            self._reject_post(400, "bad_request")
+            return
+        length = int(lengths[0])
+        if length > 5 * 1024**3:
+            self._reject_post(413, "body_too_large")
+            return
+        qs = parse_qs(urlparse(self.path).query, keep_blank_values=True)
+        relative = (qs.get("path") or [""])[0]
+        name = (qs.get("name") or [""])[0]
+        if not auth.valid(session_value, origin):
+            self.close_connection = True
+            self._login_required()
+            return
+        from . import nas_files
+        status, payload = nas_files.upload(relative, name, self.rfile, length)
+        self._send_json(status, payload)
 
     def log_request(self, code="-", size="-"):
         path = getattr(self, "path", "").split("?", 1)[0]
