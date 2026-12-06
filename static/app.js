@@ -254,6 +254,13 @@ async function loadStaticMachineSnapshot(force = false) {
   BOOT.generatedAt = Number(value.generated_at) || 0;
   if (BOOT.static) renderMagpieUpdateOffer(page.magpieUpdate);
   lastUpdatedTs = BOOT.generatedAt * 1000;
+  const footerSnapshot = $('footer-snapshot');
+  const generated = new Date(lastUpdatedTs);
+  if (footerSnapshot && BOOT.generatedAt > 0 && Number.isFinite(+generated)) {
+    footerSnapshot.dateTime = generated.toISOString();
+    footerSnapshot.textContent = t('footer_snapshot_generated', {time: generated.toLocaleString(LOCALE_TAG)});
+    footerSnapshot.hidden = false;
+  }
   const updated = $('updated');
   if (updated && BOOT.generatedAt) updated.textContent = new Date(BOOT.generatedAt * 1000).toLocaleString({zh:'zh-CN',en:'en-US',ja:'ja-JP'}[lang]);
   return page;
@@ -1674,9 +1681,11 @@ async function hydrateFragments() {
 }
 
 function applyApiData(data) {
-  $("updated").textContent = new Date(data.updated * 1000).toLocaleString(LOCALE_TAG);
-  lastUpdatedTs = data.updated * 1000;
-  updateFooter(data.updated);
+  if (!BOOT.static) {
+    $("updated").textContent = new Date(data.updated * 1000).toLocaleString(LOCALE_TAG);
+    lastUpdatedTs = data.updated * 1000;
+    updateFooter(data.updated);
+  }
   services = data.services;
   renderToolchips();
   applyFilter();
@@ -1714,12 +1723,6 @@ async function load(alsoSys) {
         drawChart();
         syncStaticChartReplay();
         refreshHomeUsage(true);
-        if (BOOT.generatedAt) {
-          lastUpdatedTs = BOOT.generatedAt * 1000;
-          sampledInfo($('hp-resource-sampled'), t('monitor_snapshot'),
-            `${t('monitor_snapshot')}${Date.now() - lastUpdatedTs > 86400000 || BOOT.apiData?.stale || BOOT.sysData?.stale ? ' · ' + t('pr_stale') : ''}`,
-            new Date(lastUpdatedTs));
-        }
         if (curCat === 'agent') await refreshAgentsPage();
         if (curCat === 'usage') await refreshUsagePage(!!alsoSys);
         if (curCat === 'extensions') loadExtensions();
@@ -2796,7 +2799,6 @@ let vmPeriod = "hour", vmExpanded = null, vmHistory = Object.create(null);
 function sampledInfoText(el, text) {
   if (!el) return;
   el.hidden = !text;
-  el.classList.toggle('has-sample-info', !!text);
   if (!text) { el.replaceChildren(); return; }
   el.replaceChildren();
   const details = document.createElement('details');
@@ -2814,7 +2816,6 @@ function sampledInfoText(el, text) {
 function sampledInfo(el, label, body, time) {
   if (!el) return;
   el.hidden = !time || !Number.isFinite(+time);
-  el.classList.toggle('has-sample-info', !el.hidden);
   if (el.hidden) { el.replaceChildren(); return; }
   el.replaceChildren();
   const details = document.createElement('details');
@@ -7679,10 +7680,6 @@ function renderHomeSnapshotTotals(projection) {
     const counter = $(id);
     if (counter) counter.textContent = Array.isArray(rows) ? rows.length.toLocaleString(LOCALE_TAG) : '—';
   }
-  const status = $('hp-server-status');
-  const at = Number(projection?.sysData?.sampled_at);
-  sampledInfo(status, t('monitor_snapshot'), `${t('monitor_snapshot')}${projection?.sysData?.stale ? ' · ' + t('pr_stale') : ''}`,
-    Number.isFinite(at) && at > 0 ? new Date(at * 1000) : null);
 }
 
 function renderHomeQuotas(accounts) {

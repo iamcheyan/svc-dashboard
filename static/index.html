@@ -150,7 +150,6 @@ try{var _tm=localStorage.getItem("svc-theme");if(_tm==="dark"||_tm==="light")doc
           <span class="hp-server-ico">{{ICO:cpu:16}}</span>
           <span class="hp-server-total-val" id="hp-server-uptime-val">--</span>
         </div>
-        <span id="hp-server-status" class="hp-server-online-badge" hidden></span>
       </div>
       <div class="hp-server-sub-stats">
         <div class="hp-server-sub-item"><span class="hp-server-sub-num" id="hp-total-svc-count">—</span> <span class="hp-server-sub-lbl">{{T:total_services}}</span></div>
@@ -447,7 +446,7 @@ try{var _tm=localStorage.getItem("svc-theme");if(_tm==="dark"||_tm==="light")doc
 </aside>
 </div>
 <footer class="site-footer" aria-label="{{T:title}}">
-  <span class="site-footer-brand">{{T:brand_name}}</span>
+  <span class="site-footer-meta"><span class="site-footer-brand">{{T:brand_name}}</span><time id="footer-snapshot" hidden></time></span>
   <span class="site-footer-meta"><a href="{{GITHUB_REPO_URL}}" target="_blank" rel="noopener">GitHub</a><span id="footer-updated"></span></span>
 </footer>
 </main>
