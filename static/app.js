@@ -9769,11 +9769,17 @@ function leaveNasTrash() { nasTrashMode = false; nasTrashPath = ''; loadNasFiles
 async function emptyNasTrash() {
   if (!await uiConfirm(t('nas_empty_trash_confirm'))) return;
   try { await nasAction({action:'empty_trash', confirm:true}); await loadNasFiles(''); uiNotice(t('nas_trash_emptied')); }
-  catch (_) { uiNotice(t('nas_action_failed')); }
+  catch (error) { uiNotice(nasErrorMessage(error)); }
+}
+function nasErrorMessage(error) {
+  const code = error?.code || error?.message || '';
+  const key = `nas_error_${code}`;
+  return t(key) !== key ? t(key) : t('nas_action_failed');
 }
 async function nasAction(body) {
   const r = await apiPost('/api/nas/files/action', body), data = await r.json().catch(() => ({}));
-  if (!r.ok || !data.ok) throw new Error(data.code || t('nas_action_failed'));
+  if (!r.ok || !data.ok) { const error = new Error(data.code || 'unknown'); error.code = data.code || 'unknown'; error.status = r.status; throw error; }
+  return data;
 }
 async function nasPrompt(label) { return await uiPrompt(label); }
 async function nasUpload() {
@@ -9796,13 +9802,13 @@ async function nasUpload() {
 function initNasFiles() {
   const panel = $('extensions-view-files'); if (!panel || panel.dataset.bound) return;
   panel.dataset.bound = '1'; $('nas-refresh')?.addEventListener('click', () => loadNasFiles()); $('nas-upload')?.addEventListener('click', nasUpload); $('nas-trash-view')?.addEventListener('click', () => loadNasTrash()); $('nas-trash-back')?.addEventListener('click', leaveNasTrash); $('nas-empty-trash')?.addEventListener('click', emptyNasTrash);
-  $('nas-new-folder')?.addEventListener('click', async () => { const name = await nasPrompt(t('nas_prompt_folder')); if (!name) return; try { await nasAction({action:'mkdir', path:nasPath, name}); await loadNasFiles(); } catch (_) { uiNotice(t('nas_action_failed')); } });
+  $('nas-new-folder')?.addEventListener('click', async () => { const name = await nasPrompt(t('nas_prompt_folder')); if (!name) return; try { await nasAction({action:'mkdir', path:nasPath, name}); await loadNasFiles(); } catch (error) { uiNotice(nasErrorMessage(error)); } });
   panel.addEventListener('click', async event => {
     const open = event.target.closest('[data-nas-open]'); if (open) { loadNasFiles(open.dataset.nasOpen); return; }
     const crumb = event.target.closest('[data-nas-path]'); if (crumb) { loadNasFiles(crumb.dataset.nasPath); return; }
     if (nasTrashMode) return;
-    const rename = event.target.closest('[data-nas-rename]'); if (rename) { const name = await nasPrompt(t('nas_prompt_rename')); if (!name) return; try { await nasAction({action:'rename', path:rename.dataset.nasRename, name}); await loadNasFiles(); } catch (_) { uiNotice(t('nas_action_failed')); } return; }
-    const trash = event.target.closest('[data-nas-trash]'); if (trash) { const name = trash.dataset.nasTrash.split('/').pop(); if (!await uiConfirm(t('nas_confirm_delete', {name}))) return; try { await nasAction({action:'trash', path:trash.dataset.nasTrash, confirm:true}); await loadNasFiles(); } catch (_) { uiNotice(t('nas_action_failed')); } }
+    const rename = event.target.closest('[data-nas-rename]'); if (rename) { const name = await nasPrompt(t('nas_prompt_rename')); if (!name) return; try { await nasAction({action:'rename', path:rename.dataset.nasRename, name}); await loadNasFiles(); } catch (error) { uiNotice(nasErrorMessage(error)); } return; }
+    const trash = event.target.closest('[data-nas-trash]'); if (trash) { const name = trash.dataset.nasTrash.split('/').pop(); if (!await uiConfirm(t('nas_confirm_delete', {name}))) return; try { await nasAction({action:'trash', path:trash.dataset.nasTrash, confirm:true}); await loadNasFiles(); } catch (error) { uiNotice(nasErrorMessage(error)); } }
   });
 }
 
