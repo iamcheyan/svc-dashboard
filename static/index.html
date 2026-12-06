@@ -331,6 +331,17 @@ try{var _tm=localStorage.getItem("svc-theme");if(_tm==="dark"||_tm==="light")doc
       {{ICO:branch:13}} <span>{{T:agent_sub_groups}}</span>
     </button>
   </div>
+  <section class="magpie-connection-card" id="magpie-connection-card" hidden aria-labelledby="magpie-connection-title">
+    <div class="magpie-connection-head">
+      <div><h3 id="magpie-connection-title">{{T:mp_connection_title}}</h3><p>{{T:mp_connection_hint}}</p></div>
+      <span class="magpie-connection-lock">{{T:mp_connection_private}}</span>
+    </div>
+    <div class="magpie-connection-grid">
+      <div class="magpie-connection-row"><strong>Codex</strong><code id="magpie-codex-url"></code></div>
+      <div class="magpie-connection-row"><strong>Claude Code</strong><code id="magpie-claude-url"></code></div>
+    </div>
+    <p class="magpie-connection-note">{{T:mp_connection_key_note}}</p>
+  </section>
   <div id="agent-view-routing"></div>
   <div id="agent-view-groups" hidden></div>
 </div>
