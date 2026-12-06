@@ -8120,11 +8120,11 @@ function initMagpieConnectionCard() {
     ['magpie-codex-url', 'magpie-codex-copy', '/v1'],
     ['magpie-claude-url', 'magpie-claude-copy', ''],
   ]) {
-    const value = $(id), button = $(buttonId);
-    if (!value || !button) continue;
+    const value = $(id), host = value?.querySelector('.magpie-connection-host'), button = $(buttonId);
+    if (!value || !host || !button) continue;
     if (privateDashboard) {
       const address = `https://${MAGPIE_GATEWAY_HOST}:8443${path}`;
-      value.textContent = address;
+      host.textContent = MAGPIE_GATEWAY_HOST;
       value.title = address;
       button.dataset.copy = address;
       button.hidden = false;
