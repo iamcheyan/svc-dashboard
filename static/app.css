@@ -8742,18 +8742,25 @@ body.is-static #tmux-panel .th-detail-body { padding-top: 2px; }
 #activity-tasks > #tmux-panel { border:0; padding:0; background:transparent; box-shadow:none; }
 .magpie-native-view { display:block; min-width:0; min-height:240px; color:var(--text-title); }
 #agent-view-routing,#agent-view-magpie-usage { min-width:0; }
-.magpie-connection-card { margin:0 !important; padding:14px 16px; }
-.magpie-connection-head { display:grid; gap:6px; margin-bottom:12px; }
+.magpie-connection-card { min-width:0; margin:0 !important; padding:0 !important; }
+.magpie-connection-head { display:flex; align-items:baseline; justify-content:space-between; gap:10px; margin-bottom:10px; }
 .magpie-connection-head h2 { margin:0; color:var(--text-title); font-size:14px; }
-.magpie-connection-head p { margin:3px 0 0; color:var(--text-dim); font-size:11.5px; }
-.magpie-connection-lock { color:var(--text-dim); font-size:10.5px; }
-.magpie-connection-grid { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; }
-.magpie-connection-row { display:grid; grid-template-columns:minmax(0,1fr); gap:4px; min-width:0; padding:9px 10px; border:1px solid var(--border-soft); border-radius:7px; background:var(--bg-elev); }
+.magpie-connection-head p { margin:3px 0 0; color:var(--text-dim); font-size:11.5px; line-height:1.4; }
+.magpie-connection-lock { flex:none; color:var(--text-dim); font-size:10.5px; white-space:nowrap; }
+.magpie-connection-grid { display:grid; grid-template-columns:minmax(0,1fr); }
+.magpie-connection-row { display:grid; grid-template-columns:max-content minmax(0,1fr); align-items:center; gap:12px; min-width:0; padding:10px 0; border-top:1px solid var(--border-soft); }
 .magpie-connection-row strong { color:var(--text-title); font-size:12px; }
-.magpie-connection-address { display:flex; align-items:center; gap:8px; min-width:0; }
-.magpie-connection-address code { display:block; flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--link-blue); font-size:11px; }
-.magpie-connection-copy.svc-act { width:34px; height:34px; }
-.magpie-connection-note { margin:10px 0 0; color:var(--text-dim); font-size:11px; line-height:1.45; }
+.magpie-connection-address { display:flex; align-items:center; justify-content:flex-end; gap:8px; min-width:0; }
+.magpie-connection-address code { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--link-blue); font-size:11px; }
+.magpie-connection-copy.svc-act { width:32px; height:32px; }
+.magpie-connection-note { margin:9px 0 0; color:var(--text-dim); font-size:11px; line-height:1.45; }
+@media(max-width:700px) {
+  .magpie-connection-head { display:block; }
+  .magpie-connection-lock { display:block; margin-top:5px; }
+  .magpie-connection-row { grid-template-columns:max-content minmax(0,1fr); gap:8px; }
+  .magpie-connection-address { justify-content:flex-end; gap:6px; }
+  .magpie-connection-copy.svc-act { width:30px; height:30px; }
+}
 
 #usage-page { min-width:0; }
 #hp-usage .mp-kpis { margin:0; }
