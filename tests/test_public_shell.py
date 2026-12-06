@@ -32,6 +32,8 @@ class PublicShellTest(unittest.TestCase):
                 self.assertNotIn('Mikata', text)
                 self.assertIn(boot['t']['brand_name'], text)
                 self.assertNotIn('magpie-chip', text)
+                self.assertIn('<code id="magpie-codex-url">https://••••••:8443/v1</code>', text)
+                self.assertIn('<code id="magpie-claude-url">https://••••••:8443</code>', text)
             app = (Path(tmp) / 'static/app.js').read_text()
             self.assertNotRegex(app, r'\b(?:[a-z0-9-]+\.){2,}ts\.net\b')
             snapshot = (Path(tmp) / 'static/magpie-native/snapshot.js').read_text()
