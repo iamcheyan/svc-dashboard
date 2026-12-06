@@ -8751,7 +8751,9 @@ body.is-static #tmux-panel .th-detail-body { padding-top: 2px; }
 .magpie-connection-row { display:grid; grid-template-columns:max-content minmax(0,1fr); align-items:center; gap:12px; min-width:0; padding:10px 0; border-top:1px solid var(--border-soft); }
 .magpie-connection-row strong { color:var(--text-title); font-size:12px; }
 .magpie-connection-address { display:flex; align-items:center; justify-content:flex-end; gap:8px; min-width:0; }
-.magpie-connection-address code { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--link-blue); font-size:11px; }
+.magpie-connection-address code { display:flex; min-width:0; overflow:hidden; color:var(--link-blue); font-size:11px; white-space:nowrap; }
+ .magpie-connection-address code > span { flex:none; }
+ .magpie-connection-address code .magpie-connection-host { min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .magpie-connection-copy.svc-act { width:32px; height:32px; }
 .magpie-connection-note { margin:9px 0 0; color:var(--text-dim); font-size:11px; line-height:1.45; }
 @media(max-width:700px) {
