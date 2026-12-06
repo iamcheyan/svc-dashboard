@@ -36,6 +36,8 @@ class PublicShellTest(unittest.TestCase):
                 self.assertIn('<code id="magpie-claude-url">https://••••••:8443</code>', text)
                 self.assertIn('id="magpie-codex-copy" type="button" data-copy=""', text)
                 self.assertIn('id="magpie-claude-copy" type="button" data-copy=""', text)
+                self.assertIn(f'aria-label="{boot["t"]["mp_connection_copy_codex"]}"', text)
+                self.assertIn(f'aria-label="{boot["t"]["mp_connection_copy_claude"]}"', text)
                 self.assertRegex(text, r'id="magpie-codex-copy"[^>]* hidden')
                 self.assertRegex(text, r'id="magpie-claude-copy"[^>]* hidden')
             app = (Path(tmp) / 'static/app.js').read_text()

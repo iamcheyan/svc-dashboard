@@ -1212,7 +1212,6 @@
     .ext-usage-track { grid-area:track; }
     .ext-usage-sess { grid-area:sess; }
   }
-  #extensions-nodes { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:12px; }
   .ext-node { min-width:0; padding:12px; border:1px solid var(--border-soft); border-radius:var(--card-radius); background:var(--bg-panel); }
   .ext-node-head,.ext-tool { display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; }
   .ext-node-head { justify-content:space-between; }
@@ -11966,6 +11965,7 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
   .masking-recent-count { grid-column: 2; grid-row: 1; }
   .masking-recent-kinds { grid-column: 1 / -1; }
 }
+
 .masking-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums; }
 .masking-table :is(th, td) {
   padding: 7px 6px; border-bottom: 1px solid var(--border-soft); text-align: end; overflow-wrap: anywhere;
