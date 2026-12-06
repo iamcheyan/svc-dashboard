@@ -8099,6 +8099,15 @@ async function initAgentsPage() {
   const el = $("agents-page");
   if (!el) return;
   el.hidden = false;  // 双端进入 agent 页即显示(移动页签 / 桌面 cat=agent)
+  const connectionCard = $('magpie-connection-card');
+  if (connectionCard) {
+    connectionCard.hidden = BOOT.static;
+    if (!BOOT.static) {
+      const magpieHost = location.hostname;
+      $('magpie-codex-url')?.append(document.createTextNode(`https://${magpieHost}:8443/v1`));
+      $('magpie-claude-url')?.append(document.createTextNode(`https://${magpieHost}:8443`));
+    }
+  }
   bindAgentSubnav();
   if (curAgentTab === 'groups') { ensureNativeMagpie('groups'); return; }
   if (BOOT.static && BOOT.magpieUsage) {
