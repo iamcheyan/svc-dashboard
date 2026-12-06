@@ -1,4 +1,5 @@
 const BOOT = window.__BOOT__ || {};
+const MAGPIE_GATEWAY_HOST = 'private-host.invalid';
 function withSessionOptions(options = {}) {
   Object.defineProperty(options, "credentials", { value: "include", enumerable: true, configurable: true, writable: true });
   return options;
@@ -8111,21 +8112,32 @@ function rtPollCtl() {
     } catch (e) { clearInterval(rtTimer); rtTimer = null; }
   }, 2000);
 }
+function initMagpieConnectionCard() {
+  const card = $('magpie-connection-card');
+  if (!card) return;
+  const privateDashboard = !BOOT.static && !BOOT.readonly && !BOOT.publicOnly;
+  for (const [id, buttonId, path] of [
+    ['magpie-codex-url', 'magpie-codex-copy', '/v1'],
+    ['magpie-claude-url', 'magpie-claude-copy', ''],
+  ]) {
+    const value = $(id), button = $(buttonId);
+    if (!value || !button) continue;
+    if (privateDashboard) {
+      const address = `https://${MAGPIE_GATEWAY_HOST}:8443${path}`;
+      value.textContent = address;
+      value.title = address;
+      button.dataset.copy = address;
+      button.hidden = false;
+    } else {
+      button.hidden = true;
+    }
+  }
+  card.hidden = false;
+}
 async function initAgentsPage() {
   const el = $("agents-page");
   if (!el) return;
   el.hidden = false;  // 双端进入 agent 页即显示(移动页签 / 桌面 cat=agent)
-  const connectionCard = $('magpie-connection-card');
-  if (connectionCard) {
-    // The public shell ships only the masked placeholders from the template.
-    if (!BOOT.static && !BOOT.readonly && !BOOT.publicOnly) {
-      for (const [id, path] of [['magpie-codex-url', '/v1'], ['magpie-claude-url', '']]) {
-        const address = $(id);
-        if (address) address.textContent = `https://${location.hostname}:8443${path}`;
-      }
-    }
-    connectionCard.hidden = false;
-  }
   bindAgentSubnav();
   if (curAgentTab === 'groups') { ensureNativeMagpie('groups'); return; }
   if (BOOT.static && BOOT.magpieUsage) {
@@ -10012,6 +10024,7 @@ initLogAgentPicker();   // 延后到这里: escHtml 等 const 已初始化(避�
 initLanguageMenu();
 bindRepoShareDialog();
 initLoginButton();
+initMagpieConnectionCard();
 initMagpieUpdate();
 setupMagpieLinks();
 renderMonthCalendar();
