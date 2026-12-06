@@ -8117,12 +8117,14 @@ async function initAgentsPage() {
   el.hidden = false;  // 双端进入 agent 页即显示(移动页签 / 桌面 cat=agent)
   const connectionCard = $('magpie-connection-card');
   if (connectionCard) {
-    connectionCard.hidden = BOOT.static;
-    if (!BOOT.static) {
-      const magpieHost = location.hostname;
-      $('magpie-codex-url')?.append(document.createTextNode(`https://${magpieHost}:8443/v1`));
-      $('magpie-claude-url')?.append(document.createTextNode(`https://${magpieHost}:8443`));
+    // The public shell ships only the masked placeholders from the template.
+    if (!BOOT.static && !BOOT.readonly && !BOOT.publicOnly) {
+      for (const [id, path] of [['magpie-codex-url', '/v1'], ['magpie-claude-url', '']]) {
+        const address = $(id);
+        if (address) address.textContent = `https://${location.hostname}:8443${path}`;
+      }
     }
+    connectionCard.hidden = false;
   }
   bindAgentSubnav();
   if (curAgentTab === 'groups') { ensureNativeMagpie('groups'); return; }
