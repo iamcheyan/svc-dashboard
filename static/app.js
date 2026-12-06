@@ -9479,7 +9479,7 @@ const CAT_SELS = {
   network: ["#svc-page"],
 };
 var curCat = "all";
-const EXTENSION_TABS = ['nodes', 'mcp', 'skills'];
+const EXTENSION_TABS = BOOT.static || BOOT.readonly ? ['nodes', 'mcp', 'skills'] : ['nodes', 'local-models', 'mcp', 'skills'];
 let extensionTab = 'nodes', extensionNodesBusy = false, extensionLibraryRequest = null;
 function setCat(c, save) {
   if(c === "tmux" || c === "goal") { prState().tab="tasks"; c="activity"; }
@@ -9565,6 +9565,7 @@ function loadExtensions() {
   if (!panel || !nav || !button) return;
   panel.hidden = false;
   button.hidden = false;
+  $('extensions-tab-local-models').hidden = !EXTENSION_TABS.includes('local-models');
   if (!nav.dataset.bound) {
     nav.dataset.bound = '1';
     const select = tab => {
@@ -9579,7 +9580,8 @@ function loadExtensions() {
     nav.addEventListener('keydown', e => {
       if (!e.target.matches('[data-ext-tab]')) return;
       const i = EXTENSION_TABS.indexOf(extensionTab);
-      const next = {ArrowLeft: (i + 2) % 3, ArrowRight: (i + 1) % 3, Home: 0, End: 2}[e.key];
+      const count = EXTENSION_TABS.length;
+      const next = {ArrowLeft: (i + count - 1) % count, ArrowRight: (i + 1) % count, Home: 0, End: count - 1}[e.key];
       if (typeof next !== 'number') return;
       e.preventDefault();
       const tab = EXTENSION_TABS[next];
@@ -9590,7 +9592,8 @@ function loadExtensions() {
       button.disabled = true;
       try {
         if (BOOT.static) await loadStaticMachineSnapshot(true);
-        loadExtensions();
+        if (extensionTab === 'local-models') await loadLocalModels();
+        else loadExtensions();
       } finally { button.disabled = false; }
     });
   }
@@ -9603,7 +9606,69 @@ function loadExtensions() {
     $('extensions-view-' + tab).hidden = !selected;
   }
   if (extensionTab === 'nodes') loadExtensionNodes();
+  else if (extensionTab === 'local-models') loadLocalModels();
   else loadExtensionLibrary(extensionTab);
+}
+
+let localModelsBusy = false;
+async function loadLocalModels() {
+  if (BOOT.static || BOOT.readonly || localModelsBusy) return;
+  const list = $('local-models-list'), status = $('local-models-status');
+  if (!list || !status) return;
+  localModelsBusy = true;
+  list.setAttribute('aria-busy', 'true');
+  status.textContent = t('a_loading');
+  try {
+    const response = await fetch('/api/extensions/local-models', withSessionOptions({
+      cache:'no-store', signal:AbortSignal.timeout(20000),
+    }));
+    if (response.status === 401) {
+      list.replaceChildren();
+      const session = await requestAuth('session').catch(() => null);
+      status.textContent = t(session?.available ? 'auth_required' : 'extensions_models_private');
+      if (session?.available) {
+        const login = document.createElement('button');
+        login.type = 'button';
+        login.className = 'btn';
+        login.textContent = t('btn_login');
+        login.onclick = async () => {
+          login.disabled = true;
+          try { await requestAuth('login'); }
+          catch (_) { status.textContent = t('auth_unavailable'); login.disabled = false; return; }
+          await loadLocalModels();
+        };
+        list.append(login);
+      }
+      return;
+    }
+    if (!response.ok) throw new Error();
+    const data = await response.json();
+    if (!data.ok || !Array.isArray(data.devices)) throw new Error();
+    const label = state => t('extensions_models_' + state);
+    const badge = state => `<span class="ext-state" data-state="${state === 'ready' ? 'running' : 'unknown'}">${escHtml(label(state))}</span>`;
+    const field = (key, value) => `<div><dt>${escHtml(label(key))}</dt><dd>${value}</dd></div>`;
+    const address = value => `<code>${escHtml(value)}</code>`;
+    const model = row => {
+      const context = Number.isInteger(row.context) && row.context > 0
+        ? row.context % 1024 === 0 ? `${row.context / 1024}K` : row.context.toLocaleString(LOCALE_TAG) : null;
+      return `<li><strong>${escHtml(row.name)}</strong><ul class="ext-model-facts">${[
+        typeof row.loaded === 'boolean' && t(row.loaded ? 'cx_loaded' : 'cx_downloaded'),
+        context && `${label('context')}: ${context}`,
+        typeof row.vision === 'boolean' && `${label('vision')}: ${label(row.vision ? 'enabled' : 'disabled')}`,
+      ].filter(Boolean).map(text => `<li>${escHtml(text)}</li>`).join('')}</ul></li>`;
+    };
+    list.innerHTML = data.devices.map(device => `<section class="ext-node"><div class="ext-node-head"><h3>${escHtml(device.name)}</h3>${badge(device.status)}</div>
+      ${device.services?.length ? device.services.map(service => `<div class="ext-model-service"><div class="ext-tool"><strong>${service.kind === 'ollama' ? 'Ollama' : 'OpenAI-compatible'}</strong>${badge(service.status)}</div>
+        ${service.status === 'ready' ? `<dl class="ext-model-endpoints">${field('api', address(service.api))}${service.web ? field('web', address(service.web)) : ''}</dl>
+          ${service.models.length ? `<ul class="ext-model-list">${service.models.map(model).join('')}</ul>` : `<p class="page-hint">${escHtml(label('no_models'))}</p>`}` : ''}</div>`).join('') : ''}</section>`).join('');
+    status.textContent = `${t('extensions_sampled', {time:new Date(data.sampledAt * 1000).toLocaleString(LOCALE_TAG)})} · ${label('loopback')}`;
+  } catch (_) {
+    list.replaceChildren();
+    status.textContent = t('extensions_unavailable');
+  } finally {
+    list.setAttribute('aria-busy', 'false');
+    localModelsBusy = false;
+  }
 }
 
 let extensionSkillAgent = 'all';

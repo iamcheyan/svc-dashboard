@@ -15,7 +15,8 @@ _STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 _STATIC_CACHE = {}   # relpath -> (raw_bytes, gz_bytes, etag)
 
 _PROTECTED_GET = ("/api/pullrequests/nudge", "/api/tmux/capture", "/api/goaldetail", "/api/system-log",
-                  "/api/agentctl", "/api/agentdetail", "/api/aicleanup", "/api/th/log", "/api/th/run",                   "/api/console/devices", "/api/console/services", "/api/console/subview", "/api/console/desktop", "/api/console/metrics", "/api/console/ollama", "/api/console/updates")
+                  "/api/agentctl", "/api/agentdetail", "/api/aicleanup", "/api/th/log", "/api/th/run",                   "/api/console/devices", "/api/console/services", "/api/console/subview", "/api/console/desktop", "/api/console/metrics", "/api/console/ollama", "/api/console/updates",
+                  "/api/extensions/local-models")
 _AUTH_POST = ("/api/auth/login", "/api/auth/logout")
 
 
@@ -389,6 +390,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == '/api/extensions':
             from .extensions import public_inventory
             self._send_json(*public_inventory(include_addresses=bool(expires)), extra=[('Vary', 'Cookie')])
+        elif path == '/api/extensions/local-models':
+            from .local_models import inventory
+            self._send_json(*inventory(), extra=[('Vary', 'Cookie')])
         elif path == '/api/extensions/library':
             from .extension_library import read
             self._send_json(*read(), extra=[('Vary', 'Cookie')])
