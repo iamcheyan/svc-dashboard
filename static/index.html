@@ -352,15 +352,12 @@ try{var _tm=localStorage.getItem("svc-theme");if(_tm==="dark"||_tm==="light")doc
       {{ICO:chart:13}} <span>{{T:agent_sub_usage}}</span>
     </button>
     <button class="agent-subnav-btn" data-utab="masking" type="button">{{ICO:lock:13}} <span>{{T:masking_title}}</span></button>
+    <button class="agent-subnav-btn" data-utab="requests" type="button">{{ICO:activity:13}} <span>{{T:usage_requests_tab}}</span></button>
+    <button class="agent-subnav-btn" data-utab="sessions" type="button">{{ICO:chat:13}} <span>{{T:usage_sessions_tab}}</span></button>
+    <button class="agent-subnav-btn" data-utab="context" type="button">{{ICO:box:13}} <span>{{T:usage_context_tab}}</span></button>
   </div>
   <div id="agent-view-usage" hidden>
     <div class="mp-period-bar">
-      <div class="filters mp-period-filters" id="mp-period-filters">
-        <span class="chip active" data-mpp="today" role="button" tabindex="0">{{T:mp_period_today}}</span>
-        <span class="chip" data-mpp="7d" role="button" tabindex="0">{{T:mp_period_7d}}</span>
-        <span class="chip" data-mpp="30d" role="button" tabindex="0">{{T:mp_period_30d}}</span>
-        <span class="chip" data-mpp="all" role="button" tabindex="0">{{T:mp_period_all}}</span>
-      </div>
       <div class="mp-toolbar-right">
         <a class="mp-tool-btn mp-portal-link" id="mp-btn-open-console" href="#" target="_blank" rel="noopener" hidden>
           {{ICO:ext:12}} <span>{{T:mp_open_console}}</span>
@@ -369,6 +366,12 @@ try{var _tm=localStorage.getItem("svc-theme");if(_tm==="dark"||_tm==="light")doc
           {{ICO:lock:12}} <span id="mp-mask-label">{{T:mp_mask_toggle}}</span>
         </button>
         <div class="mp-period-fresh" id="mp-fresh-time"></div>
+      </div>
+      <div class="filters mp-period-filters" id="mp-period-filters">
+        <button type="button" class="chip active" data-mpp="today" aria-pressed="true">{{T:mp_period_today}}</button>
+        <button type="button" class="chip" data-mpp="7d" aria-pressed="false">{{T:mp_period_7d}}</button>
+        <button type="button" class="chip" data-mpp="30d" aria-pressed="false">{{T:mp_period_30d}}</button>
+        <button type="button" class="chip" data-mpp="all" aria-pressed="false">{{T:mp_period_all}}</button>
       </div>
     </div>
     <div class="agent-kpi-grid mp-kpis" id="mp-kpis"></div>

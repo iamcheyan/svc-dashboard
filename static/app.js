@@ -534,7 +534,8 @@ window.addEventListener('svc-magpie-snapshot-updated', event => {
     ensureNativeMagpie(view).catch(() => {});
   }
 });
-const USAGE_TABS = ['magpie-usage', 'usage', 'masking'];
+const NATIVE_USAGE_TABS = { 'magpie-usage': 'usage', requests: 'requests', sessions: 'sessions', context: 'context' };
+const USAGE_TABS = [...Object.keys(NATIVE_USAGE_TABS), 'usage', 'masking'];
 let curUsageTab="magpie-usage";
 let homeUsageBusy=false,homeUsageAt=0;
 let githubHeatmapAt=0,githubHeatmapBusy=false,githubHeatmapAnimated=false;
@@ -6919,7 +6920,7 @@ function mpRouteDetail(route) {
 }
 
 function nativeMagpieTheme() { return document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'); }
-function nativeMagpiePost(view,message) { view.magpieControl?.(message); }
+function nativeMagpiePost(view,message) { view?.magpieControl?.(message); }
 function staticMagpieEmpty() {
   return t("mp_snapshot_empty") || t('mp_empty');
 }
@@ -7017,7 +7018,7 @@ async function ensureNativeMagpie(view,refresh=false) {
     }
   } else snapshot = useSnapshot ? await loadStaticMagpieSnapshot(refresh) : null;
   if (useSnapshot && !snapshot) {
-    if (view==='usage') {
+    if (view==='usage' && curUsageTab === 'magpie-usage') {
       const page = machineSnapshotPage(await readMachineSnapshot());
       const data = page?.magpieUsagePeriods?.all?.ok ? page.magpieUsagePeriods.all : page?.magpieUsage;
       if (data?.ok && (data.calls || data.agents?.length || data.models?.length)) {
@@ -7051,7 +7052,7 @@ async function ensureNativeMagpie(view,refresh=false) {
   if (!component.magpieReady || (useSnapshot && component.magpieSnapshot !== snapshot)) {
     component.magpieSnapshot = snapshot;
     component.magpieMachineFallback = usingRouteFallback;
-    component.magpieReady=window.mountSvcMagpie(component,{view:routing?'routing':view,groupEditor:groups,lang:LANG,theme:nativeMagpieTheme(),snapshot,showSnapshotFlow:BOOT.static && routing}).then(()=>{nativeMagpiePost(component,{type:'svc-magpie-active',active:!!component.getClientRects().length});}).catch(error=>{component.magpieReady=null;component.textContent=t('a_fail',{e:error.message});console.error(error);});
+    component.magpieReady=window.mountSvcMagpie(component,{view:routing?'routing':view,groupEditor:groups,lang:LANG,theme:nativeMagpieTheme(),snapshot,showSnapshotFlow:BOOT.static && routing,usageTab:view==='usage'?NATIVE_USAGE_TABS[curUsageTab]:undefined}).then(()=>{nativeMagpiePost(component,{type:'svc-magpie-active',active:!!component.getClientRects().length});}).catch(error=>{component.magpieReady=null;component.textContent=t('a_fail',{e:error.message});console.error(error);});
   } else if (!useSnapshot && refresh && component.magpieReload) component.magpieReady=component.magpieReload();
   if (usingRouteFallback) snapshotPromise.then(fresh => {
     if (fresh && component.magpieSnapshot === snapshot) {
@@ -7545,7 +7546,12 @@ async function refreshMasking(force = false) {
 
 async function refreshUsagePage(force=false) {
   if(curUsageTab==="masking")return refreshMasking(force);
-  if(curUsageTab==="magpie-usage")return ensureNativeMagpie("usage",force);
+  if (Object.hasOwn(NATIVE_USAGE_TABS, curUsageTab)) {
+    const tab = curUsageTab;
+    await ensureNativeMagpie('usage', force);
+    if (curUsageTab === tab) nativeMagpiePost(nativeMagpieViews.usage, {type:'svc-magpie-usage-tab', tab:NATIVE_USAGE_TABS[tab]});
+    return;
+  }
   return refreshMagpieUsage(force);
 }
 function initUsagePage() {
@@ -7554,7 +7560,11 @@ function initUsagePage() {
   bindTrendInteraction();
   if(BOOT.static && !BOOT.magpieUsagePeriods?.[curMagpiePeriod]?.ok){
     curMagpiePeriod=["all","30d","7d","today"].find(period=>BOOT.magpieUsagePeriods?.[period]?.ok) || "today";
-    $("mp-period-filters")?.querySelectorAll("[data-mpp]").forEach(chip=>chip.classList.toggle("active",chip.dataset.mpp===curMagpiePeriod));
+    $("mp-period-filters")?.querySelectorAll("[data-mpp]").forEach(chip => {
+      const active = chip.dataset.mpp === curMagpiePeriod;
+      chip.classList.toggle('active', active);
+      chip.setAttribute('aria-pressed', String(active));
+    });
   }
   const nav=$("usage-subnav");
   const select = tab => {
@@ -7563,9 +7573,14 @@ function initUsagePage() {
       const active = button.dataset.utab === tab;
       button.classList.toggle('active', active);
       button.setAttribute('aria-pressed', String(active));
+      if (active && nav.scrollWidth > nav.clientWidth) {
+        const item = button.getBoundingClientRect(), strip = nav.getBoundingClientRect();
+        if (item.left < strip.left) nav.scrollLeft += item.left - strip.left;
+        else if (item.right > strip.right) nav.scrollLeft += item.right - strip.right;
+      }
     });
     $('agent-view-usage').hidden = tab !== 'usage';
-    $('agent-view-magpie-usage').hidden = tab !== 'magpie-usage';
+    $('agent-view-magpie-usage').hidden = !Object.hasOwn(NATIVE_USAGE_TABS, tab);
     const maskingView = $('masking-view');
     if (maskingView) maskingView.hidden = tab !== 'masking';
   };
@@ -7823,8 +7838,10 @@ function bindMagpieUsageControls() {
     mpFilters.addEventListener("click", async (e) => {
       const chip = e.target.closest(".chip");
       if (!chip || !chip.dataset.mpp) return;
-      mpFilters.querySelectorAll(".chip").forEach(c => c.classList.remove("active"));
-      chip.classList.add("active");
+      mpFilters.querySelectorAll('[data-mpp]').forEach(choice => {
+        choice.classList.toggle('active', choice === chip);
+        choice.setAttribute('aria-pressed', String(choice === chip));
+      });
       curMagpiePeriod = chip.dataset.mpp;
       await refreshMagpieUsage(true);
     });

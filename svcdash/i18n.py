@@ -8,6 +8,7 @@ LANG_KEYS = ("zh", "en", "ja")
 L10N = {
     "zh": {
         "agent_sub_magpie_usage": '用量',
+        'usage_requests_tab': '请求', 'usage_sessions_tab': '会话', 'usage_context_tab': '上下文',
         'masking_title': '脱敏',
         'masking_hint': 'Magpie 公开快照，显示汇总统计和脱敏请求摘要，不实时更新。',
         'masking_period': '统计周期', 'masking_sampled': '快照采样时间',
@@ -929,6 +930,7 @@ L10N = {
     },
     "en": {
         "agent_sub_magpie_usage": 'Usage',
+        'usage_requests_tab': 'Requests', 'usage_sessions_tab': 'Sessions', 'usage_context_tab': 'Context',
         'masking_title': 'Masking',
         'masking_hint': 'Public Magpie snapshot with statistics and masked request summaries. Not live.',
         'masking_period': 'Reporting period', 'masking_sampled': 'Snapshot sampled',
@@ -1848,6 +1850,7 @@ L10N = {
     },
     "ja": {
         "agent_sub_magpie_usage": '利用量',
+        'usage_requests_tab': 'リクエスト', 'usage_sessions_tab': 'セッション', 'usage_context_tab': 'コンテキスト',
         'masking_title': 'マスキング',
         'masking_hint': 'Magpie の公開スナップショット。集計とマスキング済みリクエストの概要を表示します。リアルタイムでは更新されません。',
         'masking_period': '集計期間', 'masking_sampled': 'スナップショットの取得日時',

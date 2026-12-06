@@ -2234,6 +2234,7 @@ a.btn-agent-top {
   overflow-wrap:anywhere;
 }
 #usage-page .mp-toolbar-right { min-width:0; }
+#usage-page .mp-period-filters { margin-inline-start:auto; justify-content:flex-end; }
 @media(max-width:600px) {
   #usage-page .mp-period-fresh { flex-basis:100%; }
 }
@@ -11852,7 +11853,7 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
 #masking-view .page-head :is(.ic, .page-hint) { color: var(--masking-muted) !important; }
 #masking-view .page-head .page-hint { margin-bottom: 0; }
 #masking-view .masking-period {
-  display: inline-flex; width: auto; padding: 0 !important; gap: 10px !important; margin: 0;
+  display: inline-flex; width: auto !important; padding: 0 !important; gap: 10px !important; margin: 0 0 0 auto;
   border: 0 !important; border-radius: 0 !important; background: transparent !important;
 }
 #masking-view .masking-period button {
