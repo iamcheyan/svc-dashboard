@@ -12041,8 +12041,16 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
 .nas-breadcrumbs { display:flex; align-items:center; gap:5px; min-width:0; margin:0 0 9px; overflow:auto; white-space:nowrap; color:var(--text-dim); font-size:12px; }
 .nas-breadcrumbs button { border:0; padding:4px 6px; border-radius:6px; background:transparent; color:var(--link-blue); cursor:pointer; font:inherit; }
 .nas-breadcrumbs button[aria-current="page"] { color:var(--text-title); font-weight:650; }
-.nas-files-list { display:grid; gap:6px; min-width:0; }
-.nas-file-row { display:flex; align-items:center; gap:9px; min-width:0; padding:9px 10px; border:1px solid var(--border-soft); border-radius:var(--card-radius); background:var(--bg-panel); }
+.nas-files-list { display:flex; gap:0; min-width:0; max-width:100%; overflow-x:auto; overscroll-behavior-inline:contain; border:1px solid var(--border-soft); border-radius:var(--card-radius); background:var(--bg-panel); }
+.nas-column { display:flex; flex:0 0 min(32vw, 360px); flex-direction:column; min-width:0; min-height:280px; border-right:1px solid var(--border-soft); }
+.nas-column:last-child { border-right:0; }
+.nas-column-title { display:flex; align-items:center; gap:7px; min-height:38px; margin:0; padding:8px 11px; border-bottom:1px solid var(--border-soft); color:var(--text-title); font-size:12px; font-weight:650; }
+.nas-column-title span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.nas-column-list { display:grid; align-content:start; gap:5px; min-width:0; padding:7px; overflow-y:auto; }
+.nas-column-empty { margin:8px 5px; color:var(--text-dim); font-size:12px; }
+.nas-file-row { display:flex; align-items:center; gap:9px; min-width:0; padding:8px 9px; border:1px solid transparent; border-radius:var(--card-radius); background:transparent; }
+.nas-file-row:hover, .nas-file-row:focus-within { border-color:var(--border-soft); background:var(--bg-elev); }
+.nas-file-row.is-selected { border-color:color-mix(in srgb, var(--accent) 45%, var(--border-soft)); background:color-mix(in srgb, var(--accent) 16%, var(--bg-elev)); }
 .nas-file-main { display:flex; align-items:center; gap:10px; min-width:0; flex:1 1 auto; padding:0; border:0; background:none; color:inherit; text-align:start; cursor:pointer; }
 .nas-file-icon { flex:none; color:var(--accent); }
 .nas-file-name { display:grid; min-width:0; gap:3px; }
@@ -12057,6 +12065,7 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
   .nas-toolbar { display:grid; }
   .nas-actions { justify-content:flex-start; }
   .nas-actions .btn { flex:1 1 auto; }
+  .nas-column { flex-basis:min(84vw, 330px); }
   .nas-file-row { align-items:flex-start; }
   .nas-file-actions { padding-top:1px; }
 }
