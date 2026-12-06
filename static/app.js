@@ -7036,14 +7036,16 @@ async function ensureNativeMagpie(view,refresh=false) {
     nativeMagpieViews[view]=component;
     if (view === 'usage') {
       const freshness=document.createElement('p');freshness.className='magpie-snapshot-freshness';freshness.id='magpie-native-freshness';
-      freshness.setAttribute('role','note');sampledInfoText(freshness, magpieSnapshotFreshnessText());
+      freshness.setAttribute('role','note');
       host.replaceChildren(freshness,component);
     } else host.replaceChildren(component);
     new IntersectionObserver(entries=>{for(const entry of entries)nativeMagpiePost(component,{type:'svc-magpie-active',active:entry.isIntersecting});}).observe(component);
   }
   if (view === 'usage') {
     const freshness=host.querySelector('#magpie-native-freshness');
-    sampledInfoText(freshness, magpieSnapshotFreshnessText());
+    const text=magpieSnapshotFreshnessText();
+    freshness.textContent=text;
+    freshness.hidden=!text;
   }
   if (!component.magpieReady || (useSnapshot && component.magpieSnapshot !== snapshot)) {
     component.magpieSnapshot = snapshot;

@@ -466,6 +466,8 @@ with patch('svcdash.render.tools_conf', return_value={}), patch('svcdash.render.
       const nativeFresh = await evaluate(`document.querySelector('#magpie-native-freshness')?.textContent`);
       assert.match(nativeFresh, /Snapshot generated/);
       assert.match(nativeFresh, /Magpie cache write time:/);
+      assert.equal(await evaluate(`document.querySelector('#magpie-native-freshness').childElementCount`), 0);
+      assert.equal(await evaluate(`getComputedStyle(document.querySelector('#magpie-native-usage').shadowRoot.querySelector('.svc-static-note')).display`), 'none');
       await evaluate(`(async()=>{fx.magpiePayload={ok:true,generated_at:fx.magpiePayload.generated_at+1,snapshot:fx.magpiePayload.snapshot}; await loadStaticMagpieSnapshot(true); await ensureNativeMagpie('usage',true)})()`);
       assert.match(await evaluate(`document.querySelector('#magpie-native-freshness').textContent`), /Magpie cache write time: unknown/);
       await evaluate(`(async()=>{fx.magpiePayload={...fx.magpiePayload, generated_at:fx.magpiePayload.generated_at+1, source_cache_saved_at:fx.magpiePayload.generated_at-36000}; await loadStaticMagpieSnapshot(true); await ensureNativeMagpie('usage',true)})()`);
