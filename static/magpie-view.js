@@ -40,7 +40,18 @@
   const runtimeCSS=`
     :host { display:block; min-width:0; color:var(--text-title); font-family:inherit; }
     :host .mp-native-body input[type="search"] { display:none !important; }
-    :host(#magpie-native-usage) .svc-static-note { display:none; }
+    :host(#magpie-native-usage) .svc-static-note,
+    :host(#magpie-native-usage) .usage-head > :is(#usageTab,#period,#sessRange,#ctxRange,.grow) { display:none !important; }
+    :host(#magpie-native-usage) .usage-head { height:auto; min-height:34px; flex-wrap:wrap; }
+    :host(#magpie-native-usage) .usage-head > .usage-cost { order:0; margin-left:0; }
+    :host(#magpie-native-usage) .usage-head > .usage-refresh { order:1; margin-right:0; }
+    :host(#magpie-native-usage) #usageRangeMenu:not([hidden]) {
+      display:inline-flex; order:2; margin-left:auto; padding-inline:8px;
+      font-size:13px; border:1px solid var(--svc-line); background:var(--svc-card);
+    }
+    @media (max-width:768px) {
+      :host(#magpie-native-usage) #usageRangeMenu:not([hidden]) { min-height:44px; }
+    }
     .mp-native-html { --bg:var(--svc-bg); --card:var(--svc-card); --card-2:var(--svc-hover); --fg:var(--svc-fg); --fg-2:var(--svc-text); --muted:var(--svc-muted); --faint:var(--svc-muted); --line:var(--svc-line); --line-2:var(--svc-line); --accent:var(--svc-accent); --font:var(--svc-font); --font-choice:var(--svc-font); --font-ui:var(--svc-font); color:var(--fg); font:13px/1.5 var(--svc-font); height:auto; min-width:0; }
     .mp-native-body { display:block !important; height:auto !important; min-height:0 !important; min-width:0 !important; width:100%; margin:0 !important; padding:0 !important; overflow:visible !important; background:transparent !important; font-family:var(--svc-font) !important; }
     .mp-native-body > .view { position:relative !important; inset:auto !important; width:100%; height:auto !important; min-height:0 !important; max-height:none !important; overflow:visible !important; margin:0 !important; padding:0 !important; }
@@ -225,7 +236,7 @@
     const eventWindow=new EventTarget();
     const own={SVC_MAGPIE_SNAPSHOT:options.snapshot || null};
     const url=new URL('index.html',base);url.searchParams.set('view',options.view);url.searchParams.set('locale',options.lang);url.searchParams.set('theme',options.theme);
-    if(options.view==='usage')url.searchParams.set('tab','usage');
+    if(options.view==='usage')url.searchParams.set('tab',options.usageTab || 'usage');
     if(options.groupEditor)url.searchParams.set('groupEditor','1');
     const locationProxy=new Proxy(url,{get(target,key){if(key==='reload')return ()=>host.magpieReload();const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;},set(target,key,value){return Reflect.set(target,key,value,target);}});
     const attrs=(element,property)=>{
@@ -272,8 +283,16 @@
       Image:function(...args){return attrs(new window.Image(...args),'src');},
       queueMicrotask:window.queueMicrotask.bind(window),scrollTo:window.scrollTo.bind(window),scrollBy:window.scrollBy.bind(window),
       getComputedStyle:window.getComputedStyle.bind(window),matchMedia:window.matchMedia.bind(window),getSelection:window.getSelection.bind(window),
-      addEventListener(type,fn,opt){eventWindow.addEventListener(type,fn,opt);if(!['message','load'].includes(type)){const relay=()=>eventWindow.dispatchEvent(new Event(type));window.addEventListener(type,relay,opt);listeners.push(()=>window.removeEventListener(type,relay,opt));}},
-      removeEventListener:(...args)=>eventWindow.removeEventListener(...args),dispatchEvent:e=>eventWindow.dispatchEvent(e),
+      addEventListener(type,fn,opt){
+        // Native click handlers inspect the clicked node (including inside menus).
+        // The window relay loses that target, so listen inside the component.
+        if(type==='click'){
+          root.addEventListener(type,fn,opt);listeners.push(()=>root.removeEventListener(type,fn,opt));return;
+        }
+        eventWindow.addEventListener(type,fn,opt);
+        if(!['message','load'].includes(type)){const relay=()=>eventWindow.dispatchEvent(new Event(type));window.addEventListener(type,relay,opt);listeners.push(()=>window.removeEventListener(type,relay,opt));}
+      },
+      removeEventListener(type,...args){(type==='click'?root:eventWindow).removeEventListener(type,...args);},dispatchEvent:e=>eventWindow.dispatchEvent(e),
       setTimeout(fn,ms,...args){const id=window.setTimeout(()=>{timers.delete(id);if(!disposed)fn(...args);},ms);timers.add(id);return id;},clearTimeout(id){timers.delete(id);window.clearTimeout(id);},
       setInterval(fn,ms,...args){const id=window.setInterval(()=>{if(!disposed)fn(...args);},ms);intervals.add(id);return id;},clearInterval(id){intervals.delete(id);window.clearInterval(id);},
       requestAnimationFrame(fn){const id=window.requestAnimationFrame(time=>{rafs.delete(id);if(!disposed)fn(time);});rafs.add(id);return id;},cancelAnimationFrame(id){rafs.delete(id);window.cancelAnimationFrame(id);},
@@ -282,6 +301,13 @@
     document.addEventListener('visibilitychange',visible);listeners.push(()=>document.removeEventListener('visibilitychange',visible));
     host.magpieControl=message=>{
       if(message.type==='svc-magpie-theme'){options.theme=message.theme;html.dataset.theme=message.theme;tokens(host);}
+      if(options.view==='usage' && message.type==='svc-magpie-usage-tab'){
+        const tab=root.getElementById('usageTab')?.querySelector(`button[data-seg="${CSS.escape(message.tab)}"]`);
+        if(tab && !tab.classList.contains('on')){
+          own.closeProtoMenu?.();
+          tab.click();
+        }
+      }
       eventWindow.dispatchEvent(new MessageEvent('message',{origin:location.origin,source:window,data:message}));
     };
     host.magpieDispose=()=>{disposed=true;requests.forEach(controller=>controller.abort());timers.forEach(clearTimeout);intervals.forEach(clearInterval);rafs.forEach(cancelAnimationFrame);listeners.forEach(off=>off());};
