@@ -55,8 +55,19 @@ class NasFilesTest(unittest.TestCase):
         self.assertEqual(nas_files.download(trash_name, trash=True)[0], 200)
         self.assertEqual(nas_files.action({'action': 'empty_trash'})[0], 400)
         status, payload = nas_files.action({'action': 'empty_trash', 'confirm': True})
-        self.assertEqual(status, 200)
-        self.assertEqual(payload['removed'], 1)
+        self.assertIn(status, (200, 202))
+        if status == 202:
+            self.assertEqual(payload['state'], 'running')
+            for _ in range(50):
+                cleanup = nas_files.cleanup_status()[1]['cleanup']
+                if cleanup and cleanup['state'] != 'running':
+                    break
+                import time
+                time.sleep(0.01)
+            self.assertEqual(cleanup['state'], 'done')
+            self.assertEqual(cleanup['removed'], 1)
+        else:
+            self.assertEqual(payload['removed'], 1)
         self.assertEqual(nas_files.trash_listing('')[1]['entries'], [])
 
     def test_trash_paths_cannot_be_used_as_normal_paths(self):

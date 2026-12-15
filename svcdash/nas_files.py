@@ -12,6 +12,37 @@ ROOT = Path(os.environ.get("SVC_NAS_ROOT", "/data/NAS")).resolve()
 TRASH_NAME = "._svc_trash"
 MAX_ENTRIES = 1000
 _lock = threading.RLock()
+_cleanup_state = {"state": "idle", "jobId": None, "total": 0, "removed": 0, "failed": 0, "error": None}
+
+
+def _cleanup_payload():
+    with _lock:
+        if _cleanup_state["state"] == "idle":
+            return None
+        return dict(_cleanup_state)
+
+
+def _run_trash_cleanup(job_id, children):
+    removed = failed = 0
+    error = None
+    for child in children:
+        try:
+            if child.is_symlink() or not child.is_dir():
+                child.unlink()
+            else:
+                shutil.rmtree(child)
+            removed += 1
+        except FileNotFoundError:
+            removed += 1
+        except Exception as exc:
+            failed += 1
+            error = type(exc).__name__
+        with _lock:
+            if _cleanup_state.get("jobId") == job_id:
+                _cleanup_state.update(removed=removed, failed=failed, error=error)
+    with _lock:
+        if _cleanup_state.get("jobId") == job_id:
+            _cleanup_state.update(state="failed" if failed else "done", error=error)
 
 
 def _mounted_root():
@@ -215,18 +246,20 @@ def action(body):
             elif operation == "empty_trash":
                 if body.get("confirm") is not True:
                     return 400, {"ok": False, "code": "confirmation_required"}
+                if _cleanup_state["state"] == "running":
+                    return 409, {"ok": False, "code": "cleanup_in_progress", "cleanup": _cleanup_payload()}
                 trash = _trash_dir()
-                removed = 0
+                children = []
                 if trash is not None:
                     with os.scandir(trash) as iterator:
-                        for item in iterator:
-                            child = Path(item.path)
-                            if item.is_symlink() or not item.is_dir(follow_symlinks=False):
-                                child.unlink()
-                            else:
-                                shutil.rmtree(child)
-                            removed += 1
-                result["removed"] = removed
+                        children = [Path(item.path) for item in iterator]
+                if not children:
+                    result["removed"] = 0
+                else:
+                    job_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+                    _cleanup_state.update(state="running", jobId=job_id, total=len(children), removed=0, failed=0, error=None)
+                    threading.Thread(target=_run_trash_cleanup, args=(job_id, children), daemon=True, name="nas-trash-cleanup").start()
+                    return 202, {"ok": True, "state": "running", "cleanup": _cleanup_payload()}
             elif operation == "trash":
                 source = _target(body.get("path", ""), allow_root=False)
                 if source.name == TRASH_NAME or TRASH_NAME in source.relative_to(ROOT).parts:
@@ -250,6 +283,10 @@ def action(body):
         return 409, {"ok": False, "code": "already_exists"}
     except (OSError, ValueError):
         return 503, {"ok": False, "code": "nas_unavailable"}
+
+
+def cleanup_status():
+    return 200, {"ok": True, "cleanup": _cleanup_payload()}
 
 
 def upload(relative, name, stream, length):

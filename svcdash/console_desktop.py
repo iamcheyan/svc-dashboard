@@ -22,7 +22,7 @@ def preview():
             return _cached[1]
         try:
             # Fixed loopback service for the existing :10 desktop, never a client-supplied target.
-            with socket.create_connection(('127.0.0.1', 5910), timeout=1) as vnc:
+            with socket.create_connection(('127.0.0.1', 5900), timeout=1) as vnc:
                 greeting = vnc.makefile('rb').readline(12)
                 if not greeting.startswith(b'RFB '):
                     raise ValueError('Not a VNC listener')
@@ -39,6 +39,22 @@ def preview():
         return image
     finally:
         _lock.release()
+
+
+def blurred_preview():
+    """Discard desktop detail server-side before returning any preview bytes."""
+    image = preview()
+    if not image:
+        return None
+    try:
+        result = subprocess.run(['/usr/bin/convert', 'jpeg:-', '-auto-orient', '-strip',
+                                 '-resize', '16x9!', '-filter', 'point', '-resize', '640x360!',
+                                 '-blur', '0x12', '-quality', '65', 'jpeg:-'],
+                                input=image, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                timeout=4, check=True).stdout
+        return result if result.startswith(b'\xff\xd8') and len(result) <= 512000 else None
+    except (OSError, subprocess.SubprocessError):
+        return None
 
 
 def novnc_url():
