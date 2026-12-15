@@ -15,7 +15,7 @@ _STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 _STATIC_CACHE = {}   # relpath -> (raw_bytes, gz_bytes, etag)
 
 _PROTECTED_GET = ("/api/pullrequests/nudge", "/api/tmux/capture", "/api/goaldetail", "/api/system-log",
-                  "/api/agentctl", "/api/agentdetail", "/api/aicleanup", "/api/th/log", "/api/th/run",                   "/api/console/devices", "/api/console/services", "/api/console/subview", "/api/console/desktop", "/api/console/metrics", "/api/console/ollama", "/api/console/updates",
+                  "/api/agentctl", "/api/agentdetail", "/api/aicleanup", "/api/th/log", "/api/th/run",                   "/api/console/devices", "/api/console/home-desktop", "/api/console/services", "/api/console/subview", "/api/console/desktop", "/api/console/metrics", "/api/console/ollama", "/api/console/updates",
                   "/api/extensions/local-models", "/api/nas/files", "/api/nas/trash", "/api/nas/trash/status", "/api/nas/download")
 _AUTH_POST = ("/api/auth/login", "/api/auth/logout")
 
@@ -435,6 +435,20 @@ class Handler(BaseHTTPRequestHandler):
             from . import console_devices
             status, payload = console_devices.inventory()
             self._send_json(status, payload)
+        elif path == "/api/console/home-desktop":
+            from . import console_desktop, console_devices
+            status, inventory = console_devices.inventory()
+            local = next((d for d in inventory.get('devices', []) if d.get('local')), {}) if status == 200 else {}
+            dns = local.get('dns', '')
+            if not re.fullmatch(r'[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.ts\.net', dns):
+                self._send_json(503, {'ok': False, 'code': 'desktop_unavailable'})
+                return
+            image = console_desktop.blurred_preview()
+            if image is None:
+                self._send_json(503, {'ok': False, 'code': 'desktop_unavailable'})
+                return
+            self._finish(200, 'image/jpeg', image, cache='no-store', extra=[
+                ('X-Tailremote-URL', 'https://' + dns + ':7443/'), ('X-Content-Type-Options', 'nosniff')])
         elif path == "/api/console/desktop":
             from . import console_desktop, console_devices
             identity = (parse_qs(urlparse(self.path).query).get('device') or [None])[0]

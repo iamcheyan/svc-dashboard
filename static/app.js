@@ -11058,6 +11058,42 @@ function bindGithubYearPills() {
   });
 }
 
+// Home desktop preview is private; the public shell never contacts this endpoint.
+(() => {
+  const button = $('hp-remote-open'), status = $('hp-remote-status'), image = $('hp-remote-image');
+  const dialog = $('hp-remote-dialog'), frame = $('hp-remote-frame'), link = $('hp-remote-window');
+  if (!button || !status || !image || !dialog || !frame || !link) return;
+  if (BOOT.static) { button.addEventListener('click', () => { status.hidden = false; status.textContent = t('hp_remote_static'); }); return; }
+  let remoteUrl = '', imageUrl = '', loading = false;
+  async function loadPreview() {
+    if (loading) return false;
+    loading = true;
+    try {
+      const response = await fetch('/api/console/home-desktop', withSessionOptions({cache:'no-store'}));
+      if (!response.ok || !response.headers.get('content-type')?.startsWith('image/jpeg')) throw Error();
+      const url = new URL(response.headers.get('X-Tailremote-URL'));
+      if (url.protocol !== 'https:' || url.port !== '7443' || !url.hostname.endsWith('.ts.net')) throw Error();
+      const blob = await response.blob();
+      if (imageUrl) URL.revokeObjectURL(imageUrl);
+      imageUrl = URL.createObjectURL(blob); image.src = imageUrl; image.hidden = false;
+      status.hidden = true; remoteUrl = url.href; link.href = remoteUrl;
+      return true;
+    } catch (_) { status.hidden = false; status.textContent = t('hp_remote_failed'); return false; }
+    finally { loading = false; }
+  }
+  button.addEventListener('click', async () => {
+    try {
+      if (!authState.authenticated) await requestAuth('login');
+      if (!remoteUrl && !await loadPreview()) return;
+      frame.src = remoteUrl; dialog.showModal();
+    } catch (_) { status.hidden = false; status.textContent = t('hp_remote_failed'); }
+  });
+  $('hp-remote-close')?.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => { frame.removeAttribute('src'); button.focus(); });
+  requestAuth('session').then(state => { if (state.authenticated) loadPreview(); }).catch(() => {});
+  setInterval(() => { if (!document.hidden && authState.authenticated) loadPreview(); }, 15000);
+})();
+
 // 启动时把所有原生 select 替换为自绘下拉；旧 .select-model 保持隐藏数据源。
 document.querySelectorAll("select").forEach(sel => {
   if (!sel.classList.contains("select-model")) svcSelect(sel, sel.classList.contains("tmux-sheet-select"));

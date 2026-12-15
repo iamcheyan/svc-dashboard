@@ -12067,3 +12067,14 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
   .nas-file-row { align-items:flex-start; }
   .nas-file-actions { padding-top:1px; }
 }
+
+/* Home remote desktop preview and dialog. */
+.hp-remote-preview { display:grid; place-items:center; aspect-ratio:16 / 9; overflow:hidden; border-radius:10px; background:var(--bg-elev); margin-bottom:10px; }
+.hp-remote-preview img { width:100%; height:100%; object-fit:cover; }
+.hp-remote-preview span { padding:16px; text-align:center; color:var(--app-muted); font-size:12px; }
+.hp-remote-dialog { width:min(1200px, 96vw); max-width:96vw; height:min(820px, 92dvh); max-height:92dvh; padding:16px; border:1px solid var(--app-line); border-radius:14px; background:var(--bg-panel); color:var(--app-ink); }
+.hp-remote-dialog::backdrop { background:rgba(0,0,0,.65); }
+.hp-remote-dialog[open] { display:flex; flex-direction:column; gap:8px; }
+.hp-remote-dialog-head { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.hp-remote-dialog-head h2 { flex:1; min-width:140px; font-size:16px; }
+.hp-remote-dialog iframe { width:100%; flex:1; min-height:0; border:0; background:#111; }
