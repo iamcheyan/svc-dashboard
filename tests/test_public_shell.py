@@ -10,6 +10,18 @@ from unittest.mock import patch
 
 
 class PublicShellTest(unittest.TestCase):
+    def test_public_shell_marks_readonly_before_language_redirect_script(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
+                'GITHUB_REPOSITORY': 'example-owner/svc-dashboard',
+                'SVC_PUBLIC_DOMAIN': 'svc.example.invalid'}):
+            build(tmp)
+            for html in Path(tmp).glob('index*.html'):
+                text = html.read_text(encoding='utf-8')
+                marker = text.index('<html lang=')
+                redirect = text.index('document.documentElement.classList.contains("is-readonly")')
+                self.assertIn('class="is-readonly"', text[marker:text.index('>', marker)])
+                self.assertLess(marker, redirect)
+
     def test_shell_boot_has_only_static_template_and_snapshot_locations(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
                 'GITHUB_REPOSITORY': 'example-owner/svc-dashboard',
