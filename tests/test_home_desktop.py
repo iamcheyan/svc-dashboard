@@ -9,6 +9,19 @@ class HomeDesktopTests(unittest.TestCase):
     def test_home_route_requires_existing_session(self):
         self.assertIn('/api/console/home-desktop', handler._PROTECTED_GET)
 
+    def test_pve_preview_captures_fixed_tailremote_display(self):
+        jpeg = b'\xff\xd8test'
+        with patch.object(console_desktop.socket, 'gethostname', return_value='pve'), \
+             patch.object(console_desktop, '_cached', (0, None)), \
+             patch.object(console_desktop.os, 'geteuid', return_value=1000), \
+             patch.object(console_desktop.subprocess, 'run') as run:
+            run.return_value.stdout = jpeg
+            self.assertEqual(console_desktop.preview(), jpeg)
+            argv = run.call_args.args[0]
+            self.assertIn('DISPLAY=:10', argv)
+            self.assertIn('/usr/bin/scrot', argv)
+            self.assertIn('/dev/stdout', argv)
+
     def test_preview_is_downsampled_and_stripped(self):
         source = subprocess.run(['/usr/bin/convert', '-size', '640x360', 'pattern:checkerboard',
                                  '-set', 'comment', 'private metadata', 'jpeg:-'],
