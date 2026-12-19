@@ -352,19 +352,21 @@ class RepoCacheTest(unittest.TestCase):
 
 
 class ChartExportTest(unittest.TestCase):
-    def test_captures_a_fresh_one_second_recording_and_retains_it_on_failure(self):
+    def test_captures_contiguous_recording_and_retains_it_on_failure(self):
         with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {'SVC_DASHBOARD_STATIC_STATE': root}):
             path = Path(root) / 'chart.json'
-            path.write_text(json.dumps([{'t': 1, 'cpu': 2}]))
-            readings = [{'cpu_usage': None}, {'cpu_usage': 9, 'loadavg': [0.2], 'mem': {'percent': 10, 'swap_percent': 1}}]
-            with patch.object(export.sysinfo, 'sys_chart_info', side_effect=readings), \
-                 patch.object(export.time, 'time', return_value=100), patch.object(export.time, 'sleep') as sleep:
+            previous = [{'t': 1, 'cpu': 2}]
+            path.write_text(json.dumps(previous))
+            sample = {'cpu_usage': 9, 'loadavg': [0.2], 'mem': {'percent': 10, 'swap_percent': 1}}
+            with patch.object(export.sysinfo, 'sys_chart_info', side_effect=[{'cpu_usage': None}] + [sample] * 32), \
+                 patch.object(export.time, 'time', side_effect=range(100, 132)), patch.object(export.time, 'sleep') as sleep:
                 history = export._machine_chart_history()
-            self.assertEqual(sleep.call_count, 1)
-            self.assertEqual(history[0], {'t': 1, 'cpu': 2})
-            self.assertEqual(history[-1]['cpu'], 9)
-            self.assertEqual(history[-1]['t'], 100000)
+            self.assertEqual(sleep.call_count, 32)
+            self.assertEqual(len(history), 32)
+            self.assertEqual([p['t'] for p in history], list(range(100000, 132000, 1000)))
+            self.assertTrue(all(p['cpu'] == 9 for p in history))
             self.assertEqual(json.loads(path.read_text()), history)
-            with patch.object(export.sysinfo, 'sys_chart_info', return_value={'cpu_usage': None}), \
+            with patch.object(export.sysinfo, 'sys_chart_info', side_effect=[sample, {'cpu_usage': None}]), \
                  patch.object(export.time, 'sleep'):
                 self.assertEqual(export._machine_chart_history(), history)
+            self.assertEqual(json.loads(path.read_text()), history)

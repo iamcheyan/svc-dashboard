@@ -275,44 +275,45 @@ def _collect_pve_snapshot(now):
     return clean_vms, clean_details
 
 
-def _machine_chart_history(limit=48):
-    """Capture a contiguous run of real one-second samples for public replay."""
+def _machine_chart_history(limit=32):
+    """Record a short, real one-second burst during the existing publish job.
+
+    Keep the last complete recording on failure; never join samples separated by
+    a half-hour publish interval or fill gaps with invented points.
+    """
     state_dir = os.environ.get(
         "SVC_DASHBOARD_STATIC_STATE",
         os.path.expanduser("~/.cache/svc-dashboard-static"),
     )
     state_path = os.path.join(state_dir, "chart.json")
-    history = []
+    previous = []
     try:
         with open(state_path, encoding="utf-8") as fp:
-            history = json.load(fp)
-        if not isinstance(history, list):
-            history = []
+            previous = json.load(fp)
+        if not isinstance(previous, list):
+            previous = []
     except (OSError, ValueError):
         pass
 
-    # Append one real sample. The previous publish already holds the series;
-    # sleeping through `limit` seconds pinned this oneshot for most of a minute.
-    sample = None
-    for attempt in range(2):
-        try:
-            sample = sysinfo.sys_chart_info()
-        except Exception:
-            sample = None
-        if sample and sample.get("cpu_usage") is not None:
-            break
-        if attempt == 0:
+    history = []
+    # The first reading establishes the CPU counter baseline. Each subsequent
+    # point is a measured delta, not a duplicate or interpolated value.
+    try:
+        sysinfo.sys_chart_info()
+        for _ in range(limit):
             time.sleep(1)
-    if sample and sample.get("cpu_usage") is not None:
-        mem = sample.get("mem") or {}
-        history.append({
-            "t": int(time.time() * 1000), "load": (sample.get("loadavg") or [None])[0],
-            "cpu": sample["cpu_usage"], "mem": mem.get("percent"),
-            "swap": mem.get("swap_percent"),
-        })
-    history = [row for row in history if isinstance(row, dict)][-limit:]
+            sample = sysinfo.sys_chart_info()
+            if not sample or sample.get("cpu_usage") is None:
+                return previous
+            mem = sample.get("mem") or {}
+            history.append({
+                "t": int(time.time() * 1000), "load": (sample.get("loadavg") or [None])[0],
+                "cpu": sample["cpu_usage"], "mem": mem.get("percent"),
+                "swap": mem.get("swap_percent"),
+            })
+    except Exception:
+        return previous
 
-    # Write back
     try:
         os.makedirs(state_dir, exist_ok=True)
         tmp = state_path + ".tmp"
@@ -366,6 +367,7 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
         native_magpie_job = None
     masking_job = _start_bounded_call(__import__('svcdash.masking_snapshot', fromlist=['collect']).collect)
     extension_job = _start_bounded_call(extension_snapshot.collect)
+    chart_job = _start_bounded_call(_machine_chart_history)
     try:
         sysdata = sysinfo.sys_info()
     except Exception:
@@ -379,7 +381,6 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
     _snapshot_progress("system and service collection")
     if sysdata is None:
         sysdata = {"cpu_usage": None}
-    chart_job = _start_bounded_call(_machine_chart_history)
     try:
         g_list = goals.scan_goals()
         g_completed = goals.parse_completed_goals(limit=60)
