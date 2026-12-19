@@ -338,12 +338,12 @@ const getMagpieUrl = () => {
                (typeof TS_HOST !== "undefined" && location.hostname === TS_HOST) ||
                location.hostname.startsWith("100.");
   if (isTs) {
-    return "https://debian.tailb4776a.ts.net:8443/";
+    return "https://pve.tailb4776a.ts.net:8446/";
   }
   if (location.hostname === "127.0.0.1" || location.hostname === "localhost") {
     return "http://127.0.0.1:3426/";
   }
-  return "https://debian.tailb4776a.ts.net:8443/";
+  return "https://pve.tailb4776a.ts.net:8446/";
 };
 const T = BOOT.t;
 const t = (k, p) => { let s = T[k] ?? k; if (p !== undefined) { for (const [a, b] of Object.entries(p)) s = s.split("{" + a + "}").join(b); } return s; };
