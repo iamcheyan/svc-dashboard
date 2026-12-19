@@ -41,6 +41,7 @@ def build(output_dir, cname=None):
     version = hashlib.sha256(assets).hexdigest()[:12]
     for lang in LANG_KEYS:
         html = _render_shell_core("127.0.0.1", [], time.time(), lang, None, public_only=True)
+        html = re.sub(r'<html lang="([^"]+)"', r'<html lang="\1" class="is-readonly"', html, count=1)
         html = re.sub(r'(app\.css\?v=)[^"\']+', r'\g<1>' + version, html)
         html = re.sub(r'(app\.js\?v=)[^"\']+', r'\g<1>' + version, html)
         html = re.sub(r'(magpie-view\.js\?v=)[^"\']+', r'\g<1>' + version, html)

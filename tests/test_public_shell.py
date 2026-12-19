@@ -10,6 +10,18 @@ from unittest.mock import patch
 
 
 class PublicShellTest(unittest.TestCase):
+    def test_public_shell_marks_readonly_before_language_redirect_script(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
+                'GITHUB_REPOSITORY': 'example-owner/svc-dashboard',
+                'SVC_PUBLIC_DOMAIN': 'svc.example.invalid'}):
+            build(tmp)
+            for html in Path(tmp).glob('index*.html'):
+                text = html.read_text(encoding='utf-8')
+                marker = text.index('<html lang=')
+                redirect = text.index('document.documentElement.classList.contains("is-readonly")')
+                self.assertIn('class="is-readonly"', text[marker:text.index('>', marker)])
+                self.assertLess(marker, redirect)
+
     def test_shell_boot_has_only_static_template_and_snapshot_locations(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
                 'GITHUB_REPOSITORY': 'example-owner/svc-dashboard',
@@ -22,6 +34,7 @@ class PublicShellTest(unittest.TestCase):
                 text = html.read_text(encoding='utf-8')
                 match = re.search(r'window\.__BOOT__=(.*?);</script>', text)
                 self.assertIsNotNone(match)
+                self.assertRegex(text, r'<html lang="(?:zh|en|ja)" class="is-readonly">')
                 boot = json.loads(match.group(1))
                 self.assertEqual(set(boot), allowed)
                 self.assertTrue(boot['static'] and boot['readonly'] and not boot['publicOnly'] and boot['auto'] == 0)
@@ -32,8 +45,8 @@ class PublicShellTest(unittest.TestCase):
                 self.assertNotIn('Mikata', text)
                 self.assertIn(boot['t']['brand_name'], text)
                 self.assertNotIn('magpie-chip', text)
-                self.assertIn('<code id="magpie-codex-url">https://••••••:8443/v1</code>', text)
-                self.assertIn('<code id="magpie-claude-url">https://••••••:8443</code>', text)
+                self.assertIn('<code id="magpie-codex-url"><span class="magpie-connection-prefix">https://</span><span class="magpie-connection-host">••••••</span><span class="magpie-connection-suffix">:8443/v1</span></code>', text)
+                self.assertIn('<code id="magpie-claude-url"><span class="magpie-connection-prefix">https://</span><span class="magpie-connection-host">••••••</span><span class="magpie-connection-suffix">:8443</span></code>', text)
                 self.assertIn('id="magpie-codex-copy" type="button" data-copy=""', text)
                 self.assertIn('id="magpie-claude-copy" type="button" data-copy=""', text)
                 self.assertIn(f'aria-label="{boot["t"]["mp_connection_copy_codex"]}"', text)

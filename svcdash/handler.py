@@ -443,7 +443,7 @@ class Handler(BaseHTTPRequestHandler):
             if not re.fullmatch(r'[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.ts\.net', dns):
                 self._send_json(503, {'ok': False, 'code': 'desktop_unavailable'})
                 return
-            image = console_desktop.blurred_preview()
+            image = console_desktop.preview()
             if image is None:
                 self._send_json(503, {'ok': False, 'code': 'desktop_unavailable'})
                 return
