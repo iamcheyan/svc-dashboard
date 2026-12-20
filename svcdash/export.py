@@ -365,6 +365,8 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
         native_magpie_job = None if reused_magpie else _start_native_magpie_process()
     except Exception:
         native_magpie_job = None
+    from svcdash import home_magpie
+    home_usage_job = _start_bounded_call(home_magpie.collect)
     masking_job = _start_bounded_call(__import__('svcdash.masking_snapshot', fromlist=['collect']).collect)
     extension_job = _start_bounded_call(extension_snapshot.collect)
     chart_job = _start_bounded_call(_machine_chart_history)
@@ -512,6 +514,10 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
     native_trace = (native_magpie or {}).get("trace")
     from .magpie_update import status as magpie_update_status
     update_status = magpie_update_status()
+    try:
+        home_magpie_today = _wait_bounded_call(home_usage_job, 1)
+    except Exception:
+        home_magpie_today = {"ok": False}
     machine_pages = {}
     repo_identity_markers = _local_git_identity_markers()
     for lang in LANG_KEYS:
@@ -589,6 +595,7 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
             "apiData": api_data,
             "sysData": clean_sysdata,
             "machinesData": machines.public_data(machines_data),
+            "homeMagpieToday": home_magpie_today,
             "goalsData": public_goals,
             "reposData": _mask_local_identities(
                 deep_sanitize(repos_data, mask_ips=True, mask_paths=True),
