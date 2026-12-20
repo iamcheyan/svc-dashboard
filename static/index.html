@@ -75,9 +75,23 @@ try{var _tm=localStorage.getItem("svc-theme");if(_tm==="dark"||_tm==="light")doc
     <div class="gpanel hp-side-card" id="chart-wrap">
       <div class="page-head chart-heading">
         <h2 class="title-with-icon">{{ICO:activity:16}} <span>{{T:chart_title}}</span></h2>
-        <span class="ghint" id="chart-win"></span>
+        <div class="chart-filters" role="group" aria-label="{{T:chart_host}}">
+          <button type="button" data-chart-host="all" aria-pressed="true">{{T:chart_all}}</button>
+          <button type="button" data-chart-host="pve" aria-pressed="false">PVE</button>
+          <button type="button" data-chart-host="grok-bot" aria-pressed="false">grok-bot</button>
+        </div>
       </div>
+      <span class="ghint" id="chart-win"></span>
+      <div class="chart-filters" id="chart-ranges" role="group" aria-label="{{T:chart_range}}">
+        <span>{{T:chart_remote}}:</span>
+        <button type="button" data-chart-range="12" aria-pressed="true">12h</button>
+        <button type="button" data-chart-range="168" aria-pressed="false">7d</button>
+        <button type="button" data-chart-range="720" aria-pressed="false">30d</button>
+      </div>
+      <p class="ghint">{{T:chart_scales}}</p>
+      <div class="chart-key"><span><i></i> PVE</span><span><i class="remote"></i> grok-bot</span><span class="chart-cpu">CPU</span><span class="chart-load">{{T:sys_load}}</span><span class="chart-mem">{{T:sys_mem}}</span><span class="chart-swap">Swap</span></div>
       <canvas id="chart" height="130" aria-label="{{T:chart_title}}"></canvas>
+      <div id="chart-times" class="ghint"></div>
       <div id="chart-tip" class="chart-hover-tip" role="tooltip" hidden></div>
       <div id="chart-empty">{{T:chart_empty}}</div>
     </div>
