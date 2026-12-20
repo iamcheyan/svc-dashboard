@@ -286,7 +286,7 @@ class MachineExportTest(unittest.TestCase):
         self.assertTrue(result['ok'])
         self.assertIsInstance(result['generated_at'], int)
         self.assertEqual(set(result['pages']), {'zh', 'en', 'ja'})
-        self.assertEqual(set(result), {'ok', 'generated_at', 'pages', 'chartData', 'grokChartData', 'extensionCatalog'})
+        self.assertEqual(set(result), {'ok', 'generated_at', 'pages', 'chartData', 'grokChartData', 'pveChartData', 'extensionCatalog'})
         catalog = result['extensionCatalog']
         self.assertTrue(catalog['ok'])
         self.assertEqual(catalog, self.catalog.return_value)

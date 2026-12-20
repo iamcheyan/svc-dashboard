@@ -60,7 +60,7 @@ class MachinesTest(unittest.TestCase):
             data = dict(DATA, sampled_at=1700000000, loadavg=[1.25, 2, 3], lan_ip='192.168.1.1')
             machines._record_history(data)
             machines._record_history(dict(data, cpu_usage=23))
-            self.assertEqual(machines._read_history(), [{'t': 1700000000000, 'load': 1.25, 'cpu': 23}])
+            self.assertEqual(machines._read_history(), [{'t': 1700000000000, 'load': 1.25, 'cpu': 23, 'mem': 50}])
             with open(machines._REMOTE_HISTORY_PATH, encoding='utf-8') as f:
                 raw = f.read()
             self.assertNotIn('192.168', raw)
@@ -77,9 +77,21 @@ class MachinesTest(unittest.TestCase):
                            {'t': 1700000000001, 'load': 'secret', 'cpu': 2}], f)
             self.assertEqual(machines._read_history(), [{'t': 1700000000000, 'load': 1, 'cpu': 2}])
 
+    def test_local_history_persists_allowlisted_metrics_at_sample_time(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(machines, '_LOCAL_HISTORY_PATH', os.path.join(tmp, 'pve.json')), \
+             patch.object(machines.time, 'time', return_value=1700000000):
+            data = dict(DATA, sampled_at=1700000000, loadavg=[1.5, 2, 3],
+                        mem={'total': 100, 'percent': 40, 'swap_percent': 10})
+            machines._record_local_history(data)
+            self.assertEqual(machines._read_local_history(), [{'t': 1700000000000, 'cpu': 12.5, 'load': 1.5, 'mem': 40, 'swap': 10}])
+            self.assertEqual(os.stat(machines._LOCAL_HISTORY_PATH).st_mode & 0o777, 0o600)
+            self.assertIsNone(machines._local_history_points([{'t': 1700000000000, 'cpu': 12, 'load': 1, 'mem': 4, 'swap': 2, 'ip': 'secret'}])[0].get('ip'))
+
     def test_only_forced_collection_fetches_and_records(self):
         with tempfile.TemporaryDirectory() as tmp, \
              patch.object(machines, '_REMOTE_HISTORY_PATH', os.path.join(tmp, 'history.json')), \
+             patch.object(machines, '_LOCAL_HISTORY_PATH', os.path.join(tmp, 'pve.json')), \
              patch.object(machines, '_REMOTE_CACHE_PATH', os.path.join(tmp, 'cache.json')), \
              patch.object(machines, '_remote', return_value=dict(DATA, loadavg=[1, 2, 3])) as remote:
             self.assertEqual(machines.collect(None, system_supplied=True)['grokChartData'], [])
