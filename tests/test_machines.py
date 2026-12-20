@@ -1,6 +1,8 @@
 import json
 import subprocess
 import sys
+import tempfile
+import os
 import unittest
 from unittest.mock import patch
 
@@ -45,10 +47,46 @@ class MachinesTest(unittest.TestCase):
     def test_collect_failures_and_supplied_sysinfo(self):
         with patch.object(machines.sysinfo, 'sys_info', side_effect=OSError), patch.object(machines, '_remote', return_value=None):
             self.assertEqual(machines.collect()['machines'][0]['status'], 'unknown')
-        with patch.object(machines.sysinfo, 'sys_info', side_effect=AssertionError), patch.object(machines, '_remote', return_value=DATA):
+        with patch.object(machines.sysinfo, 'sys_info', side_effect=AssertionError), patch.object(machines, '_read_cached_remote', return_value=DATA), patch.object(machines, '_remote', side_effect=AssertionError):
             result = machines.collect(DATA, system_supplied=True)
         self.assertEqual(result['machines'][1]['status'], 'online')
         self.assertNotIn('secret', repr(result))
+
+    def test_history_persistence_privacy_dedup_and_bounds(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(machines, '_REMOTE_HISTORY_PATH', os.path.join(tmp, 'history.json')), \
+             patch.object(machines, '_REMOTE_HISTORY_LIMIT', 2), \
+             patch.object(machines.time, 'time', return_value=1700000000):
+            data = dict(DATA, sampled_at=1700000000, loadavg=[1.25, 2, 3], lan_ip='192.168.1.1')
+            machines._record_history(data)
+            machines._record_history(dict(data, cpu_usage=23))
+            self.assertEqual(machines._read_history(), [{'t': 1700000000000, 'load': 1.25, 'cpu': 23}])
+            with open(machines._REMOTE_HISTORY_PATH, encoding='utf-8') as f:
+                raw = f.read()
+            self.assertNotIn('192.168', raw)
+            self.assertNotIn('secret', raw)
+            self.assertEqual(os.stat(machines._REMOTE_HISTORY_PATH).st_mode & 0o777, 0o600)
+            with patch.object(machines.time, 'time', return_value=1700001800):
+                machines._record_history(dict(data, sampled_at=1700001800))
+            with patch.object(machines.time, 'time', return_value=1700003600):
+                machines._record_history(dict(data, sampled_at=1700003600))
+                self.assertEqual(len(machines._read_history()), 2)
+            with open(machines._REMOTE_HISTORY_PATH, 'w', encoding='utf-8') as f:
+                json.dump([{'t': 1700000000000, 'load': 1, 'cpu': 2, 'ip': 'secret'},
+                           {'t': 9999999999999, 'load': 1, 'cpu': 2},
+                           {'t': 1700000000001, 'load': 'secret', 'cpu': 2}], f)
+            self.assertEqual(machines._read_history(), [{'t': 1700000000000, 'load': 1, 'cpu': 2}])
+
+    def test_only_forced_collection_fetches_and_records(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(machines, '_REMOTE_HISTORY_PATH', os.path.join(tmp, 'history.json')), \
+             patch.object(machines, '_REMOTE_CACHE_PATH', os.path.join(tmp, 'cache.json')), \
+             patch.object(machines, '_remote', return_value=dict(DATA, loadavg=[1, 2, 3])) as remote:
+            self.assertEqual(machines.collect(None, system_supplied=True)['grokChartData'], [])
+            remote.assert_not_called()
+            self.assertEqual(len(machines.collect(None, system_supplied=True, refresh_remote=True)['grokChartData']), 1)
+            remote.assert_called_once()
+            self.assertEqual(len(machines.collect(None, system_supplied=True)['grokChartData']), 1)
 
     def run_remote(self, output, exitcode=0):
         real_popen = subprocess.Popen

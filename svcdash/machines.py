@@ -1,4 +1,5 @@
 """Fixed, read-only machine card collectors with a narrow public schema."""
+import fcntl
 import ipaddress
 import json
 import math
@@ -17,6 +18,8 @@ from svcdash import sysinfo
 # against its coordination server; never weaken its SSH options.
 _REMOTE_HOST = 'grok-bot'
 _REMOTE_TIMEOUT = 8
+_REMOTE_HISTORY_LIMIT = 1440  # 30 days at 30-minute cadence
+_REMOTE_HISTORY_PATH = os.path.expanduser('~/.local/state/svc-dashboard/grok-bot-history.json')
 _REMOTE_CACHE_TTL = 1800
 _REMOTE_CACHE_PATH = os.environ.get('SVC_DASHBOARD_MACHINE_CACHE',
                                    os.path.expanduser('~/.local/state/svc-dashboard/grok-bot.json'))
@@ -50,11 +53,14 @@ print(json.dumps({'cpu_model': model, 'cpu_count': os.cpu_count(), 'lan_ip': lan
 
 
 def _number(value, maximum=None):
-    if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+    if type(value) not in (int, float) or value < 0:
         return None
     if maximum is not None and value > maximum:
         return None
-    return value
+    try:
+        return value if math.isfinite(value) else None
+    except OverflowError:
+        return None
 
 
 def _model(value):
@@ -187,6 +193,56 @@ def _write_cached_remote(value):
         pass
 
 
+def _history_points(value):
+    """Rebuild the public allowlist even when the state file is untrusted."""
+    if not isinstance(value, list):
+        return []
+    points = {}
+    now = int(time.time() * 1000)
+    for item in value[-_REMOTE_HISTORY_LIMIT * 2:]:
+        if not isinstance(item, dict):
+            continue
+        t, load, cpu = item.get('t'), item.get('load'), item.get('cpu')
+        if (type(t) is not int or t <= 0 or t > now + 60000 or
+                _number(load, 1e7) is None or _number(cpu, 100) is None):
+            continue
+        points[t // 1800000] = {'t': t, 'load': load, 'cpu': cpu}
+    return [points[k] for k in sorted(points)][-_REMOTE_HISTORY_LIMIT:]
+
+
+def _read_history():
+    try:
+        with open(_REMOTE_HISTORY_PATH, encoding='utf-8') as f:
+            raw = f.read(256 * 1024 + 1)
+        if len(raw) > 256 * 1024:
+            return []
+        return _history_points(json.loads(raw))
+    except (OSError, ValueError):
+        return []
+
+
+def _record_history(remote):
+    card = _card('grok-bot', remote)
+    sampled = _number(remote.get('sampled_at'), 4102444800) if isinstance(remote, dict) else None
+    if card['cpu_percent'] is None or not card['loadavg'] or not sampled:
+        return
+    point = {'t': int(sampled * 1000), 'load': card['loadavg'][0],
+             'cpu': card['cpu_percent']}
+    directory = os.path.dirname(_REMOTE_HISTORY_PATH)
+    try:
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        with open(_REMOTE_HISTORY_PATH + '.lock', 'a', encoding='utf-8') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            history = _history_points(_read_history() + [point])
+            tmp = _REMOTE_HISTORY_PATH + '.tmp'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                os.chmod(tmp, 0o600)
+                json.dump(history, f, separators=(',', ':'), allow_nan=False)
+            os.replace(tmp, _REMOTE_HISTORY_PATH)
+    except OSError:
+        pass
+
+
 def _local_addresses():
     result = {}
     for key, target in (('lan_ip', ('8.8.8.8', 80)), ('tailscale_ip', ('100.100.100.100', 53))):
@@ -232,10 +288,13 @@ def collect(sysdata=None, *, system_supplied=False, refresh_remote=False):
             sysdata = sysinfo.sys_info()
         except Exception:
             sysdata = None
-    remote = None if refresh_remote else _read_cached_remote()
-    if remote is None:
+    remote = _read_cached_remote()
+    if refresh_remote:
         fresh = _remote()
         if fresh is not None:
             _write_cached_remote(fresh)
+            _record_history(fresh)
             remote = fresh
-    return from_system(sysdata, remote)
+    result = from_system(sysdata, remote)
+    result['grokChartData'] = _read_history()
+    return result

@@ -2648,7 +2648,8 @@ async function loadMachines() {
       machinesCache.data = data;
       machinesCache.at = Date.now();
       renderMachines(data);
-    } catch (_) { machinesCache.data = null; machinesCache.at = Date.now(); renderMachines(null); }
+      if (typeof drawChart === 'function') drawChart();
+    } catch (_) { machinesCache.data = null; machinesCache.at = Date.now(); renderMachines(null); if (typeof drawChart === 'function') drawChart(); }
     finally { machinesCache.pending = null; }
   })();
   return machinesCache.pending;
@@ -8943,38 +8944,93 @@ if (chartTip) document.body.appendChild(chartTip);
 let chartDrawState = null;
 let chartHoverIndex = -1;
 let chartPointerClientX = 0;
+let chartPointerClientY = 0;
 let chartPointerFrame = 0;
 let staticChartOffset = 0;
-let chartReplayTimer = null;
-const chartReplayMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-function syncStaticChartReplay() {
-  if (chartVisible && !document.hidden && !chartReplayMotionQuery.matches && chartData().length > chartWin) {
-    if (!chartReplayTimer) {
-      chartReplayTimer = setInterval(() => {
-        const lastOffset = chartData().length - chartWin;
-        staticChartOffset = staticChartOffset >= lastOffset ? 0 : staticChartOffset + 1;
-        drawChart();
-      }, 1000);
-    }
-  } else if (chartReplayTimer) {
-    clearInterval(chartReplayTimer);
-    chartReplayTimer = null;
-  }
-}
+let chartHost = "all";
+let chartRangeHours = 12;
+let chartHoverHost = null;
 let chartVisible = false;
 let displayedChartSnapshot = null;
+const liveChartPoints = [];
+let liveChartError = false;
+let chartSampleTimer = null;
+let chartSampleAbort = null;
+let chartSampleGeneration = 0;
+let chartLastSampleStart = -Infinity;
+function syncStaticChartReplay() {
+  if (BOOT.static || !chartVisible || document.hidden) {
+    chartSampleGeneration++;
+    clearTimeout(chartSampleTimer);
+    chartSampleTimer = null;
+    if (chartSampleAbort) chartSampleAbort.abort();
+    chartSampleAbort = null;
+    return;
+  }
+  if (chartSampleTimer !== null || chartSampleAbort) return;
+  const generation = chartSampleGeneration;
+  const delay = Math.max(0, 1000 - (performance.now() - chartLastSampleStart));
+  chartSampleTimer = setTimeout(async () => {
+    chartSampleTimer = null;
+    if (generation !== chartSampleGeneration || BOOT.static || !chartVisible || document.hidden) return;
+    const controller = new AbortController();
+    chartSampleAbort = controller;
+    chartLastSampleStart = performance.now();
+    try {
+      const response = await fetch('/api/sys/chart', { cache: 'no-store', signal: controller.signal });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const sample = await response.json();
+      if (generation !== chartSampleGeneration || controller.signal.aborted) return;
+      liveChartError = false;
+      // The first CPU reading can be null while the server establishes its baseline.
+      if (Number.isFinite(sample.cpu_usage)) {
+        liveChartPoints.push({ t: Date.now(), cpu: sample.cpu_usage,
+          load: sample.loadavg?.[0], mem: sample.mem?.percent, swap: sample.mem?.swap_percent });
+        if (liveChartPoints.length > 120) liveChartPoints.splice(0, liveChartPoints.length - 120);
+      }
+      drawChart();
+    } catch (error) {
+      if (generation === chartSampleGeneration && !controller.signal.aborted) { liveChartError = true; drawChart(); }
+    } finally {
+      if (generation === chartSampleGeneration) { chartSampleAbort = null; syncStaticChartReplay(); }
+    }
+  }, delay);
+}
+function chartSources() {
+  const machine = publicSnapshotState.machine || {};
+  const valid = points => (Array.isArray(points) ? points : []).filter(p => p && Number.isFinite(p.t)).sort((a, b) => a.t - b.t);
+  const remote = !BOOT.static && Array.isArray(machinesCache.data?.grokChartData)
+    ? machinesCache.data.grokChartData : (machine.grokChartData || BOOT.grokChartData || machine.grokBotChartData || BOOT.grokBotChartData);
+  return { pve: valid(BOOT.static ? (machine.chartData || BOOT.chartData) : liveChartPoints), remote: valid(remote) };
+}
 function chartData() {
-  const points = publicSnapshotState.machine?.chartData;
-  return Array.isArray(points) ? points : [];
+  const sources = chartSources();
+  const merged = new Map();
+  for (const [host, points] of Object.entries(sources)) {
+    if (chartHost !== "all" && chartHost !== (host === "remote" ? "grok-bot" : host)) continue;
+    const latest = points.length ? points[points.length - 1].t : 0;
+    const selected = host === "pve" ? points.slice(-chartWin) : points.filter(point => point.t >= latest - chartRangeHours * 3600000);
+    for (const point of selected) {
+      const row = merged.get(point.t) || { t: point.t };
+      for (const key of ["cpu", "load", "mem", "swap"]) if (point[key] != null && Number.isFinite(Number(point[key]))) row[`${host}_${key}`] = Number(point[key]);
+      row[`${host}_sample`] = true;
+      merged.set(point.t, row);
+    }
+  }
+  return [...merged.values()].sort((a, b) => a.t - b.t);
 }
 let chartWin = 24;
-function chartIndexAt(clientX) {
+function chartIndexAt(clientX, clientY) {
   const state = chartDrawState;
   if (!state || !state.data.length) return -1;
-  const x = clientX - chart.getBoundingClientRect().left;
-  const first = state.X(0), last = state.X(state.data.length - 1);
+  const rect = chart.getBoundingClientRect();
+  const x = clientX - rect.left, y = clientY - rect.top;
+  const panel = state.panels.find(p => y >= p.top && y < p.bottom);
+  if (!panel || !panel.indices.length) return -1;
+  chartHoverHost = panel.host;
+  const first = state.X(panel.indices[0], panel.host), last = state.X(panel.indices[panel.indices.length - 1], panel.host);
   if (x < first - 8 || x > last + 8) return -1;
-  return Math.max(0, Math.min(state.data.length - 1, Math.round((x - first) / state.step)));
+  return panel.indices.reduce((best, i) => Math.abs(state.X(i, panel.host) - x) < Math.abs(state.X(best, panel.host) - x) ? i : best);
 }
 function updateChartTooltip(index) {
   if (!chartTip || !chartDrawState) return;
@@ -8984,19 +9040,21 @@ function updateChartTooltip(index) {
     ? new Intl.DateTimeFormat(LOCALE_TAG, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date(Number(sample.t)) )
     : "—";
   chartTip.innerHTML = `<time class="chart-tip-time">${escHtml(when)}</time><div class="chart-tip-rows">` +
-    chartDrawState.series.map(item => {
+    chartDrawState.series.filter(item => item.host === chartHoverHost).map(item => {
       const value = sample[item.key];
       return `<div class="chart-tip-row"><span><i style="background:${escAttr(item.color)}"></i>${escHtml(item.label)}</span><b>${value == null || !Number.isFinite(Number(value)) ? "—" : escHtml(item.format(value))}</b></div>`;
     }).join("") + `</div>`;
   chartTip.hidden = false;
   const rect = chart.getBoundingClientRect();
   const tip = chartTip.getBoundingClientRect();
-  const x = rect.left + chartDrawState.X(index);
+  const x = rect.left + chartDrawState.X(index, chartHoverHost);
   chartTip.style.left = `${Math.max(tip.width / 2 + 10, Math.min(innerWidth - tip.width / 2 - 10, x))}px`;
-  chartTip.style.top = `${Math.max(10, Math.min(innerHeight - tip.height - 10, rect.top + 8))}px`;
+  const top = chartDrawState.panels.find(p => p.host === chartHoverHost)?.top || 0;
+  chartTip.style.top = `${Math.max(10, Math.min(innerHeight - tip.height - 10, rect.top + top + 8))}px`;
 }
 function drawChart(now = performance.now()) {
   if (!chart) return;
+  chart.style.height = chartHost === "all" ? "400px" : "200px";
   const rect = chart.getBoundingClientRect();
   const w = Math.round(rect.width || chart.clientWidth);
   const h = Math.round(rect.height || chart.clientHeight || 150);
@@ -9021,73 +9079,127 @@ function drawChart(now = performance.now()) {
     chartDrawState = null;
     chartHoverIndex = -1;
     if (chartTip) chartTip.hidden = true;
-    if (emptyEl) emptyEl.style.display = "";
+    if (emptyEl) {
+      emptyEl.style.display = "";
+      emptyEl.textContent = !BOOT.static && chartHost !== "grok-bot" ? t(liveChartError ? "chart_collect_error" : "chart_collecting") : t("chart_empty");
+    }
+    if ($("chart-overlap")) $("chart-overlap").hidden = true;
+    if ($("chart-times")) $("chart-times").textContent = "";
     if (winEl) winEl.textContent = "";
     return;
   }
   if (emptyEl) emptyEl.style.display = "none";
-  if (winEl) winEl.textContent = t("chart_win", { n: Math.min(chartWin, all.length) });
-
-  const maxOffset = Math.max(0, all.length - chartWin);
-  const offset = chartReplayMotionQuery.matches ? maxOffset : Math.min(staticChartOffset, maxOffset);
-  const data = all.slice(offset, offset + chartWin);
-  const maxL = Math.max(2, ...data.map(d => d.load || 0));
-  const step = (w - 24) / Math.max(chartWin - 1, 1);
-  const X = i => (w - 12) - (data.length - 1 - i) * step;
+  if (winEl) winEl.textContent = "";
+  const times = $("chart-times");
+  if (times) times.textContent = "";
+  const data = all;
+  const hosts = chartHost === "all" ? ["pve", "remote"] : [chartHost === "pve" ? "pve" : "remote"];
+  const panels = hosts.map((host, index) => {
+    const indices = data.map((d, i) => d[`${host}_sample`] ? i : -1).filter(i => i >= 0);
+    const top = index * h / hosts.length, bottom = (index + 1) * h / hosts.length;
+    const maxLoad = Math.max(2, ...indices.map(i => data[i][`${host}_load`] || 0));
+    return { host, indices, top, bottom, maxLoad };
+  });
+  const X = (i, host) => {
+    const indices = panels.find(p => p.host === host).indices;
+    const start = data[indices[0]].t, end = data[indices[indices.length - 1]].t;
+    return end === start ? w / 2 : 12 + (w - 24) * (data[i].t - start) / (end - start);
+  };
   // 主题色从 CSS 变量读取(getComputedStyle), 明暗主题切换即跟随
   const cs = getComputedStyle(document.documentElement);
   const cssVar = (n) => cs.getPropertyValue(n).trim();
   const CH = { cpu: cssVar("--ch-cpu") || "#0a84ff", load: cssVar("--ch-load") || "#30d158",
                mem: cssVar("--ch-mem") || "#ff9f0a", swap: cssVar("--ch-swap") || "#bf5af2",
                grid: cssVar("--ch-grid") || "rgba(255,255,255,.08)" };
-  // 网格线
-  ctx.strokeStyle = CH.grid; ctx.lineWidth = 1;
-  [0.25, 0.5, 0.75].forEach(f => { ctx.beginPath(); ctx.moveTo(0, h * f); ctx.lineTo(w, h * f); ctx.stroke(); });
+  const formatTime = value => new Intl.DateTimeFormat(LOCALE_TAG, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date(value));
+  ctx.font = "11px system-ui";
+  panels.forEach(panel => {
+    ctx.fillStyle = cssVar("--text") || "#888";
+    ctx.textAlign = "left";
+    ctx.fillText(`${panel.host === "pve" ? "PVE" : "grok-bot"} · ${t("sys_load")} 0–${panel.maxLoad.toFixed(2)} · CPU 0–100%`, 8, panel.top + 15);
+    if (!panel.indices.length) {
+      const message = panel.host === "pve" && !BOOT.static ? (liveChartError ? "chart_collect_error" : "chart_collecting") : "chart_empty";
+      ctx.fillText(t(message), 8, panel.top + 45); return;
+    }
+    ctx.strokeStyle = CH.grid; ctx.lineWidth = 1;
+    [0.25, 0.5, 0.75].forEach(f => { const y = panel.top + 28 + (panel.bottom - panel.top - 56) * f; ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); });
+    ctx.fillText(formatTime(data[panel.indices[0]].t), 8, panel.bottom - 5);
+    ctx.textAlign = "right";
+    ctx.fillText(formatTime(data[panel.indices[panel.indices.length - 1]].t), w - 8, panel.bottom - 5);
+    ctx.textAlign = "left";
+  });
 
   // 实际系统曲线只使用真实采样；新点到来时 24 点窗口从右向左推进。
-  const series = [
-    { key: "cpu", label: t("sys_cpu"), color: CH.cpu, format: v => `${Number(v).toFixed(1)}%`, y: d => h - 6 - (d.cpu || 0) / 100 * (h - 18) },
-    { key: "mem", label: t("sys_mem"), color: CH.mem, format: v => `${Number(v).toFixed(1)}%`, y: d => h - 6 - (d.mem || 0) / 100 * (h - 18) },
-    { key: "swap", label: "Swap", color: CH.swap, format: v => `${Number(v).toFixed(1)}%`, y: d => h - 6 - (d.swap || 0) / 100 * (h - 18) },
-    { key: "load", label: t("sys_load"), color: CH.load, format: v => Number(v).toFixed(2), y: d => h - 6 - (d.load || 0) / maxL * (h - 18) },
-  ];
-  chartDrawState = { data, w, h, step, X, series };
+  const series = [];
+  for (const [host, name] of [["pve", "PVE"], ["remote", "grok-bot"]]) {
+    if (chartHost !== "all" && chartHost !== (host === "remote" ? "grok-bot" : host)) continue;
+    for (const [key, label, color] of [["cpu", t("sys_cpu"), CH.cpu], ["load", t("sys_load"), CH.load], ["mem", t("sys_mem"), CH.mem], ["swap", "Swap", CH.swap]]) {
+      const field = `${host}_${key}`;
+      const panel = panels.find(p => p.host === host);
+      series.push({ key: field, host, label: `${name} · ${label}`, color, dash: host === "remote" ? [5, 3] : [], format: v => key === "load" ? Number(v).toFixed(2) : `${Number(v).toFixed(1)}%`, y: d => panel.bottom - 28 - d[field] / (key === "load" ? panel.maxLoad : 100) * (panel.bottom - panel.top - 56) });
+    }
+  }
+  chartDrawState = { data, w, h, X, series, panels };
   if (chartHoverIndex >= data.length) chartHoverIndex = data.length - 1;
   const drawLine = (item, width) => {
-    ctx.strokeStyle = item.color; ctx.lineWidth = width; ctx.beginPath();
-    data.forEach((d, i) => { const y = item.y(d); i ? ctx.lineTo(X(i), y) : ctx.moveTo(X(i), y); });
-    ctx.stroke();
+    ctx.strokeStyle = item.color; ctx.lineWidth = width; ctx.setLineDash(item.dash); ctx.beginPath();
+    const own = data.map((d, i) => ({d, i})).filter(({d}) => d[`${item.host}_sample`]);
+    const intervals = own.slice(1).map((p, i) => p.d.t - own[i].d.t).filter(n => n > 0).sort((a, b) => a - b);
+    const gap = intervals.length ? Math.min(intervals[Math.floor((intervals.length - 1) / 2)] * 1.5, item.host === "remote" ? 45 * 60 * 1000 : 5000) : 0;
+    let previous = null;
+    own.forEach(({d, i}) => {
+      if (d[item.key] == null) { previous = null; return; }
+      const y = item.y(d);
+      if (previous && d.t - previous.t <= gap) ctx.lineTo(X(i, item.host), y); else ctx.moveTo(X(i, item.host), y);
+      previous = d;
+    });
+    ctx.stroke(); ctx.setLineDash([]);
     ctx.fillStyle = item.color;
-    data.forEach((d, i) => {
-      ctx.beginPath(); ctx.arc(X(i), item.y(d), 2.1, 0, Math.PI * 2); ctx.fill();
+    own.forEach(({d, i}) => {
+      if (d[item.key] == null) return;
+      ctx.beginPath(); ctx.arc(X(i, item.host), item.y(d), 2.1, 0, Math.PI * 2); ctx.fill();
     });
   };
   series.forEach(item => drawLine(item, item.key === "load" ? 1.8 : 1.6));
 
   if (chartHoverIndex >= 0 && data[chartHoverIndex]) {
-    const pointX = X(chartHoverIndex);
+    const panel = panels.find(p => p.host === chartHoverHost);
+    if (panel && data[chartHoverIndex][`${chartHoverHost}_sample`]) {
+    const pointX = X(chartHoverIndex, chartHoverHost);
     ctx.strokeStyle = CH.grid; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
-    ctx.beginPath(); ctx.moveTo(pointX, 0); ctx.lineTo(pointX, h); ctx.stroke(); ctx.setLineDash([]);
-    series.forEach(item => {
+    ctx.beginPath(); ctx.moveTo(pointX, panel.top + 28); ctx.lineTo(pointX, panel.bottom - 28); ctx.stroke(); ctx.setLineDash([]);
+    series.filter(item => item.host === chartHoverHost).forEach(item => {
+      if (data[chartHoverIndex][item.key] == null) return;
       ctx.beginPath(); ctx.arc(pointX, item.y(data[chartHoverIndex]), 4.4, 0, Math.PI * 2);
       ctx.fillStyle = item.color; ctx.fill();
       ctx.strokeStyle = cssVar("--bg-elev") || "#11151c"; ctx.lineWidth = 1.5; ctx.stroke();
     });
     updateChartTooltip(chartHoverIndex);
+    }
   }
 
-  // 图例(现代无衬线体防宽体字畸变)
-  ctx.font = "600 11px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'SF Pro Text', sans-serif";
-  const lastD = data[data.length - 1];
-  ctx.fillStyle = CH.cpu; ctx.fillText("CPU " + Number(lastD.cpu || 0).toFixed(1) + "%", 8, 16);
-  ctx.fillStyle = CH.mem; ctx.fillText("mem " + Number(lastD.mem || 0).toFixed(1) + "%", 8, 32);
-  ctx.fillStyle = CH.swap; ctx.fillText("swap " + Number(lastD.swap || 0).toFixed(1) + "%", 8, 48);
-  ctx.fillStyle = CH.load; ctx.fillText("load " + Number(lastD.load || 0).toFixed(1), 8, 64);
+  // Tooltip labels identify each host; solid = PVE, dashed = grok-bot.
 }
+document.querySelectorAll("[data-chart-range]").forEach(button => button.addEventListener("click", () => {
+  chartRangeHours = Number(button.dataset.chartRange);
+  document.querySelectorAll("[data-chart-range]").forEach(b => b.setAttribute("aria-pressed", String(b === button)));
+  chartHoverIndex = -1;
+  if (chartTip) chartTip.hidden = true;
+  drawChart();
+}));
+document.querySelectorAll("[data-chart-host]").forEach(button => button.addEventListener("click", () => {
+  chartHost = button.dataset.chartHost;
+  const ranges = $("chart-ranges");
+  if (ranges) ranges.hidden = chartHost === "pve";
+  document.querySelectorAll("[data-chart-host]").forEach(b => b.setAttribute("aria-pressed", String(b === button)));
+  chartHoverIndex = -1;
+  if (chartTip) chartTip.hidden = true;
+  drawChart();
+}));
 if (chart) {
   chart.addEventListener("pointerdown", e => {
     if (e.pointerType !== "touch" || !e.isPrimary) return;
-    chartHoverIndex = chartIndexAt(e.clientX);
+    chartHoverIndex = chartIndexAt(e.clientX, e.clientY);
     if (chartHoverIndex < 0 && chartTip) chartTip.hidden = true;
     drawChart();
   });
@@ -9100,11 +9212,13 @@ if (chart) {
   });
   chart.addEventListener("pointermove", e => {
     chartPointerClientX = e.clientX;
+    chartPointerClientY = e.clientY;
     if (chartPointerFrame) return;
     chartPointerFrame = requestAnimationFrame(() => {
       chartPointerFrame = 0;
-      const index = chartIndexAt(chartPointerClientX);
-      if (index !== chartHoverIndex) {
+      const oldHost = chartHoverHost;
+      const index = chartIndexAt(chartPointerClientX, chartPointerClientY);
+      if (index !== chartHoverIndex || oldHost !== chartHoverHost) {
         chartHoverIndex = index;
         if (index < 0 && chartTip) chartTip.hidden = true;
         drawChart();
@@ -9139,10 +9253,15 @@ if (chart) {
     });
     chartObserver.observe(chart);
   } else {
-    chartVisible = true;
-    syncStaticChartReplay();
+    const updateChartVisibility = () => {
+      const rect = chart.getBoundingClientRect();
+      chartVisible = rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0 && rect.top < innerHeight && rect.left < innerWidth;
+      syncStaticChartReplay();
+    };
+    window.addEventListener("scroll", updateChartVisibility, true);
+    window.addEventListener("resize", updateChartVisibility);
+    updateChartVisibility();
   }
-  chartReplayMotionQuery.addEventListener("change", () => { syncStaticChartReplay(); drawChart(); });
   document.addEventListener("visibilitychange", syncStaticChartReplay);
   requestAnimationFrame(drawChart);
   setTimeout(drawChart, 150);
