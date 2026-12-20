@@ -24,8 +24,8 @@ class MachineCardsTest(unittest.TestCase):
         css = (ROOT / 'static/app.css').read_text()
         html = '''<!doctype html><style>''' + css + '''</style><div id="hp-workbench"><div id="hp-vms-grid" class="hp-vms-grid"></div></div><pre id="result">pending</pre><script>
 const $ = id => document.getElementById(id);
-const t = k => k;
-const LANG = 'en';
+const t = k => ({machine_cpu:'CPU', machine_memory:'Memory', machine_disk:'Disk', machine_uptime:'Uptime', machine_sampled:'Sampled'})[k] || k;
+const LOCALE_TAG = 'en-US';
 const icon = () => '';
 const escHtml = s => String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const escAttr = escHtml;
@@ -33,9 +33,20 @@ const fmtBytes = n => n + ' B';
 const fmtUptimeLang = n => String(n);
 ''' + render + '''
 const grid = $('hp-vms-grid');
-renderMachines({machines:[{id:'pve', status:'online', cpu_percent:0, memory_percent:101, disk_percent:null, uptime_seconds:0, cpu_model:'<script>', cpu_cores:8, memory_total:1024, sampled_at:1}]});
+renderMachines({machines:[{id:'pve', status:'online', cpu_percent:0, memory_percent:38, memory_used:389, memory_total:1024, disk_percent:null, swap_percent:0, uptime_seconds:0, cpu_model:'<script>', cpu_cores:8, sampled_at:1}]});
 const cards = grid.querySelectorAll('.hp-machine-card');
-const ok = cards.length === 2 && cards[0].textContent.includes('0.0%') && cards[0].textContent.includes('00:00:00') && cards[0].textContent.includes('<script>') && !grid.querySelector('script') && cards[1].textContent.includes('machine_unknown') && !cards[1].textContent.includes('0.0%') && grid.scrollWidth <= grid.clientWidth;
+const metrics = [...cards[0].querySelectorAll('.hp-machine-metric')];
+const memBar = metrics[1].querySelector('.hp-machine-bar');
+const tipTarget = metrics[1];
+tipTarget.dispatchEvent(new PointerEvent('pointerover', {bubbles:true}));
+const tip = $('hp-machine-tooltip');
+const ok = cards.length === 2 && cards[0].textContent.includes('0.0%') && cards[0].textContent.includes('00:00:00') && cards[0].textContent.includes('<script>') && !grid.querySelector('script') && cards[1].textContent.includes('machine_unknown') && !cards[1].textContent.includes('0.0%') && grid.scrollWidth <= grid.clientWidth
+  && metrics.map(m => m.dataset.resource).join(',') === 'cpu,mem,disk,swap'
+  && memBar.clientWidth > 0 && memBar.clientHeight > 0 && memBar.firstElementChild.style.width === '38%'
+  && metrics[2].querySelector('[data-unavailable]') && !metrics[2].querySelector('.hp-machine-bar i')
+  && metrics.every(m => m.scrollWidth <= m.clientWidth)
+  && !!cards[0].querySelector('.hp-machine-timing time[datetime]')
+  && !tip.hidden && tip.textContent.includes('389 B / 1024 B');
 $('result').textContent = ok ? 'PASS' : 'FAIL';
 </script>'''
         with tempfile.TemporaryDirectory() as tmp:

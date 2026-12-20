@@ -2672,7 +2672,15 @@ function renderMachines(data) {
   const valid = n => typeof n === 'number' && Number.isFinite(n) && n >= 0;
   const pct = n => valid(n) && n <= 100 ? `${n.toFixed(1)}%` : '—';
   const total = n => valid(n) && n > 0 ? fmtBytes(n) : '—';
-  const bar = (n, cls) => valid(n) && n <= 100 ? `<span class="hp-machine-bar"><i class="${cls}" style="width:${Math.max(0, Math.min(100, n))}%"></i></span>` : '';
+  const resource = (key, label, glyph, value, capacity = '') => {
+    const percent = pct(value);
+    const hint = [label, percent, capacity].filter(Boolean).join(' · ');
+    return `<div class="hp-machine-metric" data-resource="${key}" title="${escAttr(hint)}">
+      <span class="hp-machine-metric-label">${icon(glyph, 13)} ${escHtml(label)}</span>
+      <span class="hp-machine-bar" aria-hidden="true"${percent === '—' ? ' data-unavailable' : ''}>${percent === '—' ? '' : `<i style="width:${value}%"></i>`}</span>
+      <div class="hp-machine-reading"><strong>${escHtml(percent)}</strong>${capacity ? `<small>${escHtml(capacity)}</small>` : ''}</div>
+    </div>`;
+  };
   const donut = (m) => {
     const cpu = valid(m.cpu_percent) ? Math.min(100, m.cpu_percent) : 0;
     const mem = valid(m.memory_percent) ? Math.min(100, m.memory_percent) : 0;
@@ -2688,14 +2696,24 @@ function renderMachines(data) {
     const cores = Number.isSafeInteger(m.cpu_cores) && m.cpu_cores > 0 ? `${m.cpu_cores} ${t('machine_cores')}` : '—';
     const date = valid(m.sampled_at) && m.sampled_at > 0 ? new Date(m.sampled_at * 1000) : null;
     const validDate = date && Number.isFinite(date.getTime());
-    const sampled = validDate ? date.toLocaleString() : '—';
+    const sampled = validDate ? date.toLocaleString(LOCALE_TAG) : '—';
     const loads = Array.isArray(m.loadavg) ? m.loadavg.map(x => valid(x) ? x.toFixed(2) : '—').join(' / ') : '—';
-    const swap = valid(m.swap_percent) ? pct(m.swap_percent) : '—';
+    const capacity = (used, max) => total(max) === '—' ? '' : `${total(used)} / ${total(max)}`;
     const addressLine = (label, value) => value ? `<span class="hp-machine-address" title="${escAttr(`${label} address: ${value}`)}"><b>${escHtml(label)}</b> ${escHtml(value)}</span>` : '';
     const region = typeof m.region === 'string' && m.region.trim() ? m.region.trim() : 'Region unknown';
     const flag = machineFlag(m.country_code);
     const regionTip = id === 'grok-bot' ? t('machine_egress_region_hint') : t('machine_region_hint');
-    return `<div class="gpanel hp-vm-card hp-machine-card"><div class="hp-vm-head"><div class="hp-vm-title-wrap" title="${escAttr(`${title} · ${region}`)}"><span class="hp-machine-avatar"><img src="/static/icons/machine-${id === 'pve' ? 'pve' : 'grok-bot'}.png" alt="${escAttr(title)}"></span><span class="hp-vm-name">${escHtml(title)}</span></div><span class="hp-vm-status-badge ${status === 'online' ? 'running' : 'stopped'}" title="${escAttr(`${title}: ${t('machine_' + status)}`)}">${escHtml(t('machine_' + status))}</span></div><div class="hp-machine-location"><span title="${escAttr(regionTip)}">${flag ? `<span class="hp-machine-flag" aria-label="${escAttr(m.country_code.trim().toUpperCase())}">${flag}</span>` : '◉'} ${escHtml(region)}</span>${addressLine('LAN', m.lan_ip)}${addressLine('TS', m.tailscale_ip)}</div><div class="hp-machine-overview">${donut(m)}<div class="hp-machine-overview-copy" title="CPU model: ${escAttr(model)} · ${escAttr(cores)} · Load ${escAttr(loads)}"><strong>${escHtml(model)}</strong><span>${icon('cpu',12)} ${escHtml(cores)}</span><span>${icon('activity',12)} Load ${escHtml(loads)}</span></div></div><div class="hp-machine-values"><div title="CPU usage: ${escAttr(pct(m.cpu_percent))}"><span>${icon('cpu',13)} ${escHtml(t('machine_cpu'))}</span><strong>${escHtml(pct(m.cpu_percent))}</strong>${bar(m.cpu_percent, 'cpu')}</div><div title="Memory: ${escAttr(total(m.memory_used))} used of ${escAttr(total(m.memory_total))} · ${escAttr(pct(m.memory_percent))}"><span>${icon('mem',13)} ${escHtml(t('machine_memory'))}</span><strong>${escHtml(pct(m.memory_percent))}</strong><small>${escHtml(total(m.memory_used))} / ${escHtml(total(m.memory_total))}</small>${bar(m.memory_percent, 'mem')}</div><div title="Disk: ${escAttr(total(m.disk_used))} used of ${escAttr(total(m.disk_total))} · ${escAttr(pct(m.disk_percent))}"><span>${icon('disk',13)} ${escHtml(t('machine_disk'))}</span><strong>${escHtml(pct(m.disk_percent))}</strong><small>${escHtml(total(m.disk_used))} / ${escHtml(total(m.disk_total))}</small>${bar(m.disk_percent, 'disk')}</div><div title="Uptime ${escAttr(uptime)} · Swap ${escAttr(swap)}"><span>${icon('clock',13)} ${escHtml(t('machine_uptime'))}</span><strong>${escHtml(uptime)}</strong><small>Swap ${escHtml(swap)}</small></div></div><div class="hp-machine-sampled" title="Exact sample time: ${escAttr(validDate ? date.toISOString() : sampled)}">${icon('clock',11)} ${escHtml(t('machine_sampled'))}: ${escHtml(sampled)}</div></div>`;
+    return `<div class="gpanel hp-vm-card hp-machine-card"><div class="hp-vm-head"><div class="hp-vm-title-wrap" title="${escAttr(`${title} · ${region}`)}"><span class="hp-machine-avatar"><img src="/static/icons/machine-${id === 'pve' ? 'pve' : 'grok-bot'}.png" alt="${escAttr(title)}"></span><span class="hp-vm-name">${escHtml(title)}</span></div><span class="hp-vm-status-badge ${status === 'online' ? 'running' : 'stopped'}" title="${escAttr(`${title}: ${t('machine_' + status)}`)}">${escHtml(t('machine_' + status))}</span></div><div class="hp-machine-location"><span title="${escAttr(regionTip)}">${flag ? `<span class="hp-machine-flag" aria-label="${escAttr(m.country_code.trim().toUpperCase())}">${flag}</span>` : '◉'} ${escHtml(region)}</span>${addressLine('LAN', m.lan_ip)}${addressLine('TS', m.tailscale_ip)}</div><div class="hp-machine-overview">${donut(m)}<div class="hp-machine-overview-copy" title="CPU model: ${escAttr(model)} · ${escAttr(cores)} · Load ${escAttr(loads)}"><strong>${escHtml(model)}</strong><span>${icon('cpu',12)} ${escHtml(cores)}</span><span>${icon('activity',12)} Load ${escHtml(loads)}</span></div></div>
+      <div class="hp-machine-values">
+        ${resource('cpu', t('machine_cpu'), 'cpu', m.cpu_percent)}
+        ${resource('mem', t('machine_memory'), 'mem', m.memory_percent, capacity(m.memory_used, m.memory_total))}
+        ${resource('disk', t('machine_disk'), 'disk', m.disk_percent, capacity(m.disk_used, m.disk_total))}
+        ${resource('swap', 'Swap', 'swap', m.swap_percent, capacity(m.swap_used, m.swap_total))}
+      </div>
+      <div class="hp-machine-timing">
+        <div title="${escAttr(`${t('machine_uptime')}: ${uptime}`)}"><span>${icon('clock', 12)} ${escHtml(t('machine_uptime'))}</span><strong>${escHtml(uptime)}</strong></div>
+        <div class="hp-machine-sampled" title="${escAttr(`${t('machine_sampled')}: ${validDate ? date.toISOString() : sampled}`)}"><span>${icon('activity', 12)} ${escHtml(t('machine_sampled'))}</span>${validDate ? `<time datetime="${date.toISOString()}">${escHtml(sampled)}</time>` : '<span>—</span>'}</div>
+      </div></div>`;
   }).join('');
   if (machineRenderedHtml === html && el.children.length) return;
   machineRenderedHtml = html;
