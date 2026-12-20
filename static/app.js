@@ -2665,6 +2665,32 @@ function machineFlag(value) {
   return String.fromCodePoint(...[...code].map(ch => 0x1f1e6 + ch.charCodeAt(0) - 65));
 }
 let machineRenderedHtml = null;
+const machineServicesOpen = new Set();
+function machineServicePanel(id, links) {
+  const labels = { magpie: ['Magpie', 'spark'], tailremote: ['TailRemote', 'term'] };
+  const rows = links.flatMap(link => {
+    if (!link || !Object.hasOwn(labels, link.id) || typeof link.url !== 'string') return [];
+    try {
+      const url = new URL(link.url);
+      if (url.protocol !== 'https:' || !/^tail[a-z0-9-]+\.ts\.net$/.test(url.hostname.slice(id.length + 1)) ||
+          !url.hostname.startsWith(id + '.') || url.pathname !== '/' || url.username || url.password || url.search || url.hash) return [];
+      url.hostname = linkHost(url.hostname);
+      return [{ id: link.id, url: url.href }];
+    } catch (_) { return []; }
+  });
+  if (!rows.length) return null;
+  const button = `<button id="machine-toggle-${id}" type="button" class="hp-machine-toggle" aria-controls="machine-links-${id}" aria-expanded="${machineServicesOpen.has(id)}">
+    <span class="hp-machine-to-services">${icon('server', 14)} ${escHtml(t('machine_services'))}</span>
+    <span class="hp-machine-to-status">${icon('activity', 14)} ${escHtml(t('machine_status_view'))}</span>
+  </button>`;
+  const panel = `<div class="hp-machine-services" id="machine-links-${id}">
+    <div class="hp-machine-service-kicker">${icon('lock', 12)} ${escHtml(t('machine_tailscale_only'))}</div>
+    <ul>${rows.map(({id: service, url}) => `<li><a id="machine-link-${id}-${service}" href="${escAttr(url)}" target="_blank" rel="noopener noreferrer">
+      <span class="hp-machine-service-icon">${icon(labels[service][1], 17)}</span><span class="hp-machine-service-label"><strong>${labels[service][0]}</strong><small>${escHtml(t(service === 'magpie' ? 'machine_magpie_desc' : 'machine_tailremote_desc'))}</small></span>${icon('ext', 14)}
+    </a></li>`).join('')}</ul>
+  </div>`;
+  return { button, panel };
+}
 function renderMachines(data) {
   const el = $('hp-vms-grid');
   if (!el) return;
@@ -2703,7 +2729,9 @@ function renderMachines(data) {
     const region = typeof m.region === 'string' && m.region.trim() ? m.region.trim() : 'Region unknown';
     const flag = machineFlag(m.country_code);
     const regionTip = id === 'grok-bot' ? t('machine_egress_region_hint') : t('machine_region_hint');
-    return `<div class="gpanel hp-vm-card hp-machine-card"><div class="hp-vm-head"><div class="hp-vm-title-wrap" title="${escAttr(`${title} · ${region}`)}"><span class="hp-machine-avatar"><img src="/static/icons/machine-${id === 'pve' ? 'pve' : 'grok-bot'}.png" alt="${escAttr(title)}"></span><span class="hp-vm-name">${escHtml(title)}</span></div><span class="hp-vm-status-badge ${status === 'online' ? 'running' : 'stopped'}" title="${escAttr(`${title}: ${t('machine_' + status)}`)}">${escHtml(t('machine_' + status))}</span></div><div class="hp-machine-location"><span title="${escAttr(regionTip)}">${flag ? `<span class="hp-machine-flag" aria-label="${escAttr(m.country_code.trim().toUpperCase())}">${flag}</span>` : '◉'} ${escHtml(region)}</span>${addressLine('LAN', m.lan_ip)}${addressLine('TS', m.tailscale_ip)}</div><div class="hp-machine-overview">${donut(m)}<div class="hp-machine-overview-copy" title="CPU model: ${escAttr(model)} · ${escAttr(cores)} · Load ${escAttr(loads)}"><strong>${escHtml(model)}</strong><span>${icon('cpu',12)} ${escHtml(cores)}</span><span>${icon('activity',12)} Load ${escHtml(loads)}</span></div></div>
+    const serviceLinks = BOOT.static ? null : data?.serviceLinks?.[id];
+    const panel = Array.isArray(serviceLinks) ? machineServicePanel(id, serviceLinks) : null;
+    return `<div class="gpanel hp-vm-card hp-machine-card" data-machine="${id}" data-view="${panel && machineServicesOpen.has(id) ? 'services' : 'status'}"><div class="hp-vm-head"><div class="hp-vm-title-wrap" title="${escAttr(`${title} · ${region}`)}"><span class="hp-machine-avatar"><img src="/static/icons/machine-${id === 'pve' ? 'pve' : 'grok-bot'}.png" alt="${escAttr(title)}"></span><span class="hp-vm-name">${escHtml(title)}</span></div><div class="hp-machine-head-actions"><span class="hp-vm-status-badge ${status === 'online' ? 'running' : 'stopped'}" title="${escAttr(`${title}: ${t('machine_' + status)}`)}">${escHtml(t('machine_' + status))}</span>${panel?.button || ''}</div></div><div class="hp-machine-views"><div class="hp-machine-status"><div class="hp-machine-location"><span title="${escAttr(regionTip)}">${flag ? `<span class="hp-machine-flag" aria-label="${escAttr(m.country_code.trim().toUpperCase())}">${flag}</span>` : '◉'} ${escHtml(region)}</span>${addressLine('LAN', m.lan_ip)}${addressLine('TS', m.tailscale_ip)}</div><div class="hp-machine-overview">${donut(m)}<div class="hp-machine-overview-copy" title="CPU model: ${escAttr(model)} · ${escAttr(cores)} · Load ${escAttr(loads)}"><strong>${escHtml(model)}</strong><span>${icon('cpu',12)} ${escHtml(cores)}</span><span>${icon('activity',12)} Load ${escHtml(loads)}</span></div></div>
       <div class="hp-machine-values">
         ${resource('cpu', t('machine_cpu'), 'cpu', m.cpu_percent)}
         ${resource('mem', t('machine_memory'), 'mem', m.memory_percent, capacity(m.memory_used, m.memory_total))}
@@ -2713,7 +2741,7 @@ function renderMachines(data) {
       <div class="hp-machine-timing">
         <div title="${escAttr(`${t('machine_uptime')}: ${uptime}`)}"><span>${icon('clock', 12)} ${escHtml(t('machine_uptime'))}</span><strong>${escHtml(uptime)}</strong></div>
         <div class="hp-machine-sampled" title="${escAttr(`${t('machine_sampled')}: ${validDate ? date.toISOString() : sampled}`)}"><span>${icon('activity', 12)} ${escHtml(t('machine_sampled'))}</span>${validDate ? `<time datetime="${date.toISOString()}">${escHtml(sampled)}</time>` : '<span>—</span>'}</div>
-      </div></div>`;
+      </div></div>${panel?.panel || ''}</div></div>`;
   }).join('');
   if (machineRenderedHtml === html && el.children.length) return;
   machineRenderedHtml = html;
@@ -2730,7 +2758,11 @@ function renderMachines(data) {
     node.removeAttribute('title');
     node.setAttribute('aria-describedby', 'hp-machine-tooltip');
   });
+  const focused = document.activeElement?.id;
   el.replaceChildren(...staging.childNodes);
+  if (focused?.startsWith('machine-toggle-') || focused?.startsWith('machine-link-')) {
+    $(focused)?.focus({preventScroll: true});
+  }
   ensureMachineTooltip(el);
 }
 
@@ -2758,6 +2790,16 @@ function ensureMachineTooltip(grid) {
     machineTooltip.style.top = `${Math.max(8, top)}px`;
   };
   const hide = node => { if (active === node) { active = null; machineTooltip.hidden = true; } };
+  grid.addEventListener('click', event => {
+    const button = event.target.closest('.hp-machine-toggle');
+    const card = button?.closest('[data-machine]');
+    if (!card) return;
+    const show = card.dataset.view !== 'services';
+    if (show) machineServicesOpen.add(card.dataset.machine);
+    else machineServicesOpen.delete(card.dataset.machine);
+    card.dataset.view = show ? 'services' : 'status';
+    button.setAttribute('aria-expanded', String(show));
+  });
   grid.addEventListener('pointerover', event => { const node = event.target.closest('[data-machine-tip]'); if (node && !node.contains(event.relatedTarget)) show(node); });
   grid.addEventListener('pointerout', event => { const node = event.target.closest('[data-machine-tip]'); if (node && !node.contains(event.relatedTarget)) hide(node); });
   grid.addEventListener('focusin', event => show(event.target.closest('[data-machine-tip]')));
