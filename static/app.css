@@ -12080,3 +12080,13 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
 .hp-remote-dialog-head { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .hp-remote-dialog-head h2 { flex:1; min-width:140px; font-size:16px; }
 .hp-remote-dialog iframe { width:100%; flex:1; min-height:0; border:0; background:#111; }
+
+/* Host measurements: independent cards, including narrow viewports. */
+#hp-workbench .hp-machine-card { min-width:0; padding:16px !important; }
+#hp-workbench .hp-machine-card + .hp-machine-card { border:1px solid var(--border-soft) !important; padding:16px !important; }
+.hp-machine-values { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 16px; margin-top:16px; }
+.hp-machine-values > div { min-width:0; display:flex; flex-direction:column; gap:3px; }
+.hp-machine-values span, .hp-machine-values small, .hp-machine-sampled { color:var(--text-muted); font-size:11px; }
+.hp-machine-values strong { font-size:16px; font-variant-numeric:tabular-nums; }
+.hp-machine-values small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.hp-machine-sampled { margin-top:14px; }

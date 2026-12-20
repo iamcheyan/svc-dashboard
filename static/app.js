@@ -1733,7 +1733,7 @@ async function load(alsoSys) {
         if (publicGithubView() === 'feed') renderPublicFeed();
         if (BOOT.apiData && BOOT.apiData.ok !== false) applyApiData(BOOT.apiData);
         if (BOOT.sysData) renderSys(BOOT.sysData);
-        if (BOOT.vmsData) renderVms(BOOT.vmsData);
+        if (BOOT.machinesData) renderMachines(BOOT.machinesData);
         if (curVmDetailId) openVmDetail(curVmDetailId);
         if (BOOT.chartData !== previousChart) staticChartOffset = 0;
         drawChart();
@@ -1757,7 +1757,7 @@ async function load(alsoSys) {
       } catch (err) {
         console.error("refresh failed", err);
       }
-      if (alsoSys) loadVms(true);
+      if (alsoSys) loadMachines();
     } finally {
       btns.forEach(b => { b.classList.remove("spinning"); b.setAttribute("aria-disabled", "false"); });
       refreshInFlight = null;
@@ -2634,6 +2634,47 @@ async function renderPortalAgent() {
 
 
 
+// Fixed host cards. Missing measurements are never presented as zero.
+let machinesCache = { at: 0, data: null, pending: null };
+async function loadMachines() {
+  if (BOOT.static) { renderMachines(BOOT.machinesData); return; }
+  const now = Date.now();
+  if (machinesCache.data && now - machinesCache.at < 30000) { renderMachines(machinesCache.data); return; }
+  if (machinesCache.pending) return machinesCache.pending;
+  machinesCache.pending = (async () => {
+    try {
+      const response = await fetch('/api/machines', {cache: 'no-store'});
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const data = await response.json();
+      machinesCache.data = data;
+      machinesCache.at = Date.now();
+      renderMachines(data);
+    } catch (_) { machinesCache.data = null; machinesCache.at = Date.now(); renderMachines(null); }
+    finally { machinesCache.pending = null; }
+  })();
+  return machinesCache.pending;
+}
+function renderMachines(data) {
+  const el = $('hp-vms-grid');
+  if (!el) return;
+  const items = Array.isArray(data?.machines) ? data.machines : [];
+  const valid = n => typeof n === 'number' && Number.isFinite(n) && n >= 0;
+  const value = n => valid(n) && n <= 100 ? `${n.toFixed(1)}%` : '—';
+  const total = n => valid(n) && n > 0 ? fmtBytes(n) : '—';
+  el.innerHTML = ['pve', 'grok-bot'].map(id => {
+    const m = items.find(item => item && item.id === id) || {};
+    const title = id === 'pve' ? `${t('machine_local')} · PVE` : 'grok-bot';
+    const status = ['online', 'offline'].includes(m.status) ? m.status : 'unknown';
+    const uptime = valid(m.uptime_seconds) ? (m.uptime_seconds === 0 ? '00:00:00' : fmtUptimeLang(Math.floor(m.uptime_seconds)) || '00:00:00') : '—';
+    const model = typeof m.cpu_model === 'string' && m.cpu_model.trim() ? m.cpu_model.trim() : '—';
+    const cores = Number.isSafeInteger(m.cpu_cores) && m.cpu_cores > 0 ? `${m.cpu_cores} ${t('machine_cores')}` : '—';
+    const date = valid(m.sampled_at) && m.sampled_at > 0 ? new Date(m.sampled_at * 1000) : null;
+    const sampled = date && Number.isFinite(date.getTime()) ? date.toLocaleString() : '—';
+    const rows = [[t('machine_cpu'), value(m.cpu_percent), `${model} · ${cores}`], [t('machine_memory'), value(m.memory_percent), total(m.memory_total)], [t('machine_disk'), value(m.disk_percent), total(m.disk_total)], [t('machine_uptime'), uptime, '']];
+    return `<div class="gpanel hp-vm-card hp-machine-card"><div class="hp-vm-head"><div class="hp-vm-title-wrap"><span class="hp-vm-ico ${status === 'online' ? 'running' : 'stopped'}">${icon('server',15)}</span><span class="hp-vm-name">${escHtml(title)}</span></div><span class="hp-vm-status-badge ${status === 'online' ? 'running' : 'stopped'}">${escHtml(t('machine_' + status))}</span></div><div class="hp-machine-values">${rows.map(([label, val, detail]) => `<div><span>${escHtml(label)}</span><strong>${escHtml(val)}</strong>${detail ? `<small title="${escAttr(detail)}">${escHtml(detail)}</small>` : ''}</div>`).join('')}</div><div class="hp-machine-sampled">${escHtml(t('machine_sampled'))}: ${escHtml(sampled)}</div></div>`;
+  }).join('');
+}
+
 // --- PVE 虚拟机状态面板 (Windows11 / DEBIAN) ---
 let vmsCache = { t: 0, data: null };
 async function loadVms(force) {
@@ -3361,8 +3402,8 @@ async function renderOverview(apiData) {
   renderAlerts(alerts);
   updateBadge(nAlert);
 
-  // 渲染首页工作台活动流与 PVE 虚拟机
-  loadVms();
+  // 渲染首页工作台活动流与机器状态
+  loadMachines();
   if (!BOOT.static) renderHomeActivityLog(events, goals);
 }
 function renderHomeTiles(services) {
@@ -10199,7 +10240,7 @@ setupMagpieLinks();
 renderMonthCalendar();
 bindGithubYearPills();
 load(!BOOT.static);
-loadVms();
+loadMachines();
 renderConnbar();   // 顶栏只读状态
 // AI 清理: 首页面板按钮 + 弹层关闭(独立于工具页惰性初始化, 首页直达)
 $("hp-aiclean-run")?.addEventListener("click", aiCleanHome);
