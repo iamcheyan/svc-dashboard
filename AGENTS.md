@@ -312,6 +312,10 @@ Agent（4 个运行时子页）、网络页头。新增页面照此四段式接�
 - 当前首页顺序（以用户最新要求为准）：今日用量 → GitHub 贡献 → 系统状态/趋势图。今日用量只保留外层面板，五项统计不画内层边框或背景。
 - 运行时采集由 `_scan_lock` 合并并发请求；缓存时间从采集完成时起算，前端也复用正在进行的读取，避免慢采集刚完成就过期重扫。
 
+## 机器卡片的服务入口
+
+私有首页的机器卡片可切换到「服务入口」。`/api/machines` 从运行账号的 `~/.config/svc-dashboard/machine-services.json` 读取链接；每台机器以 `pve` 或 `grok-bot` 为键，内层键为 `magpie`、`tailremote`。只接受指向对应机器的 HTTPS Tailscale Serve 根地址（禁止参数、凭据和 LAN 回退）。新增或改端口前，先用 `tailscale serve status` 核对已有路由是 tailnet-only。此配置不进 Git；公开快照不读取它，静态页也不渲染按钮。
+
 ## 用量 → 脱敏（2026-11-30）
 
 `static/index.html` 的 `#masking-view` 是用量下的脱敏页签（`data-utab="masking"`）。

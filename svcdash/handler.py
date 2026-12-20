@@ -233,8 +233,10 @@ class Handler(BaseHTTPRequestHandler):
             lang = detect_lang(self.headers.get("Accept-Language", ""), urlparse(self.path).query)
             self._send_json(200, {"updated": time.time(), "services": procscan.gather(lang)})
         elif path == "/api/machines":
-            from svcdash import machines
-            self._send_json(200, machines.collect())
+            from svcdash import machine_services, machines
+            data = machines.collect()
+            data['serviceLinks'] = machine_services.links()
+            self._send_json(200, data)
         elif path == "/api/sys":
             self._send_json(200, sysinfo.sys_info())
         elif path == "/api/sys/chart":

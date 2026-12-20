@@ -12,7 +12,7 @@ function setup() {
     createElement() { return { set innerHTML(v) { rendered = v; }, querySelectorAll: () => [], childNodes: [], setAttribute() {}, style: {} }; },
     body: { append() {} },
   };
-  const context = vm.createContext({ document, $: () => grid, t: x => x, icon: () => '', fmtBytes: String,
+  const context = vm.createContext({ document, $: () => grid, t: x => x, icon: () => '', fmtBytes: String, BOOT: {static:true},
     fmtUptimeLang: String, escHtml: String, escAttr: String, LOCALE_TAG: 'en-US', innerWidth: 1000, innerHeight: 800 });
   vm.runInContext(section, context);
   return { context, render(data) { context.input = data; vm.runInContext('renderMachines(input)', context); return rendered; } };
