@@ -2925,15 +2925,27 @@ function machineFlag(value) {
 let machineRenderedHtml = null;
 const machineServicesOpen = new Set();
 function machineServicePanel(id, links) {
-  const labels = { magpie: ['Magpie', 'spark'], tailremote: ['TailRemote', 'term'] };
+  const labels = {
+    magpie: ['Magpie', 'spark', 'machine_magpie_desc'],
+    tailremote: ['TailRemote', 'term', 'machine_tailremote_desc'],
+    tailscale: ['Tailscale', 'network', 'machine_tailscale_desc'],
+    'tailscale-second': ['Tailscale #2', 'network', 'machine_tailscale_desc'],
+  };
   const rows = links.flatMap(link => {
     if (!link || !Object.hasOwn(labels, link.id) || typeof link.url !== 'string') return [];
     try {
       const url = new URL(link.url);
-      if (url.protocol !== 'https:' || !/^tail[a-z0-9-]+\.ts\.net$/.test(url.hostname.slice(id.length + 1)) ||
-          !url.hostname.startsWith(id + '.') || url.pathname !== '/' || url.username || url.password || url.search || url.hash) return [];
-      url.hostname = linkHost(url.hostname);
-      return [{ id: link.id, url: url.href }];
+      if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) return [];
+      const isTsAdmin = (link.id === 'tailscale' || link.id === 'tailscale-second') &&
+        url.hostname === 'login.tailscale.com' &&
+        /^\/admin\/machines(?:\/100\.\d{1,3}\.\d{1,3}\.\d{1,3})?$/.test(url.pathname);
+      const isTsServe = /^tail[a-z0-9-]+\.ts\.net$/.test(url.hostname.slice(id.length + 1)) &&
+        url.hostname.startsWith(id + '.') && url.pathname === '/';
+      if (!isTsAdmin && !isTsServe) return [];
+      if (isTsServe) url.hostname = linkHost(url.hostname);
+      const name = typeof link.name === 'string' && link.name.trim() ? link.name.trim() : labels[link.id][0];
+      const detail = typeof link.detail === 'string' && link.detail.trim() ? link.detail.trim() : t(labels[link.id][2]);
+      return [{ id: link.id, url: url.href, name, detail }];
     } catch (_) { return []; }
   });
   if (!rows.length) return null;
@@ -2943,8 +2955,8 @@ function machineServicePanel(id, links) {
   </button>`;
   const panel = `<div class="hp-machine-services" id="machine-links-${id}">
     <div class="hp-machine-service-kicker">${icon('lock', 12)} ${escHtml(t('machine_tailscale_only'))}</div>
-    <ul>${rows.map(({id: service, url}) => `<li><a id="machine-link-${id}-${service}" href="${escAttr(url)}" target="_blank" rel="noopener noreferrer">
-      <span class="hp-machine-service-icon">${icon(labels[service][1], 17)}</span><span class="hp-machine-service-label"><strong>${labels[service][0]}</strong><small>${escHtml(t(service === 'magpie' ? 'machine_magpie_desc' : 'machine_tailremote_desc'))}</small></span>${icon('ext', 14)}
+    <ul>${rows.map(({id: service, url, name, detail}) => `<li><a id="machine-link-${id}-${service}" href="${escAttr(url)}" target="_blank" rel="noopener noreferrer">
+      <span class="hp-machine-service-icon">${icon(labels[service][1], 17)}</span><span class="hp-machine-service-label"><strong>${escHtml(name)}</strong><small>${escHtml(detail)}</small></span>${icon('ext', 14)}
     </a></li>`).join('')}</ul>
   </div>`;
   return { button, panel };
