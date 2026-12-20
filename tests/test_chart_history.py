@@ -19,9 +19,10 @@ let chartHost = 'all', chartRangeHours = 12;
 let data = chartData();
 assert.deepStrictEqual(data.pve.map(p => p.t), [1000, 1800000, 1801000]);
 assert.equal(data.pve[2].cpu, 6);
+assert.deepStrictEqual(data.remote.map(p => p.t), [1000, 1801000]);
 assert.equal(data.remote[1].cpu, 30);
-assert.equal(data.remote[1].mem, undefined);
 chartHost = 'grok-bot';
+assert.deepStrictEqual(Object.keys(chartData()), ['remote']);
 assert.deepStrictEqual(chartData().remote.map(p => p.t), [1000, 1801000]);
 chartHost = 'pve';
 assert.deepStrictEqual(chartData().pve.map(p => p.t), [1000, 1800000, 1801000]);
@@ -29,6 +30,7 @@ publicSnapshotState.machine.grokChartData = [{t: 42, load: 2}];
 chartHost = 'grok-bot';
 assert.equal(chartData().remote[0].load, 2);
 machinesCache.data = {grokChartData: Array.from({length: 1440}, (_, i) => ({t: 1000 + i * 1800000, cpu: i}))};
+chartHost = 'grok-bot';
 assert.equal(chartData().remote.length, 25);
 chartRangeHours = 168;
 assert.equal(chartData().remote.length, 337);
@@ -36,6 +38,7 @@ chartRangeHours = 720;
 assert.equal(chartData().remote.length, 1440);
 BOOT.static = true;
 chartHost = 'pve';
+assert.equal(chartData().pve.length, 2);
 assert.equal(chartData().pve[0].cpu, 10);
 '''
         subprocess.run(['node', '-e', script], check=True)

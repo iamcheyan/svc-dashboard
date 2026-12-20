@@ -8999,7 +8999,7 @@ if (TOUCH) document.addEventListener("touchend", (e) => {
 //     横向手势交给原生滚动, 让 .act-repos-scroll / .filters 等横向容器可滑动查看被裁剪的内容 ---
 
 // --- 负载/CPU 折线图(最近 24 采样存 localStorage, 捏合调时间窗) ---
-const chart = $("chart-plots");
+const chart = $("chart");
 const chartTip = $("chart-tip");
 if (chartTip) document.body.appendChild(chartTip);
 let chartHost = "all";
@@ -9060,56 +9060,67 @@ function chartSources() {
 }
 function chartData() {
   const sources = chartSources(), result = {};
-  const hostPoints = Object.entries(sources).filter(([host]) => chartHost === "all" || chartHost === (host === "remote" ? "grok-bot" : host));
-  const end = Math.max(0, ...hostPoints.flatMap(([, points]) => points.map(p => p.t)));
-  const start = end - chartRangeHours * 3600000;
-  for (const [host, points] of hostPoints) {
-    const merged = new Map();
-    for (const point of points) merged.set(point.t, { ...point });
-    if (host === "pve" && !BOOT.static) for (const point of liveChartPoints) merged.set(point.t, { ...point });
-    result[host] = [...merged.values()].sort((a, b) => a.t - b.t).filter(p => p.t >= start && p.t <= end);
+  const hosts = chartHost === "all" ? ["pve", "remote"] : [chartHost === "grok-bot" ? "remote" : "pve"];
+  const mergedByHost = Object.fromEntries(hosts.map(host => {
+    const points = new Map((sources[host] || []).map(point => [point.t, { ...point }]));
+    if (host === "pve" && !BOOT.static) for (const point of liveChartPoints) points.set(point.t, { ...point });
+    return [host, [...points.values()].sort((a, b) => a.t - b.t)];
+  }));
+  if (chartHost === "pve") {
+    result.pve = mergedByHost.pve.slice(-120);
+    return result;
   }
+  const end = Math.max(0, ...Object.values(mergedByHost).flat().map(point => point.t));
+  const start = end - chartRangeHours * 3600000;
+  for (const host of hosts) result[host] = mergedByHost[host].filter(point => point.t >= start && point.t <= end);
   return result;
 }
 function drawChart() {
   if (!chart) return;
-  const wrap = $("chart-plots");
-  const data = chartData();
-  const hosts = chartHost === "all" ? ["pve", "remote"] : [chartHost === "grok-bot" ? "remote" : chartHost];
-  const metrics = [["cpu", t("sys_cpu"), "--ch-cpu", 100, "%"], ["load", t("sys_load"), "--ch-load", null, ""], ["mem", t("sys_mem"), "--ch-mem", 100, "%"], ["swap", "Swap", "--ch-swap", 100, "%"]];
-  const selected = hosts.flatMap(host => data[host] || []);
-  const empty = $("chart-empty");
-  if (!selected.length) { if (empty) empty.style.display = ""; if (wrap) wrap.replaceChildren(); if (chartTip) chartTip.hidden = true; return; }
+  const rect = chart.getBoundingClientRect(), w = Math.round(rect.width || chart.clientWidth), h = Math.round(rect.height || chart.clientHeight || 220);
+  if (w <= 0 || h <= 0) return;
+  const dpr = window.devicePixelRatio || 1, targetW = Math.round(w * dpr), targetH = Math.round(h * dpr);
+  if (chart.width !== targetW || chart.height !== targetH) { chart.width = targetW; chart.height = targetH; }
+  const ctx = chart.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+  const data = chartData(), hosts = chartHost === "all" ? ["pve", "remote"] : [chartHost === "grok-bot" ? "remote" : "pve"];
+  const selected = hosts.flatMap(host => (data[host] || []).map(point => ({ host, point })));
+  const empty = $("chart-empty"), win = $("chart-win");
+  if (!selected.length) { if (empty) empty.style.display = ""; if (win) win.textContent = ""; if (chartTip) chartTip.hidden = true; return; }
   if (empty) empty.style.display = "none";
-  const end = Math.max(0, ...selected.map(p => p.t));
-  const start = end - chartRangeHours * 3600000;
-  const formatTime = value => new Intl.DateTimeFormat(LOCALE_TAG, { month:"short", day:"numeric", hour:"2-digit", minute:"2-digit" }).format(new Date(value));
-  if (wrap && !wrap.children.length) wrap.innerHTML = metrics.map(([key,label]) => `<section class="chart-metric"><b>${escHtml(label)}</b><canvas data-metric="${key}" height="92" aria-label="${escAttr(label)}"></canvas><div class="chart-times"><span>${escHtml(formatTime(start))}</span><span>${escHtml(formatTime(end))}</span></div></section>`).join("");
-  const cs = getComputedStyle(document.documentElement), colors = { pve: cs.getPropertyValue("--ch-cpu").trim() || "#3572b0", remote: cs.getPropertyValue("--ch-swap").trim() || "#8d6a9e" };
-  for (const canvas of wrap.querySelectorAll("canvas[data-metric]")) {
-    const key = canvas.dataset.metric, metric = metrics.find(m => m[0] === key), rect = canvas.getBoundingClientRect(), w = rect.width, h = 92, dpr = devicePixelRatio || 1;
-    if (!w) continue;
-    canvas.width = Math.round(w*dpr); canvas.height = Math.round(h*dpr);
-    const ctx = canvas.getContext("2d"); ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,w,h);
-    const values = hosts.flatMap(host => data[host] || []).map(p => p[key] == null ? NaN : Number(p[key])).filter(Number.isFinite);
-    const max = metric[3] || Math.max(1, ...values) * 1.12;
-    ctx.strokeStyle = cs.getPropertyValue("--ch-grid") || "#555"; ctx.beginPath(); ctx.moveTo(0,h-1); ctx.lineTo(w,h-1); ctx.stroke();
-    for (const host of hosts) {
-      const points = data[host] || []; ctx.strokeStyle = colors[host]; ctx.lineWidth = 1.8; ctx.setLineDash(host === "remote" ? [5,4] : []); ctx.beginPath(); let began = false, previous = null;
-      const intervals = points.slice(1).map((point, i) => point.t - points[i].t).filter(n => n > 0).sort((a, b) => a - b);
-      const gapLimit = intervals.length ? Math.min(intervals[Math.floor((intervals.length - 1) / 2)] * 1.5, 45 * 60 * 1000) : 0;
-      points.forEach(p => { const value = p[key] == null ? NaN : Number(p[key]); if (!Number.isFinite(value)) { previous = null; return; } const x = end === start ? w/2 : (p.t-start)/(end-start)*w, y = h-5-Math.max(0,Math.min(1,value/max))*(h-14); if (!began || !previous || p.t - previous.t > gapLimit) ctx.moveTo(x,y); else ctx.lineTo(x,y); began=true; previous=p; }); ctx.stroke(); ctx.setLineDash([]);
+  const end = Math.max(...selected.map(item => item.point.t));
+  const start = chartHost === "pve" ? Math.min(...selected.map(item => item.point.t)) : end - chartRangeHours * 3600000;
+  const span = Math.max(1, end - start), left = 10, right = w - 10, top = 24, bottom = h - 22;
+  const xAt = timestamp => left + (right - left) * Math.max(0, Math.min(1, (timestamp - start) / span));
+  const maxLoad = Math.max(2, ...selected.map(({point}) => Number(point.load)).filter(Number.isFinite)) * 1.08;
+  const yAt = (key, value) => bottom - Math.max(0, Math.min(1, Number(value) / (key === "load" ? maxLoad : 100))) * (bottom - top);
+  const cs = getComputedStyle(document.documentElement), color = key => cs.getPropertyValue({cpu:"--ch-cpu",load:"--ch-load",mem:"--ch-mem",swap:"--ch-swap"}[key]).trim() || "#888";
+  ctx.strokeStyle = cs.getPropertyValue("--ch-grid").trim() || "#777"; ctx.lineWidth = 1;
+  for (let i = 0; i < 4; i++) { const y = top + (bottom - top) * i / 3; ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y); ctx.stroke(); }
+  const metrics = [["cpu", t("sys_cpu"), "%"], ["load", t("sys_load"), ""], ["mem", t("sys_mem"), "%"], ["swap", "Swap", "%"]];
+  for (const host of hosts) for (const [key] of metrics) {
+    const points = (data[host] || []).filter(point => point[key] != null && Number.isFinite(Number(point[key])));
+    if (!points.length) continue;
+    ctx.strokeStyle = color(key); ctx.lineWidth = 1.8; ctx.setLineDash(host === "remote" ? [6, 4] : []); ctx.beginPath();
+    let previous = null;
+    for (const point of points) {
+      const x = xAt(point.t), y = yAt(key, point[key]);
+      if (previous && point.t - previous.t <= 45 * 60 * 1000) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+      previous = point;
     }
-    canvas.onpointermove = event => {
-      const x = event.offsetX, stamp = start + (end-start)*x/w;
-      const near = hosts.map(host => [host, (data[host]||[]).filter(p => p[key] != null && Number.isFinite(Number(p[key]))).reduce((best,p) => Math.abs(p.t-stamp)<Math.abs((best?.t||Infinity)-stamp)?p:best,null)]).filter(([,p]) => p && Math.abs(p.t-stamp) < (end-start || 1)/w*4);
-      if (!near.length || !chartTip) return;
-      const when = formatTime(near[0][1].t);
-      chartTip.innerHTML = `<time class="chart-tip-time">${escHtml(when)}</time><div class="chart-tip-rows">${near.map(([host,p]) => `<div class="chart-tip-row"><span>${host === "pve" ? "PVE" : "grok-bot"}</span><b>${Number(p[key]).toFixed(key === "load" ? 2 : 1)}${metric[4]}</b></div>`).join("")}</div>`;
-      chartTip.hidden = false; chartTip.style.left = `${Math.min(innerWidth-130,Math.max(130,event.clientX))}px`; chartTip.style.top = `${Math.max(8,event.clientY-70)}px`;
-    };
-    canvas.onpointerleave = () => { if (chartTip) chartTip.hidden = true; };
+    ctx.stroke(); ctx.setLineDash([]); ctx.fillStyle = color(key);
+    for (const point of points) { ctx.beginPath(); ctx.arc(xAt(point.t), yAt(key, point[key]), 2.1, 0, Math.PI * 2); ctx.fill(); }
   }
+  const formatTime = value => new Intl.DateTimeFormat(LOCALE_TAG, { month:"short", day:"numeric", hour:"2-digit", minute:"2-digit" }).format(new Date(value));
+  ctx.font = "11px system-ui"; ctx.fillStyle = cs.getPropertyValue("--text-soft").trim() || "#777"; ctx.textAlign = "left"; ctx.fillText(formatTime(start), left, h - 5); ctx.textAlign = "right"; ctx.fillText(formatTime(end), right, h - 5);
+  chart.onpointermove = event => {
+    const stamp = start + (end - start) * (event.offsetX - left) / Math.max(1, right - left), tolerance = Math.max(300000, span / Math.max(1, right - left) * 6);
+    const nearest = hosts.map(host => { const point = (data[host] || []).reduce((best, item) => Math.abs(item.t - stamp) < Math.abs((best?.t ?? Infinity) - stamp) ? item : best, null); return [host, point]; }).filter(([,point]) => point && Math.abs(point.t - stamp) <= tolerance);
+    if (!nearest.length || !chartTip) return;
+    const when = formatTime(nearest.reduce((a, [,p]) => Math.abs(a.t - stamp) < Math.abs(p.t - stamp) ? a : p).t);
+    chartTip.innerHTML = `<time class="chart-tip-time">${escHtml(when)}</time><div class="chart-tip-rows">${nearest.map(([host,point]) => `<section class="chart-tip-host"><b>${host === "pve" ? "PVE" : "grok-bot"}</b>${metrics.map(([key,label,unit]) => point[key] == null ? "" : `<div class="chart-tip-row"><span><i style="background:${escAttr(color(key))}"></i>${escHtml(label)}</span><b>${Number(point[key]).toFixed(key === "load" ? 2 : 1)}${unit}</b></div>`).join("")}</section>`).join("")}</div>`;
+    chartTip.hidden = false; chartTip.style.left = `${Math.min(innerWidth - 150, Math.max(150, event.clientX))}px`; chartTip.style.top = `${Math.max(8, event.clientY - 90)}px`;
+  };
+  chart.onpointerleave = () => { if (chartTip) chartTip.hidden = true; };
 }
 document.querySelectorAll("[data-chart-range]").forEach(button => button.addEventListener("click", () => {
   chartRangeHours = Number(button.dataset.chartRange);
