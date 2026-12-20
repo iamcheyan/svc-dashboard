@@ -40,17 +40,17 @@
   const runtimeCSS=`
     :host { display:block; min-width:0; color:var(--text-title); font-family:inherit; }
     :host .mp-native-body input[type="search"] { display:none !important; }
-    :host(#magpie-native-usage) .svc-static-note,
-    :host(#magpie-native-usage) .usage-head > :is(#usageTab,#period,#sessRange,#ctxRange,.grow) { display:none !important; }
-    :host(#magpie-native-usage) .usage-head { height:auto; min-height:34px; flex-wrap:wrap; }
-    :host(#magpie-native-usage) .usage-head > .usage-cost { order:0; margin-left:0; }
-    :host(#magpie-native-usage) .usage-head > .usage-refresh { order:1; margin-right:0; }
-    :host(#magpie-native-usage) #usageRangeMenu:not([hidden]) {
+    :host(.magpie-native-usage) .svc-static-note,
+    :host(.magpie-native-usage) .usage-head > :is(#usageTab,#period,#sessRange,#ctxRange,.grow) { display:none !important; }
+    :host(.magpie-native-usage) .usage-head { height:auto; min-height:34px; flex-wrap:wrap; }
+    :host(.magpie-native-usage) .usage-head > .usage-cost { order:0; margin-left:0; }
+    :host(.magpie-native-usage) .usage-head > .usage-refresh { order:1; margin-right:0; }
+    :host(.magpie-native-usage) #usageRangeMenu:not([hidden]) {
       display:inline-flex; order:2; margin-left:auto; padding-inline:8px;
       font-size:13px; border:1px solid var(--svc-line); background:var(--svc-card);
     }
     @media (max-width:768px) {
-      :host(#magpie-native-usage) #usageRangeMenu:not([hidden]) { min-height:44px; }
+      :host(.magpie-native-usage) #usageRangeMenu:not([hidden]) { min-height:44px; }
     }
     .mp-native-html { --bg:var(--svc-bg); --card:var(--svc-card); --card-2:var(--svc-hover); --fg:var(--svc-fg); --fg-2:var(--svc-text); --muted:var(--svc-muted); --faint:var(--svc-muted); --line:var(--svc-line); --line-2:var(--svc-line); --accent:var(--svc-accent); --font:var(--svc-font); --font-choice:var(--svc-font); --font-ui:var(--svc-font); color:var(--fg); font:13px/1.5 var(--svc-font); height:auto; min-width:0; }
     .mp-native-body { display:block !important; height:auto !important; min-height:0 !important; min-width:0 !important; width:100%; margin:0 !important; padding:0 !important; overflow:visible !important; background:transparent !important; font-family:var(--svc-font) !important; }
@@ -235,7 +235,12 @@
     const timers=new Set(),intervals=new Set(),rafs=new Set(),requests=new Set(),listeners=[];
     const eventWindow=new EventTarget();
     const own={SVC_MAGPIE_SNAPSHOT:options.snapshot || null};
+    own.SVC_MAGPIE_SOURCE = options.source || 'pve';
+    own.SVC_MAGPIE_UNAVAILABLE = unavailable => {
+      if (typeof options.onUnavailable === 'function') options.onUnavailable(unavailable);
+    };
     const url=new URL('index.html',base);url.searchParams.set('view',options.view);url.searchParams.set('locale',options.lang);url.searchParams.set('theme',options.theme);
+    if(options.source)url.searchParams.set('source',options.source);
     if(options.view==='usage')url.searchParams.set('tab',options.usageTab || 'usage');
     if(options.groupEditor)url.searchParams.set('groupEditor','1');
     const locationProxy=new Proxy(url,{get(target,key){if(key==='reload')return ()=>host.magpieReload();const value=Reflect.get(target,key,target);return typeof value==='function'?value.bind(target):value;},set(target,key,value){return Reflect.set(target,key,value,target);}});

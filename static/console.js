@@ -78,9 +78,8 @@
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     }) }));
     const data = await response.json();
-    if (data.code === "login_required" || data.code === "origin_rejected") {
-      location.replace(`/?lang=${encodeURIComponent(boot.lang)}&login=1${location.hash}`);
-      throw Error("login_required");
+    if (data.code === "origin_rejected") {
+      throw Error("origin_rejected");
     }
     if (!response.ok || data.ok === false) throw Error(data.code || "network_error");
     return data;
@@ -417,14 +416,13 @@
     finally { loading = false; load(); }
   });
   $("console-device-head").addEventListener("click", e => { if (!loading && e.target.closest("[data-devices]")) location.hash = ""; });
-  $("console-logout").addEventListener("click", async () => {
-    const button = $("console-logout"); button.disabled = true;
-    try { await request("/api/auth/logout", {}); location.replace(`/?lang=${boot.lang}`); }
-    catch (e) { notice(codeText(e.message)); button.disabled = false; }
-  });
+  const logoutBtn = $("console-logout");
+  if (logoutBtn) logoutBtn.hidden = true;
   const expiry = $("console-expiry");
-  expiry.dateTime = new Date(boot.expiresAt * 1000).toISOString();
-  expiry.textContent = date(boot.expiresAt);
+  if (expiry && boot.expiresAt) {
+    expiry.dateTime = new Date(boot.expiresAt * 1000).toISOString();
+    expiry.textContent = date(boot.expiresAt);
+  }
   window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden && !loading) load("refresh"); });
   setInterval(() => {

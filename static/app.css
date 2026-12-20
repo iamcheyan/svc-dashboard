@@ -8740,6 +8740,45 @@ body.is-static #tmux-panel .th-detail-body { padding-top: 2px; }
 }
 
 #activity-tasks > #tmux-panel { border:0; padding:0; background:transparent; box-shadow:none; }
+.hp-usage-head-actions { display:inline-flex; align-items:center; gap:10px; flex-wrap:wrap; margin-inline-start:auto; }
+.magpie-source-switch {
+  display:inline-flex; align-items:center; gap:2px; padding:2px;
+  border:1px solid var(--border-soft); border-radius:7px; background:transparent;
+}
+.magpie-source-switch[hidden] { display:none; }
+.magpie-source-switch button {
+  min-height:24px; padding:2px 9px; border:0; border-radius:5px;
+  background:transparent; color:var(--text-dim); font:600 11px inherit;
+  cursor:pointer; white-space:nowrap; transition:background .15s, color .15s;
+}
+.magpie-source-switch button:hover { color:var(--text-title); }
+.magpie-source-switch button[aria-pressed="true"] {
+  background:var(--bg-active); color:var(--text-title);
+}
+.magpie-source-switch button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.magpie-source-banner {
+  display:flex; align-items:center; gap:8px; margin:14px 0 8px; padding:6px 10px;
+  border:1px solid var(--border-soft); border-radius:8px; background:var(--bg-elev);
+  color:var(--text-title); font-size:12px; font-weight:650;
+}
+.magpie-source-banner[hidden] { display:none; }
+.magpie-source-banner > span { display:inline-flex; align-items:center; gap:6px; }
+.magpie-source-banner small { margin-inline-start:auto; color:var(--text-dim); font-size:11px; font-weight:500; }
+.magpie-source-summary { margin:4px 0 14px; padding-bottom:12px; border-bottom:1px solid var(--border-soft); }
+.magpie-source-summary[hidden] { display:none; }
+.magpie-source-summary > h3 { margin:0 0 8px; color:var(--text-dim); font-size:12px; font-weight:650; }
+.magpie-source-summary > p { margin:6px 0 0; color:var(--text-dim); font-size:11.5px; }
+.hp-quota-source, .hp-route-source, .mp-acc-source {
+  display:inline-flex; align-items:center; padding:1px 6px; border-radius:999px;
+  border:1px solid var(--border-soft); background:var(--bg-elev);
+  color:var(--text-dim); font-size:10px; font-weight:600; line-height:1.4; white-space:nowrap;
+}
+.hp-route-source { margin-inline-end:6px; }
+.magpie-native-usage .usage-head { margin-top:6px; }
+@media (max-width:700px) {
+  .hp-usage-head-actions { gap:6px; }
+  .magpie-source-switch button { padding:2px 7px; font-size:10.5px; }
+}
 .magpie-native-view { display:block; min-width:0; min-height:240px; color:var(--text-title); }
 #agent-view-routing,#agent-view-magpie-usage { min-width:0; }
 .magpie-connection-card { min-width:0; margin:0 !important; padding:0 !important; }
@@ -10663,7 +10702,8 @@ header :is(.lang-trigger,.theme-toggle,#refresh,.h-login-btn):focus-visible { ou
 #hp-live-routing-view { display:grid; gap:0; font-size:12px; }
 #hp-routing-note { margin:0 0 6px; }
 .sample-info { position:relative; display:inline; vertical-align:baseline; }
-.sample-info > summary { display:inline; width:auto; height:auto; padding:0; border:0; border-radius:0; color:var(--text-dim); background:transparent; cursor:pointer; list-style:none; font-size:13px; line-height:inherit; }
+.sample-info > summary { display:inline-flex; align-items:center; vertical-align:-2px; width:auto; height:auto; padding:0; border:0; border-radius:0; color:var(--text-dim); background:transparent; cursor:pointer; list-style:none; font-size:13px; line-height:1; }
+.sample-info > summary svg { display:block; }
 .sample-info > summary::-webkit-details-marker { display:none; }
 .sample-info > summary:focus-visible { outline:none; color:var(--accent); text-decoration:underline; text-underline-offset:2px; }
 .sample-info-text { vertical-align:baseline; }
@@ -10743,8 +10783,8 @@ header :is(.lang-trigger,.theme-toggle,#refresh,.h-login-btn):focus-visible { ou
   #hp-workbench .hp-side-col > :not(:first-child) { padding-top:16px !important; }
 }
 @media (max-width:768px) {
-  #hp-workbench .hp-side-col { order:-1; border-top:0; padding-top:0; }
-  #hp-workbench .hp-main-col { border-top:1px solid var(--border-soft); padding-top:16px; }
+  #hp-workbench .hp-main-col { order:-1; border-top:0; padding-top:0; }
+  #hp-workbench .hp-side-col { border-top:1px solid var(--border-soft); padding-top:16px; }
 }
 
 /* Fit the contribution calendar to the available width without an inner scroll. */
@@ -12164,23 +12204,73 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
 .hp-machine-service-label { display:grid; gap:3px; font-size:13px; }
 .hp-machine-service-label small, .hp-machine-services a > .ic { color:var(--text-muted); font-size:11px; }
 
-.chart-filters,.chart-key { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0; }
-.chart-filters button { cursor:pointer; border:1px solid var(--border); border-radius:999px; padding:5px 12px; background:transparent; color:inherit; }
-.chart-filters button[aria-pressed="true"] { background:var(--bg-elev); font-weight:700; }
-.chart-key { font-size:11px; }
-.chart-key i { display:inline-block; width:16px; border-top:2px solid currentColor; vertical-align:middle; }
-.chart-key i.pve { color:var(--text-title); }
-.chart-key i.remote { color:var(--text-title); border-top-style:dashed; }
-.chart-metric-key i.cpu { color:var(--ch-cpu); } .chart-metric-key i.load { color:var(--ch-load); }
-.chart-metric-key i.mem { color:var(--ch-mem); } .chart-metric-key i.swap { color:var(--ch-swap); }
-.chart-metric-key i { border:0; width:7px; height:7px; border-radius:50%; background:currentColor; }
-.chart-tip-rows { display:grid; gap:8px; }
-.chart-tip-host > b { display:block; margin:2px 0 3px; color:var(--text-title); font-size:11px; }
-.chart-tip-row { display:flex; align-items:center; justify-content:space-between; gap:12px; font-size:11px; }
-.chart-tip-row span { display:inline-flex; align-items:center; gap:6px; color:var(--text-soft); }
-.chart-tip-row i { width:7px; height:7px; flex:none; border-radius:50%; }
-.chart-tip-row b { color:var(--text-title); font:650 11px ui-monospace,monospace; }
-#chart-ranges[hidden] { display:none; }
-#chart-wrap .chart-heading { flex-wrap:wrap; }
-#chart-wrap .chart-heading .chart-filters { margin:0 0 0 auto; max-width:100%; }
-#chart-wrap .chart-heading h2 { min-width:0; }
+.chart-host-switch {
+  display: inline-flex; align-items: center; gap: 2px; margin-inline-start: auto;
+  padding: 2px; border: 1px solid var(--border-soft); border-radius: 7px;
+}
+.chart-host-switch[hidden] { display: none; }
+.chart-host-switch button {
+  min-height: 24px; padding: 2px 9px; border: 0; border-radius: 5px;
+  background: transparent; color: var(--text-dim); font: 600 11px inherit;
+  cursor: pointer; white-space: nowrap; transition: background .15s, color .15s;
+}
+.chart-host-switch button:hover { color: var(--text-title); }
+.chart-host-switch button[aria-pressed="true"] {
+  background: var(--bg-active); color: var(--text-title);
+}
+.chart-host-switch button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* Grok Bot wake controls & webhook configuration dialog. */
+.hp-machine-wake, .hp-machine-wake-cfg {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-height: 32px; padding: 3px 9px; border: 1px solid var(--border-soft); border-radius: 8px;
+  background: transparent; color: var(--text-title); font: inherit; font-size: 11px; font-weight: 600;
+  cursor: pointer; white-space: nowrap; transition: background .15s, border-color .15s, color .15s;
+}
+.hp-machine-wake-cfg { width: 32px; padding: 0; color: var(--text-muted); }
+.hp-machine-wake:hover, .hp-machine-wake-cfg:hover { background: var(--bg-hover); color: var(--text-title); }
+.hp-machine-wake[data-offline="1"] {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border-soft));
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent);
+}
+.hp-machine-wake[data-offline="1"]:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.hp-machine-wake:disabled, .hp-machine-wake-cfg:disabled { opacity: .55; cursor: wait; }
+.hp-machine-wake:focus-visible, .hp-machine-wake-cfg:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.grok-wake-inline {
+  display: inline-flex; align-items: center; gap: 4px; margin-inline-start: 8px;
+  min-height: 24px; padding: 2px 8px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border-soft));
+  border-radius: 99px; background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer;
+}
+.grok-wake-inline:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.grok-wake-inline:disabled { opacity: .55; cursor: wait; }
+
+.grok-wake-dialog h2 { display: inline-flex; align-items: center; gap: 7px; }
+.grok-wake-state {
+  margin: 10px 0 12px; padding: 8px 10px; border-radius: 8px; font-size: 12px; line-height: 1.5;
+  background: var(--bg-panel); border: 1px solid var(--border-soft); color: var(--text-mid);
+}
+.grok-wake-state[data-configured="1"] {
+  border-color: color-mix(in srgb, var(--c-green) 40%, var(--border-soft));
+  color: var(--text-title);
+}
+.grok-wake-form { display: grid; gap: 12px; }
+.grok-wake-field { display: grid; gap: 5px; font-size: 12px; font-weight: 600; color: var(--text-title); }
+.grok-wake-field input {
+  box-sizing: border-box; width: 100%; min-height: 38px; padding: 8px 10px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bg-panel);
+  color: var(--text-title); font: 400 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.grok-wake-field input:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
+.grok-wake-status { margin: 0; min-height: 18px; font-size: 12.5px; line-height: 1.5; color: var(--text-mid); }
+.grok-wake-status[data-tone="ok"] { color: var(--c-green); }
+.grok-wake-status[data-tone="err"] { color: var(--c-red); }
+.grok-wake-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; }
+.grok-wake-actions-right { display: flex; align-items: center; gap: 8px; margin-inline-start: auto; }
+.grok-wake-actions .btn { min-height: 36px; display: inline-flex; align-items: center; gap: 5px; }
+@media (max-width: 600px) {
+  .grok-wake-actions .btn { min-height: 40px; }
+  .grok-wake-field input { min-height: 42px; font-size: 14px; }
+}

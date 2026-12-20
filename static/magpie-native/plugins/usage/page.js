@@ -1,8 +1,6 @@
 // The Usage page's code (client.js has its markup and hooks): run after
 // app.js, whose helpers and state it shares, and before start.js shows the
 // first page.
-let usageHidOpen = false; // the hidden agents shown under their line
-
 // What was read back from the archive, by "<date>/<id>": the archive's
 // copy, or {busy} while it is read, or {error}.
 const archivedCalls = new Map();
@@ -1775,6 +1773,7 @@ function ledLoadContent(r) {
     // ended nearest the request's own end is its call
     const at = r.source === "log" ? t0 : t0 + (r.ms || 0);
     const q = new URLSearchParams({ agent: r.agent, session: r.native_session || r.session || "", from: new Date(a).toISOString(), to: new Date(b).toISOString(), at: new Date(at).toISOString() });
+    if (r.machineSource) q.set("source", r.machineSource);
     const pending = api("usage/requests/content?" + q).catch(() => ({ found: false, why: "read" })).then((c) => {
       if (!c.found && ledContent.get(key) === pending) ledContent.delete(key);
       return c;
@@ -3194,6 +3193,7 @@ function sessCtxLine(s, shown) {
   if (!got || (!got.wait && Date.now() - got.at > SESS_CTX_AGAIN)) {
     got = { at: Date.now(), c: got?.c, wait: null };
     const q = new URLSearchParams({ agent: s.agent, id: s.id, from: s.start || s.last || "", to: s.last || "" });
+    if (s.machineSource) q.set("source", s.machineSource);
     got.wait = api("context/session?" + q).then((d) => { got.c = d?.session || null; }, () => {}).finally(() => { got.wait = null; got.at = Date.now(); });
     sessCtxLines.set(k, got);
   }
