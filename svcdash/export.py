@@ -588,7 +588,7 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
         machine_pages[lang] = {
             "apiData": api_data,
             "sysData": clean_sysdata,
-            "machinesData": machines_data,
+            "machinesData": machines.public_data(machines_data),
             "goalsData": public_goals,
             "reposData": _mask_local_identities(
                 deep_sanitize(repos_data, mask_ips=True, mask_paths=True),

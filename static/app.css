@@ -9901,7 +9901,11 @@ button.hp-cal-cell:focus-visible { outline: 2px solid var(--accent); outline-off
 }
 
 
-/* Host cards: compact resource overview with a visual load gauge. */
+.hp-machine-location { display:flex; flex-wrap:wrap; align-items:center; gap:5px; margin:-3px 0 11px; color:var(--text-soft); font-size:10.5px; }
+.hp-machine-location > span { display:inline-flex; align-items:center; gap:3px; padding:3px 6px; border:1px solid var(--border-faint); border-radius:999px; background:var(--bg-elev); }
+.hp-machine-location > span:first-child { color:var(--text-title); }
+.hp-machine-address b { color:var(--text-muted); font-weight:600; }
+
 .hp-machine-overview { display:flex; align-items:center; gap:14px; min-width:0; margin:0 0 12px; }
 .hp-machine-donut { width:72px; height:72px; flex:0 0 72px; border-radius:50%; display:grid; place-items:center; position:relative; background:conic-gradient(var(--ch-cpu, #38bdf8) 0 var(--cpu), var(--ch-mem, #34d399) var(--cpu) calc(var(--cpu) + var(--mem)), var(--ch-disk, #a78bfa) calc(var(--cpu) + var(--mem)) calc(var(--cpu) + var(--mem) + var(--disk)), var(--border-soft, #273449) 0); }
 .hp-machine-donut::after { content:""; position:absolute; inset:8px; border-radius:50%; background:var(--bg-card); }
