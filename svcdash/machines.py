@@ -23,10 +23,10 @@ _REMOTE_HISTORY_PATH = os.path.expanduser('~/.local/state/svc-dashboard/grok-bot
 _REMOTE_CACHE_TTL = 1800
 _REMOTE_CACHE_PATH = os.environ.get('SVC_DASHBOARD_MACHINE_CACHE',
                                    os.path.expanduser('~/.local/state/svc-dashboard/grok-bot.json'))
-# grok-bot location is an approximate geolocation of its observed public egress,
-# not proof of the machine's physical location (checked 2026-12-20).
-_REGION = {'pve': 'Japan · Tokyo', 'grok-bot': 'Japan · Tokyo'}
-_COUNTRY = {'pve': 'JP', 'grok-bot': 'JP'}
+# grok-bot's direct AWS IP echo matched AWS's published EC2 us-east-2
+# prefix (2026-12-20). The guest cannot read the underlying instance metadata.
+_REGION = {'pve': 'Japan · Tokyo', 'grok-bot': 'US · Ohio (AWS)'}
+_COUNTRY = {'pve': 'JP', 'grok-bot': 'US'}
 _REMOTE_SCRIPT = r'''import json, os, shutil, socket, time
 
 def read(path):
