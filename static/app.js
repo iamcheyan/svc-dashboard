@@ -251,6 +251,7 @@ async function loadStaticMachineSnapshot(force = false) {
   Object.assign(BOOT, page);
   if (BOOT.static) renderMagpieUpdateOffer(page.magpieUpdate);
   BOOT.chartData = Array.isArray(value.chartData) ? value.chartData : [];
+  BOOT.grokChartData = Array.isArray(value.grokChartData) ? value.grokChartData : [];
   BOOT.extensionCatalog = value.extensionCatalog && typeof value.extensionCatalog === 'object' ? value.extensionCatalog : null;
   BOOT.generatedAt = Number(value.generated_at) || 0;
   if (BOOT.static) renderMagpieUpdateOffer(page.magpieUpdate);
@@ -1734,6 +1735,7 @@ async function load(alsoSys) {
         if (BOOT.sysData) renderSys(BOOT.sysData);
         if (BOOT.machinesData) renderMachines(BOOT.machinesData);
         if (curVmDetailId) openVmDetail(curVmDetailId);
+        if (BOOT.chartData !== previousChart) staticChartOffset = 0;
         drawChart();
         syncStaticChartReplay();
         refreshHomeUsage(true);
@@ -2647,8 +2649,9 @@ async function loadMachines() {
       machinesCache.data = data;
       machinesCache.at = Date.now();
       renderMachines(data);
+      if (typeof syncStaticChartReplay === 'function') syncStaticChartReplay();
       if (typeof drawChart === 'function') drawChart();
-    } catch (_) { machinesCache.data = null; machinesCache.at = Date.now(); renderMachines(null); if (typeof drawChart === 'function') drawChart(); }
+    } catch (_) { machinesCache.data = null; machinesCache.at = Date.now(); renderMachines(null); if (typeof syncStaticChartReplay === 'function') syncStaticChartReplay(); if (typeof drawChart === 'function') drawChart(); }
     finally { machinesCache.pending = null; }
   })();
   return machinesCache.pending;
@@ -8998,165 +9001,307 @@ if (TOUCH) document.addEventListener("touchend", (e) => {
 // --- 触摸手势: 横向滑动不再用于切页(改由底部页签按钮切换),
 //     横向手势交给原生滚动, 让 .act-repos-scroll / .filters 等横向容器可滑动查看被裁剪的内容 ---
 
-// --- 负载/CPU 折线图(最近 24 采样存 localStorage, 捏合调时间窗) ---
+// --- 负载/CPU 折线图(最近 24 采样, 捏合调时间窗, 右上角可切换 PVE / grok-bot) ---
 const chart = $("chart");
 const chartTip = $("chart-tip");
 if (chartTip) document.body.appendChild(chartTip);
-let chartHost = "all";
-let chartRangeHours = 12;
+let chartHost = "pve";
+let chartDrawState = null;
+let chartHoverIndex = -1;
+let chartPointerClientX = 0;
+let chartPointerFrame = 0;
+let staticChartOffset = 0;
+let chartReplayTimer = null;
+const chartReplayMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 let chartVisible = false;
 let displayedChartSnapshot = null;
-const liveChartPoints = [];
-let liveChartError = false;
-let chartSampleTimer = null;
-let chartSampleAbort = null;
-let chartSampleGeneration = 0;
-let chartLastSampleStart = -Infinity;
+function chartData() {
+  const points = publicSnapshotState.machine?.chartData;
+  if (Array.isArray(points) && points.length) return points;
+  if (Array.isArray(BOOT.chartData) && BOOT.chartData.length) return BOOT.chartData;
+  const fallback = !BOOT.static && Array.isArray(machinesCache.data?.pveChartData)
+    ? machinesCache.data.pveChartData : publicSnapshotState.machine?.pveChartData;
+  return Array.isArray(fallback) ? fallback : [];
+}
+function remoteChartData() {
+  const raw = (!BOOT.static && Array.isArray(machinesCache.data?.grokChartData) && machinesCache.data.grokChartData.length)
+    ? machinesCache.data.grokChartData
+    : (publicSnapshotState.machine?.grokChartData || BOOT.grokChartData || publicSnapshotState.machine?.grokBotChartData || BOOT.grokBotChartData);
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(p => p && Number.isFinite(Number(p.t))).sort((a, b) => a.t - b.t);
+}
+function activeChartData() {
+  if (chartHost === "grok-bot") {
+    const remote = remoteChartData();
+    if (remote.length) return remote.length > 48 ? remote.slice(-48) : remote;
+  }
+  return chartData();
+}
+function syncChartHostSwitch() {
+  const sw = $("chart-host-switch");
+  const hasRemote = remoteChartData().length > 0;
+  if (!hasRemote && chartHost !== "pve") chartHost = "pve";
+  if (!sw) return;
+  sw.hidden = !hasRemote;
+  sw.querySelectorAll("[data-chart-host]").forEach(btn => {
+    btn.setAttribute("aria-pressed", String(btn.dataset.chartHost === chartHost));
+  });
+}
 function syncStaticChartReplay() {
-  if (BOOT.static || !chartVisible || document.hidden) {
-    chartSampleGeneration++;
-    clearTimeout(chartSampleTimer);
-    chartSampleTimer = null;
-    if (chartSampleAbort) chartSampleAbort.abort();
-    chartSampleAbort = null;
+  syncChartHostSwitch();
+  const all = activeChartData();
+  if (chartVisible && !document.hidden && !chartReplayMotionQuery.matches && all.length > 1) {
+    if (!chartReplayTimer) {
+      chartReplayTimer = setInterval(() => {
+        const pts = activeChartData();
+        if (pts.length <= 1) return;
+        staticChartOffset = (staticChartOffset + 1) % pts.length;
+        drawChart();
+      }, 1000);
+    }
+  } else if (chartReplayTimer) {
+    clearInterval(chartReplayTimer);
+    chartReplayTimer = null;
+  }
+}
+let chartWin = 24;
+function chartIndexAt(clientX) {
+  const state = chartDrawState;
+  if (!state || !state.data.length) return -1;
+  const x = clientX - chart.getBoundingClientRect().left;
+  const first = state.X(0), last = state.X(state.data.length - 1);
+  if (x < first - 8 || x > last + 8) return -1;
+  if (state.data.length === 1) return 0;
+  return Math.max(0, Math.min(state.data.length - 1, Math.round((x - first) / state.step)));
+}
+function formatChartTime(ts) {
+  return Number.isFinite(Number(ts))
+    ? new Intl.DateTimeFormat(LOCALE_TAG, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date(Number(ts)))
+    : "—";
+}
+function updateChartTooltip(index) {
+  if (!chartTip || !chartDrawState) return;
+  const state = chartDrawState;
+  const sample = state.data[index];
+  if (!sample) { chartTip.hidden = true; return; }
+  chartTip.innerHTML = `<time class="chart-tip-time">${escHtml(formatChartTime(sample.t))}</time><div class="chart-tip-rows">` +
+    state.series.map(item => {
+      const value = sample[item.key];
+      return `<div class="chart-tip-row"><span><i style="background:${escAttr(item.color)}"></i>${escHtml(item.label)}</span><b>${value == null || !Number.isFinite(Number(value)) ? "—" : escHtml(item.format(value))}</b></div>`;
+    }).join("") + `</div>`;
+  chartTip.hidden = false;
+  const rect = chart.getBoundingClientRect();
+  const tip = chartTip.getBoundingClientRect();
+  const x = rect.left + state.X(index);
+  const maxRight = Math.min(innerWidth - 10, rect.right);
+  const leftPos = x + 12 + tip.width <= maxRight ? x + 12 : Math.max(10, x - tip.width - 12);
+  chartTip.style.left = `${leftPos}px`;
+  chartTip.style.top = `${Math.max(10, Math.min(innerHeight - tip.height - 10, rect.top + 8))}px`;
+}
+function drawChart(now = performance.now()) {
+  if (!chart) return;
+  syncChartHostSwitch();
+  const rect = chart.getBoundingClientRect();
+  const w = Math.round(rect.width || chart.clientWidth);
+  const h = Math.round(rect.height || chart.clientHeight || 150);
+  if (w <= 0 || h <= 0) {
+    requestAnimationFrame(() => { if (chart.clientWidth > 0) drawChart(); });
     return;
   }
-  if (chartSampleTimer !== null || chartSampleAbort) return;
-  const generation = chartSampleGeneration;
-  const delay = Math.max(0, 1000 - (performance.now() - chartLastSampleStart));
-  chartSampleTimer = setTimeout(async () => {
-    chartSampleTimer = null;
-    if (generation !== chartSampleGeneration || BOOT.static || !chartVisible || document.hidden) return;
-    const controller = new AbortController();
-    chartSampleAbort = controller;
-    chartLastSampleStart = performance.now();
-    try {
-      const response = await fetch('/api/sys/chart', { cache: 'no-store', signal: controller.signal });
-      if (!response.ok) throw new Error('HTTP ' + response.status);
-      const sample = await response.json();
-      if (generation !== chartSampleGeneration || controller.signal.aborted) return;
-      liveChartError = false;
-      // The first CPU reading can be null while the server establishes its baseline.
-      if (Number.isFinite(sample.cpu_usage)) {
-        liveChartPoints.push({ t: Date.now(), cpu: sample.cpu_usage,
-          load: sample.loadavg?.[0], mem: sample.mem?.percent, swap: sample.mem?.swap_percent });
-        if (liveChartPoints.length > 120) liveChartPoints.splice(0, liveChartPoints.length - 120);
-      }
-      drawChart();
-    } catch (error) {
-      if (generation === chartSampleGeneration && !controller.signal.aborted) { liveChartError = true; drawChart(); }
-    } finally {
-      if (generation === chartSampleGeneration) { chartSampleAbort = null; syncStaticChartReplay(); }
-    }
-  }, delay);
-}
-function chartSources() {
-  const machine = publicSnapshotState.machine || {};
-  const privateMachines = !BOOT.static ? machinesCache.data : null;
-  const valid = points => (Array.isArray(points) ? points : []).filter(p => p && Number.isFinite(p.t)).sort((a, b) => a.t - b.t);
-  const remote = privateMachines?.grokChartData || machine.grokChartData || BOOT.grokChartData || machine.grokBotChartData || BOOT.grokBotChartData;
-  const pveArchive = privateMachines?.pveChartData || machine.pveChartData || BOOT.pveChartData || machine.chartData || BOOT.chartData;
-  return { pve: valid(pveArchive).concat(BOOT.static ? [] : liveChartPoints), remote: valid(remote) };
-}
-function chartData() {
-  const sources = chartSources(), result = {};
-  const hosts = chartHost === "all" ? ["pve", "remote"] : [chartHost === "grok-bot" ? "remote" : "pve"];
-  const mergedByHost = Object.fromEntries(hosts.map(host => {
-    const points = new Map((sources[host] || []).map(point => [point.t, { ...point }]));
-    if (host === "pve" && !BOOT.static) for (const point of liveChartPoints) points.set(point.t, { ...point });
-    return [host, [...points.values()].sort((a, b) => a.t - b.t)];
-  }));
-  if (chartHost === "pve") {
-    result.pve = mergedByHost.pve.slice(-120);
-    return result;
+  const dpr = window.devicePixelRatio || 1;
+  const targetW = Math.round(w * dpr);
+  const targetH = Math.round(h * dpr);
+  if (chart.width !== targetW || chart.height !== targetH) {
+    chart.width = targetW;
+    chart.height = targetH;
   }
-  const end = Math.max(0, ...Object.values(mergedByHost).flat().map(point => point.t));
-  const start = end - chartRangeHours * 3600000;
-  for (const host of hosts) result[host] = mergedByHost[host].filter(point => point.t >= start && point.t <= end);
-  return result;
-}
-function drawChart() {
-  if (!chart) return;
-  const rect = chart.getBoundingClientRect(), w = Math.round(rect.width || chart.clientWidth), h = Math.round(rect.height || chart.clientHeight || 220);
-  if (w <= 0 || h <= 0) return;
-  const dpr = window.devicePixelRatio || 1, targetW = Math.round(w * dpr), targetH = Math.round(h * dpr);
-  if (chart.width !== targetW || chart.height !== targetH) { chart.width = targetW; chart.height = targetH; }
-  const ctx = chart.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
-  const data = chartData(), hosts = chartHost === "all" ? ["pve", "remote"] : [chartHost === "grok-bot" ? "remote" : "pve"];
-  const selected = hosts.flatMap(host => (data[host] || []).map(point => ({ host, point })));
-  const empty = $("chart-empty"), win = $("chart-win");
-  if (!selected.length) { if (empty) empty.style.display = ""; if (win) win.textContent = ""; if (chartTip) chartTip.hidden = true; return; }
-  if (empty) empty.style.display = "none";
-  const end = Math.max(...selected.map(item => item.point.t));
-  const start = chartHost === "pve" ? Math.min(...selected.map(item => item.point.t)) : end - chartRangeHours * 3600000;
-  const span = Math.max(1, end - start), left = 10, right = w - 10, top = 24, bottom = h - 22;
-  const xAt = timestamp => left + (right - left) * Math.max(0, Math.min(1, (timestamp - start) / span));
-  const maxLoad = Math.max(2, ...selected.map(({point}) => Number(point.load)).filter(Number.isFinite)) * 1.08;
-  const yAt = (key, value) => bottom - Math.max(0, Math.min(1, Number(value) / (key === "load" ? maxLoad : 100))) * (bottom - top);
-  const cs = getComputedStyle(document.documentElement), color = key => cs.getPropertyValue({cpu:"--ch-cpu",load:"--ch-load",mem:"--ch-mem",swap:"--ch-swap"}[key]).trim() || "#888";
-  ctx.strokeStyle = cs.getPropertyValue("--ch-grid").trim() || "#777"; ctx.lineWidth = 1;
-  for (let i = 0; i < 4; i++) { const y = top + (bottom - top) * i / 3; ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(right, y); ctx.stroke(); }
-  const metrics = [["cpu", t("sys_cpu"), "%"], ["load", t("sys_load"), ""], ["mem", t("sys_mem"), "%"], ["swap", "Swap", "%"]];
-  for (const host of hosts) for (const [key] of metrics) {
-    const points = (data[host] || []).filter(point => point[key] != null && Number.isFinite(Number(point[key])));
-    if (!points.length) continue;
-    ctx.strokeStyle = color(key); ctx.lineWidth = 1.8; ctx.setLineDash(host === "remote" ? [6, 4] : []); ctx.beginPath();
-    let previous = null;
-    for (const point of points) {
-      const x = xAt(point.t), y = yAt(key, point[key]);
-      if (previous && point.t - previous.t <= 45 * 60 * 1000) ctx.lineTo(x, y); else ctx.moveTo(x, y);
-      previous = point;
-    }
-    ctx.stroke(); ctx.setLineDash([]); ctx.fillStyle = color(key);
-    for (const point of points) { ctx.beginPath(); ctx.arc(xAt(point.t), yAt(key, point[key]), 2.1, 0, Math.PI * 2); ctx.fill(); }
+  const ctx = chart.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const all = activeChartData();
+  const emptyEl = $("chart-empty");
+  const winEl = $("chart-win");
+  if (!all.length) {
+    chartDrawState = null;
+    chartHoverIndex = -1;
+    if (chartTip) chartTip.hidden = true;
+    if (emptyEl) emptyEl.style.display = "";
+    if (winEl) winEl.textContent = "";
+    return;
   }
-  const formatTime = value => new Intl.DateTimeFormat(LOCALE_TAG, { month:"short", day:"numeric", hour:"2-digit", minute:"2-digit" }).format(new Date(value));
-  ctx.font = "11px system-ui"; ctx.fillStyle = cs.getPropertyValue("--text-soft").trim() || "#777"; ctx.textAlign = "left"; ctx.fillText(formatTime(start), left, h - 5); ctx.textAlign = "right"; ctx.fillText(formatTime(end), right, h - 5);
-  chart.onpointermove = event => {
-    const stamp = start + (end - start) * (event.offsetX - left) / Math.max(1, right - left), tolerance = Math.max(300000, span / Math.max(1, right - left) * 6);
-    const nearest = hosts.map(host => { const point = (data[host] || []).reduce((best, item) => Math.abs(item.t - stamp) < Math.abs((best?.t ?? Infinity) - stamp) ? item : best, null); return [host, point]; }).filter(([,point]) => point && Math.abs(point.t - stamp) <= tolerance);
-    if (!nearest.length || !chartTip) return;
-    const when = formatTime(nearest.reduce((a, [,p]) => Math.abs(a.t - stamp) < Math.abs(p.t - stamp) ? a : p).t);
-    chartTip.innerHTML = `<time class="chart-tip-time">${escHtml(when)}</time><div class="chart-tip-rows">${nearest.map(([host,point]) => `<section class="chart-tip-host"><b>${host === "pve" ? "PVE" : "grok-bot"}</b>${metrics.map(([key,label,unit]) => point[key] == null ? "" : `<div class="chart-tip-row"><span><i style="background:${escAttr(color(key))}"></i>${escHtml(label)}</span><b>${Number(point[key]).toFixed(key === "load" ? 2 : 1)}${unit}</b></div>`).join("")}</section>`).join("")}</div>`;
-    chartTip.hidden = false; chartTip.style.left = `${Math.min(innerWidth - 150, Math.max(150, event.clientX))}px`; chartTip.style.top = `${Math.max(8, event.clientY - 90)}px`;
+  if (emptyEl) emptyEl.style.display = "none";
+  const winSize = Math.min(chartWin, all.length);
+  if (winEl) winEl.textContent = t("chart_win", { n: winSize });
+
+  const offset = chartReplayMotionQuery.matches
+    ? Math.max(0, all.length - winSize)
+    : ((staticChartOffset % all.length) + all.length) % all.length;
+  const data = Array.from({ length: winSize }, (_, i) => all[(offset + i) % all.length]);
+
+  const maxL = Math.max(2, ...all.map(d => Number(d.load) || 0));
+  const step = (w - 24) / Math.max(winSize - 1, 1);
+  const X = i => (w - 12) - (data.length - 1 - i) * step;
+
+  // 主题色从 CSS 变量读取(getComputedStyle), 明暗主题切换即跟随
+  const cs = getComputedStyle(document.documentElement);
+  const cssVar = (n) => cs.getPropertyValue(n).trim();
+  const CH = { cpu: cssVar("--ch-cpu") || "#0a84ff", load: cssVar("--ch-load") || "#30d158",
+               mem: cssVar("--ch-mem") || "#ff9f0a", swap: cssVar("--ch-swap") || "#bf5af2",
+               grid: cssVar("--ch-grid") || "rgba(255,255,255,.08)" };
+  const bgColor = cssVar("--bg-elev") || "#11151c";
+  // 网格线
+  ctx.strokeStyle = CH.grid; ctx.lineWidth = 1;
+  [0.25, 0.5, 0.75].forEach(f => { ctx.beginPath(); ctx.moveTo(0, h * f); ctx.lineTo(w, h * f); ctx.stroke(); });
+
+  // 实际系统曲线只使用真实采样；完整折线每秒向左步进一格，两台机器完全一致。
+  const series = [
+    { key: "cpu", label: t("sys_cpu"), color: CH.cpu, format: v => `${Number(v).toFixed(1)}%`, y: d => h - 6 - (Number(d.cpu) || 0) / 100 * (h - 18) },
+    { key: "mem", label: t("sys_mem"), color: CH.mem, format: v => `${Number(v).toFixed(1)}%`, y: d => h - 6 - (Number(d.mem) || 0) / 100 * (h - 18) },
+    { key: "swap", label: "Swap", color: CH.swap, format: v => `${Number(v).toFixed(1)}%`, y: d => h - 6 - (Number(d.swap) || 0) / 100 * (h - 18) },
+    { key: "load", label: t("sys_load"), color: CH.load, format: v => Number(v).toFixed(2), y: d => h - 6 - (Number(d.load) || 0) / maxL * (h - 18) },
+  ];
+  chartDrawState = { data, w, h, step, X, series, host: chartHost };
+  if (chartHoverIndex >= data.length) chartHoverIndex = data.length - 1;
+
+  const isValid = (d, key) => d && d[key] != null && Number.isFinite(Number(d[key]));
+  const drawLine = (item, width) => {
+    ctx.strokeStyle = item.color;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    let started = false;
+    data.forEach((d, i) => {
+      if (!isValid(d, item.key)) { started = false; return; }
+      const x = X(i), y = item.y(d);
+      if (started) ctx.lineTo(x, y);
+      else { ctx.moveTo(x, y); started = true; }
+    });
+    ctx.stroke();
+    ctx.fillStyle = item.color;
+    data.forEach((d, i) => {
+      if (!isValid(d, item.key)) return;
+      ctx.beginPath(); ctx.arc(X(i), item.y(d), 2.1, 0, Math.PI * 2); ctx.fill();
+    });
   };
-  chart.onpointerleave = () => { if (chartTip) chartTip.hidden = true; };
+  series.forEach(item => drawLine(item, item.key === "load" ? 1.8 : 1.6));
+
+  if (chartHoverIndex >= 0 && data[chartHoverIndex]) {
+    const pointX = X(chartHoverIndex);
+    ctx.strokeStyle = CH.grid; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(pointX, 0); ctx.lineTo(pointX, h); ctx.stroke(); ctx.setLineDash([]);
+    series.forEach(item => {
+      if (!isValid(data[chartHoverIndex], item.key)) return;
+      ctx.beginPath(); ctx.arc(pointX, item.y(data[chartHoverIndex]), 4.4, 0, Math.PI * 2);
+      ctx.fillStyle = item.color; ctx.fill();
+      ctx.strokeStyle = bgColor; ctx.lineWidth = 1.5; ctx.stroke();
+    });
+    updateChartTooltip(chartHoverIndex);
+  }
+
+  // 图例(现代无衬线体防宽体字畸变)
+  ctx.font = "600 11px system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'SF Pro Text', sans-serif";
+  const latestVal = (key) => {
+    for (let i = data.length - 1; i >= 0; i--) {
+      if (isValid(data[i], key)) return Number(data[i][key]);
+    }
+    return null;
+  };
+  const fmtPct = v => v == null ? "—" : v.toFixed(1) + "%";
+  const fmtLoad = v => v == null ? "—" : v.toFixed(1);
+  ctx.fillStyle = CH.cpu; ctx.fillText("CPU " + fmtPct(latestVal("cpu")), 8, 16);
+  ctx.fillStyle = CH.mem; ctx.fillText("mem " + fmtPct(latestVal("mem")), 8, 32);
+  ctx.fillStyle = CH.swap; ctx.fillText("swap " + fmtPct(latestVal("swap")), 8, 48);
+  ctx.fillStyle = CH.load; ctx.fillText("load " + fmtLoad(latestVal("load")), 8, 64);
 }
-document.querySelectorAll("[data-chart-range]").forEach(button => button.addEventListener("click", () => {
-  chartRangeHours = Number(button.dataset.chartRange);
-  document.querySelectorAll("[data-chart-range]").forEach(b => b.setAttribute("aria-pressed", String(b === button)));
-  if (chartTip) chartTip.hidden = true;
-  drawChart();
-}));
-document.querySelectorAll("[data-chart-host]").forEach(button => button.addEventListener("click", () => {
-  chartHost = button.dataset.chartHost;
-  const ranges = $("chart-ranges");
-  if (ranges) ranges.hidden = chartHost === "pve";
-  document.querySelectorAll("[data-chart-host]").forEach(b => b.setAttribute("aria-pressed", String(b === button)));
-  if (chartTip) chartTip.hidden = true;
-  drawChart();
-}));
-if (chart) {
-  const updateChartVisibility = () => {
-    if (!chart) return;
-    const rect = chart.getBoundingClientRect();
-    chartVisible = rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0 && rect.top < innerHeight && rect.left < innerWidth;
+document.querySelectorAll("#chart-host-switch [data-chart-host]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const next = btn.dataset.chartHost;
+    if (!next || next === chartHost) return;
+    chartHost = next;
+    staticChartOffset = 0;
+    chartHoverIndex = -1;
+    if (chartTip) chartTip.hidden = true;
     syncStaticChartReplay();
-  };
+    drawChart();
+  });
+});
+if (chart) {
+  chart.addEventListener("pointerdown", e => {
+    if (e.pointerType !== "touch" || !e.isPrimary) return;
+    chartHoverIndex = chartIndexAt(e.clientX);
+    if (chartHoverIndex < 0 && chartTip) chartTip.hidden = true;
+    drawChart();
+  });
+  document.addEventListener("pointerdown", e => {
+    if (e.pointerType === "touch" && !chart.contains(e.target) && chartHoverIndex >= 0) {
+      chartHoverIndex = -1;
+      if (chartTip) chartTip.hidden = true;
+      drawChart();
+    }
+  });
+  chart.addEventListener("pointermove", e => {
+    chartPointerClientX = e.clientX;
+    if (chartPointerFrame) return;
+    chartPointerFrame = requestAnimationFrame(() => {
+      chartPointerFrame = 0;
+      const index = chartIndexAt(chartPointerClientX);
+      if (index !== chartHoverIndex) {
+        chartHoverIndex = index;
+        if (index < 0 && chartTip) chartTip.hidden = true;
+        drawChart();
+      }
+    });
+  });
+  chart.addEventListener("pointerleave", e => {
+    if (e.pointerType === "touch") return;
+    chartHoverIndex = -1;
+    if (chartTip) chartTip.hidden = true;
+    drawChart();
+  });
+  window.addEventListener("resize", () => requestAnimationFrame(drawChart));
+  mqMobile.addEventListener("change", () => requestAnimationFrame(drawChart));
+  if (window.ResizeObserver) {
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.contentRect.width > 0) drawChart();
+      }
+    });
+    ro.observe(chart);
+    const wrap = $("chart-wrap");
+    if (wrap) ro.observe(wrap);
+  }
   if (window.IntersectionObserver) {
     const chartObserver = new IntersectionObserver(entries => {
-      chartVisible = entries.some(entry => entry.isIntersecting && entry.intersectionRatio > 0);
-      syncStaticChartReplay();
+      const visible = entries.some(entry => entry.isIntersecting);
+      if (visible !== chartVisible) {
+        chartVisible = visible;
+        syncStaticChartReplay();
+      }
     });
     chartObserver.observe(chart);
   } else {
-    window.addEventListener("scroll", updateChartVisibility, true);
-    updateChartVisibility();
+    chartVisible = true;
+    syncStaticChartReplay();
   }
-  window.addEventListener("resize", () => { requestAnimationFrame(drawChart); updateChartVisibility(); });
+  chartReplayMotionQuery.addEventListener("change", () => { syncStaticChartReplay(); drawChart(); });
   document.addEventListener("visibilitychange", syncStaticChartReplay);
   requestAnimationFrame(drawChart);
   setTimeout(drawChart, 150);
+  // 捏合调整时间窗: 两指距离变化 → chartWin 4..24
+  let pinch = null;
+  chart.addEventListener("touchstart", (e) => {
+    if (e.touches.length === 2)
+      pinch = { d: Math.hypot(e.touches[0].clientX - e.touches[1].clientX,
+                              e.touches[0].clientY - e.touches[1].clientY), win: chartWin };
+  }, { passive: true });
+  chart.addEventListener("touchmove", (e) => {
+    if (!pinch || e.touches.length !== 2) return;
+    e.preventDefault();
+    const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX,
+                         e.touches[0].clientY - e.touches[1].clientY);
+    const win = Math.round(Math.max(4, Math.min(24, pinch.win * pinch.d / d)));
+    if (win !== chartWin) { chartWin = win; staticChartOffset = 0; syncStaticChartReplay(); drawChart(); }
+  }, { passive: false });
+  chart.addEventListener("touchend", () => { if (pinch) { pinch = null; haptic(8); } }, { passive: true });
 }
 
 // --- 轮询暂停: 页面不可见时停一切(visibilitychange 埋点) ---

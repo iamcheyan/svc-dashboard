@@ -37,6 +37,7 @@ class MachineExportTest(unittest.TestCase):
         self.home_usage = stack.enter_context(patch('svcdash.home_magpie.collect', return_value={'ok': False}))
         self.remote_machine = stack.enter_context(patch.object(export.machines, '_remote', return_value=None))
         stack.enter_context(patch.object(export, '_machine_chart_history', return_value=[{'t': 1000, 'cpu': 5}]))
+        stack.enter_context(patch.object(export, '_remote_chart_history', return_value=[]))
         stack.enter_context(patch.object(export.goals, 'scan_goals', return_value=[]))
         stack.enter_context(patch.object(export.goals, 'parse_completed_goals', return_value=[]))
         stack.enter_context(patch.object(export.goals, 'parse_watchdog_events', return_value=[{

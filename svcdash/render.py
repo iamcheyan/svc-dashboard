@@ -210,16 +210,24 @@ _frag_locks = {}                 # (frag, lang) -> per-key Lock: 渲染不占全
 _frag_lock = threading.Lock()    # 仅保护上面两个 dict 本身
 
 _SHELL_TPL = None
+_SHELL_TPL_MTIME = None
 _SHELL_TPL_LOCK = threading.Lock()
 _SHELL_LITE = {}   # (lang, dynamic_auth) -> lite 壳(含 {{BOOT_JSON}} 占位)
 
 def _shell_tpl():
-    global _SHELL_TPL
-    if _SHELL_TPL is None:
+    global _SHELL_TPL, _SHELL_TPL_MTIME
+    path = os.path.join(_STATIC_DIR, "index.html")
+    try:
+        mtime = os.stat(path).st_mtime_ns
+    except OSError:
+        mtime = None
+    if _SHELL_TPL is None or (mtime is not None and mtime != _SHELL_TPL_MTIME):
         with _SHELL_TPL_LOCK:
-            if _SHELL_TPL is None:
-                with open(os.path.join(_STATIC_DIR, "index.html"), encoding="utf-8") as f:
+            if _SHELL_TPL is None or (mtime is not None and mtime != _SHELL_TPL_MTIME):
+                with open(path, encoding="utf-8") as f:
                     _SHELL_TPL = f.read()
+                _SHELL_TPL_MTIME = mtime
+                _SHELL_LITE.clear()
     return _SHELL_TPL
 
 def _lite_sysbar(lang):
@@ -328,6 +336,7 @@ def _render_shell_core(host_header, entries, updated_ts, lang, sysdata, *, dynam
     lite = not entries
     cache_key = (lang, dynamic_auth, public_only)
     if lite:
+        _shell_tpl()
         cached = _SHELL_LITE.get(cache_key)
         if cached is not None:
             return cached

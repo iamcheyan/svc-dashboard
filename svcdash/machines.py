@@ -18,6 +18,7 @@ from svcdash import sysinfo
 # against its coordination server; never weaken its SSH options.
 _REMOTE_HOST = 'grok-bot'
 _REMOTE_TIMEOUT = 8
+_REMOTE_CHART_LIMIT = 32
 _REMOTE_HISTORY_LIMIT = 1440  # 30 days at 30-minute cadence
 _LOCAL_HISTORY_LIMIT = 1440
 _LOCAL_HISTORY_PATH = os.path.expanduser('~/.local/state/svc-dashboard/pve-chart-history.json')
@@ -52,6 +53,33 @@ def local_ip(target):
 lan_ip = local_ip(('8.8.8.8', 80))
 tailscale_ip = local_ip(('100.100.100.100', 53))
 print(json.dumps({'cpu_model': model, 'cpu_count': os.cpu_count(), 'lan_ip': lan_ip, 'tailscale_ip': tailscale_ip, 'cpu_usage': round(100*(1-(d-b)/(c-a)), 1) if c>a else None, 'loadavg': list(os.getloadavg()), 'mem': {'total': mem['MemTotal'], 'used': mem['MemTotal']-mem['MemAvailable'], 'available': mem['MemAvailable'], 'percent': round(100*(mem['MemTotal']-mem['MemAvailable'])/mem['MemTotal'], 1), 'swap_total': mem['SwapTotal'], 'swap_used': mem['SwapTotal']-mem['SwapFree'], 'swap_percent': round(100*(mem['SwapTotal']-mem['SwapFree'])/mem['SwapTotal'], 1) if mem['SwapTotal'] else 0}, 'disk': {'total': disk.total, 'used': disk.used, 'free': disk.free, 'percent': round(100*disk.used/disk.total, 1)}, 'uptime': float(read('/proc/uptime').split()[0]), 'sampled_at': time.time()}))'''
+
+_REMOTE_CHART_SCRIPT = r'''import json, os, sys, time
+limit = max(1, min(64, int(sys.argv[1]) if len(sys.argv) > 1 else 32))
+def read(path):
+    with open(path) as f: return f.read()
+def ticks():
+    v = [int(x) for x in read('/proc/stat').splitlines()[0].split()[1:]]
+    return sum(v), v[3] + v[4]
+a, b = ticks()
+out = []
+for _ in range(limit):
+    time.sleep(1)
+    c, d = ticks()
+    cpu = round(100 * (1 - (d - b) / (c - a)), 1) if c > a else None
+    a, b = c, d
+    mem = {p[0].rstrip(':'): int(p[1]) for line in read('/proc/meminfo').splitlines()
+           if len(p := line.split()) >= 2 and p[0] in ('MemTotal:', 'MemAvailable:', 'SwapTotal:', 'SwapFree:')}
+    mt = mem.get('MemTotal') or 0
+    st = mem.get('SwapTotal') or 0
+    out.append({
+        't': int(time.time() * 1000),
+        'load': round(os.getloadavg()[0], 2),
+        'cpu': cpu,
+        'mem': round(100 * (mt - mem.get('MemAvailable', mt)) / mt, 1) if mt else None,
+        'swap': round(100 * (st - mem.get('SwapFree', st)) / st, 1) if st else 0.0,
+    })
+print(json.dumps(out, separators=(',', ':')))'''
 
 
 def _number(value, maximum=None):
@@ -216,6 +244,98 @@ def _history_points(value):
     return [points[k] for k in sorted(points)][-_REMOTE_HISTORY_LIMIT:]
 
 
+def _remote_chart_path():
+    return os.path.join(os.path.dirname(_REMOTE_HISTORY_PATH), 'grok-bot-chart.json')
+
+
+def _remote_chart_points(value, limit=_REMOTE_CHART_LIMIT):
+    """Validate 1-second remote burst points using the same allowlist as PVE chartData."""
+    if not isinstance(value, list):
+        return []
+    points = []
+    now = int(time.time() * 1000)
+    for item in value[-limit * 2:]:
+        if not isinstance(item, dict):
+            continue
+        t = item.get('t')
+        values = {key: _number(item.get(key), 1e7 if key == 'load' else 100) for key in ('load', 'cpu', 'mem', 'swap')}
+        if type(t) is not int or t <= 0 or t > now + 60000 or any(v is None for v in values.values()):
+            continue
+        points.append({'t': t, **values})
+    points.sort(key=lambda p: p['t'])
+    return points[-limit:]
+
+
+def read_remote_chart():
+    try:
+        with open(_remote_chart_path(), encoding='utf-8') as f:
+            raw = f.read(64 * 1024 + 1)
+        if len(raw) > 64 * 1024:
+            return []
+        return _remote_chart_points(json.loads(raw))
+    except (OSError, ValueError):
+        return []
+
+
+def collect_remote_chart(limit=_REMOTE_CHART_LIMIT):
+    """Record a 1-second burst on grok-bot matching PVE's 32-point chartData."""
+    limit = max(1, min(64, int(limit)))
+    previous = read_remote_chart()
+    proc = None
+    try:
+        proc = subprocess.Popen(
+            ['tailscale', 'ssh', 'box@grok-bot',
+             f'python3 -c {shlex.quote(_REMOTE_CHART_SCRIPT)} {limit}'],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, start_new_session=True,
+        )
+        deadline = time.monotonic() + limit + 12
+        chunks = bytearray()
+        with selectors.DefaultSelector() as sel:
+            sel.register(proc.stdout, selectors.EVENT_READ)
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not sel.select(remaining):
+                    return previous
+                part = os.read(proc.stdout.fileno(), 32769 - len(chunks))
+                if not part:
+                    break
+                chunks.extend(part)
+                if len(chunks) > 32768:
+                    return previous
+        if proc.wait(timeout=max(0.001, deadline - time.monotonic())) != 0:
+            return previous
+        points = _remote_chart_points(json.loads(chunks), limit=limit)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return previous
+    finally:
+        if proc is not None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            proc.wait()
+            if proc.stdout:
+                proc.stdout.close()
+    if len(points) < 8 and len(previous) > len(points):
+        return previous
+    if not points:
+        return previous
+    path = _remote_chart_path()
+    try:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        with open(path + '.lock', 'a', encoding='utf-8') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            tmp = path + '.tmp'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                os.chmod(tmp, 0o600)
+                json.dump(points, f, separators=(',', ':'), allow_nan=False)
+            os.replace(tmp, path)
+    except OSError:
+        pass
+    return points
+
+
 def _read_history():
     try:
         with open(_REMOTE_HISTORY_PATH, encoding='utf-8') as f:
@@ -356,6 +476,7 @@ def collect(sysdata=None, *, system_supplied=False, refresh_remote=False):
             _record_history(fresh)
             remote = fresh
     result = from_system(sysdata, remote)
-    result['grokChartData'] = _read_history()
+    burst = read_remote_chart()
+    result['grokChartData'] = burst if len(burst) >= 8 else _read_history()
     result['pveChartData'] = _read_local_history()
     return result

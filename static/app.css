@@ -12164,23 +12164,18 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
 .hp-machine-service-label { display:grid; gap:3px; font-size:13px; }
 .hp-machine-service-label small, .hp-machine-services a > .ic { color:var(--text-muted); font-size:11px; }
 
-.chart-filters,.chart-key { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0; }
-.chart-filters button { cursor:pointer; border:1px solid var(--border); border-radius:999px; padding:5px 12px; background:transparent; color:inherit; }
-.chart-filters button[aria-pressed="true"] { background:var(--bg-elev); font-weight:700; }
-.chart-key { font-size:11px; }
-.chart-key i { display:inline-block; width:16px; border-top:2px solid currentColor; vertical-align:middle; }
-.chart-key i.pve { color:var(--text-title); }
-.chart-key i.remote { color:var(--text-title); border-top-style:dashed; }
-.chart-metric-key i.cpu { color:var(--ch-cpu); } .chart-metric-key i.load { color:var(--ch-load); }
-.chart-metric-key i.mem { color:var(--ch-mem); } .chart-metric-key i.swap { color:var(--ch-swap); }
-.chart-metric-key i { border:0; width:7px; height:7px; border-radius:50%; background:currentColor; }
-.chart-tip-rows { display:grid; gap:8px; }
-.chart-tip-host > b { display:block; margin:2px 0 3px; color:var(--text-title); font-size:11px; }
-.chart-tip-row { display:flex; align-items:center; justify-content:space-between; gap:12px; font-size:11px; }
-.chart-tip-row span { display:inline-flex; align-items:center; gap:6px; color:var(--text-soft); }
-.chart-tip-row i { width:7px; height:7px; flex:none; border-radius:50%; }
-.chart-tip-row b { color:var(--text-title); font:650 11px ui-monospace,monospace; }
-#chart-ranges[hidden] { display:none; }
-#chart-wrap .chart-heading { flex-wrap:wrap; }
-#chart-wrap .chart-heading .chart-filters { margin:0 0 0 auto; max-width:100%; }
-#chart-wrap .chart-heading h2 { min-width:0; }
+.chart-host-switch {
+  display: inline-flex; align-items: center; gap: 2px; margin-inline-start: auto;
+  padding: 2px; border: 1px solid var(--border-soft); border-radius: 7px;
+}
+.chart-host-switch[hidden] { display: none; }
+.chart-host-switch button {
+  min-height: 24px; padding: 2px 9px; border: 0; border-radius: 5px;
+  background: transparent; color: var(--text-dim); font: 600 11px inherit;
+  cursor: pointer; white-space: nowrap; transition: background .15s, color .15s;
+}
+.chart-host-switch button:hover { color: var(--text-title); }
+.chart-host-switch button[aria-pressed="true"] {
+  background: var(--bg-active); color: var(--text-title);
+}
+.chart-host-switch button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
