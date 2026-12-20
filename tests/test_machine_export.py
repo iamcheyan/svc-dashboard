@@ -32,6 +32,7 @@ class MachineExportTest(unittest.TestCase):
         self.system = stack.enter_context(patch.object(export.sysinfo, 'sys_info', return_value={
             'cpu_usage': 2, 'test': self.synthetic_secret + ' ' + self.nas_path + ' ' + self.other_private_ip,
         }))
+        self.remote_machine = stack.enter_context(patch.object(export.machines, '_remote', return_value=None))
         stack.enter_context(patch.object(export, '_machine_chart_history', return_value=[{'t': 1000, 'cpu': 5}]))
         stack.enter_context(patch.object(export.goals, 'scan_goals', return_value=[]))
         stack.enter_context(patch.object(export.goals, 'parse_completed_goals', return_value=[]))
@@ -67,6 +68,20 @@ class MachineExportTest(unittest.TestCase):
             'ok': True, 'sampledAt': 1796033821, 'agents': [], 'mcp': [], 'skills': [],
             'hidden': {'mcp': 0, 'skills': 0}, 'skillUsage': {},
         }))
+
+    def test_machine_cards_export_collects_and_projects_remote(self):
+        self.remote_machine.return_value = {'cpu_model': 'AMD EPYC 7763', 'cpu_count': 64,
+            'cpu_usage': 12, 'mem': {'total': 100, 'percent': 40},
+            'disk': {'total': 200, 'percent': 50}, 'uptime': 123,
+            'sampled_at': 1700000123, 'hostname': 'private-host', 'path': '/home/private'}
+        export.export_machine_snapshot(self.dest)
+        self.remote_machine.assert_called_once()
+        for page in self.read('machine.json')['pages'].values():
+            remote = page['machinesData']['machines'][1]
+            self.assertEqual(remote['status'], 'online')
+            self.assertEqual(remote['cpu_cores'], 64)
+            self.assertEqual(remote['sampled_at'], 1700000100)
+            self.assertNotIn('private', repr(remote))
 
     def test_update_status_is_a_small_read_only_machine_page_projection(self):
         raw = {'state': 'ready', 'current': '0.1.1', 'latest': '0.1.2',
