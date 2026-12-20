@@ -1,0 +1,12 @@
+[Unit]
+Description=Check grok-bot status and wake via webhook if sleeping
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+MemoryMax=256M
+CPUQuota=20%
+TimeoutStartSec=90
+WorkingDirectory=%h/development/svc-dashboard
+ExecStart=/usr/bin/python3 -m svcdash.grok_wake --check-and-wake

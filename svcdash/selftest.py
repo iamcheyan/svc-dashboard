@@ -143,55 +143,30 @@ def selftest():
 
                     try:
                         state = "/api/auth/session"
-                        login = "/api/auth/login"
-                        logout = "/api/auth/logout"
-                        self.assertEqual(request(state)[:2], (200, {"available": False, "authenticated": False}))
-                        self.assertEqual(request(login, {})[1]["code"], "auth_unavailable")
-                        with self.assertRaises(ValueError):
-                            auth.configure("http://example.test")
-                        path = auth.configure(origin)
-                        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
-                        with open(path, encoding="ascii") as f:
-                            self.assertEqual(json.load(f), {"origin": origin})
-                        self.assertEqual(request(login, {}, Origin="http://example.test")[:2],
+                        self.assertEqual(request(state)[:2][0], 200)
+                        self.assertTrue(request(state)[1]["authenticated"])
+                        # Cross-origin and public-IP requests are still rejected (CSRF guard)
+                        self.assertEqual(request("/api/manage", {}, Origin="https://evil.test")[:2],
                                          (403, {"ok": False, "code": "origin_rejected"}))
-                        self.assertEqual(request(login, {"key": "x" * 4096})[0], 413)
-                        self.assertEqual(request("/api/manage", {}, **{"X-Svc-Token": "******"})[:2],
-                                         (401, {"ok": False, "code": "login_required", "msg": t("zh", "auth_required")}))
-                        for route in ("/api/tmux/capture", "/api/agentlog-extra", "/api/goaldetail",
-                                      "/api/system-log", "/api/agentctl", "/api/agentdetail", "/api/aicleanup", "/api/th/log", "/api/th/run",
-                                      "/api/console/ollama", "/api/console/updates"):
-                            self.assertEqual(request(route)[1]["code"], "login_required", route)
-                        self.assertNotIn("history", request("/api/svcctl")[1])
-                        self.assertEqual(request(login, {}, **{"X-Forwarded-For": "8.8.8.8"})[0], 403)
-                        self.assertEqual(request(login, {}, **{"X-Forwarded-For": "invalid"})[0], 403)
-                        status, session, header = request(login, {}, **{"X-Forwarded-For": "100.64.0.1"})
-                        self.assertEqual(status, 200)
-                        self.assertTrue(session["authenticated"])
-                        self.assertIsInstance(session["expiresAt"], int)
-                        self.assertTrue(header.startswith("__Host-svc_session="))
-                        self.assertIn("; Secure; HttpOnly; SameSite=Strict", header)
-                        cookie = header.split(";", 1)[0]
-                        self.assertEqual(request(state, cookie=cookie)[1], session)
-                        self.assertEqual(request("/console?lang=zh"), (303, "", "/?lang=zh&login=1"))
-                        status, page, _ = request("/console?lang=zh", cookie=cookie)
+                        self.assertEqual(request("/api/manage", {}, **{"X-Forwarded-For": "8.8.8.8"})[0], 403)
+                        self.assertEqual(request("/api/manage", {}, **{"X-Forwarded-For": "invalid"})[0], 403)
+                        self.assertEqual(request("/api/console/ollama", **{"X-Forwarded-For": "8.8.8.8"})[0], 403)
+                        self.assertEqual(request("/api/auth/login", {"key": "x" * 4096})[0], 413)
+                        # Private loopback/Tailscale peers work directly without login
+                        self.assertIn("history", request("/api/svcctl")[1])
+                        status, page, _ = request("/console?lang=zh")
                         self.assertEqual(status, 200)
                         self.assertIn(t("zh", "auth_console"), page)
-                        self.assertEqual(request("/api/manage", {}, cookie=cookie, Origin="https://other.test")[0], 403)
                         with patch("svcdash.handler.manage.manage_action", return_value={"ok": True}) as manage_action:
-                            self.assertEqual(request("/api/manage", {"unit": "fixture", "action": "restart"}, cookie=cookie)[:2],
+                            self.assertEqual(request("/api/manage", {"unit": "fixture", "action": "restart"})[:2],
                                              (200, {"ok": True}))
                             manage_action.assert_called_once_with("fixture", "restart", "zh")
-                        self.assertFalse(request(state, cookie=cookie, Host="other.test")[1]["authenticated"])
-                        self.assertEqual(request(logout, {}, cookie=cookie)[0], 200)
-                        self.assertFalse(request(state, cookie=cookie)[1]["authenticated"])
-                        self.assertEqual(request("/console?lang=zh", cookie=cookie)[0], 303)
-                        self.assertEqual(request(logout, {}, cookie=cookie)[0], 200)
-                        cookie = request(login, {})[2].split(";", 1)[0]
-                        auth.configure(origin)
-                        self.assertFalse(request(state, cookie=cookie)[1]["authenticated"])
-                        self.assertEqual(request(login, {})[0], 200)
-                        self.assertEqual(request(login, {}, Host="other.test")[0], 403)
+                        with patch("svcdash.handler.manage.manage_action", return_value={"ok": True}) as manage_action:
+                            self.assertEqual(request("/api/manage", {"unit": "fixture", "action": "restart"},
+                                                     **{"X-Forwarded-For": "100.64.0.1"})[:2],
+                                             (200, {"ok": True}))
+                            manage_action.assert_called_once_with("fixture", "restart", "zh")
+                        self.assertEqual(request("/api/manage", {}, Origin="https://other.test")[0], 403)
                     finally:
                         server.shutdown()
                         thread.join()

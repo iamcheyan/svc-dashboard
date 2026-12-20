@@ -32,6 +32,110 @@ class NativeReadOnlyTest(unittest.TestCase):
         self.assertEqual(request.get_method(),'POST')
         self.assertEqual(json.loads(request.data),{'ids':[1]})
 
+    def test_source_summaries_and_read_only_all_views(self):
+        from svcdash.home_magpie import FIELDS
+        calls = []
+        def fake(path, query='', source='pve'):
+            calls.append((path, source))
+            if path == 'usage' and source == 'pve':
+                return 200, 'application/json', json.dumps({'period':'today','since':'2026-12-20T00:00:00+09:00',
+                    **{key: 1 for key in FIELDS}}).encode()
+            if path == 'usage' and source == 'grok-bot':
+                return 502, 'application/json', b'{}'
+            if path == 'usage/quotas':
+                return 200, 'application/json', json.dumps([{'provider':'codex','name':'Codex','windows':[]}]).encode()
+            if path == 'providers':
+                return 200, 'application/json', json.dumps({'providers':[{'id':'codex','name':'Codex'}]}).encode()
+            return 403, 'application/json', b'{}'
+        with patch.object(native, '_read_one', side_effect=fake):
+            code, _, raw = native.read('usage/summary', 'source=all')
+            usage = json.loads(raw)
+            self.assertEqual(code, 200)
+            self.assertEqual(usage['sources'], ['pve'])
+            self.assertEqual(usage['unavailable'], ['grok-bot'])
+            self.assertEqual(usage['calls'], 1)
+            code, _, raw = native.read('usage/quotas/summary', 'source=all')
+            quotas = json.loads(raw)
+            self.assertEqual(code, 200)
+            self.assertEqual([row['machineSource'] for row in quotas['quotas']], ['pve','grok-bot'])
+            code, _, raw = native.read('providers', 'source=all')
+            providers = json.loads(raw)
+            self.assertEqual(code, 200)
+            self.assertEqual([row['machineSource'] for row in providers['providers']], ['pve','grok-bot'])
+            self.assertEqual(native.read('groups','source=all')[0],400)
+        self.assertEqual(native.group_write('save', {}, 'grok-bot')[0],403)
+
+    def test_usage_view_and_cross_timezone_summary_merge(self):
+        from svcdash.home_magpie import FIELDS
+        def fake(path, query='', source='pve'):
+            if path == 'usage':
+                if source == 'pve':
+                    return 200, 'application/json', json.dumps({
+                        'period': 'today', 'since': '2026-12-20T00:00:00+09:00',
+                        **{k: 10 for k in FIELDS},
+                        'series': [{'time': '2026-12-20T01:00', 'calls': 4, 'cost': 1.5}],
+                        'agents': [{'id': 'pi', 'name': 'Pi', 'calls': 10, 'cost': 1.5}],
+                        'models': [{'id': 'gpt-5', 'provider': 'codex', 'calls': 10, 'cost': 1.5}],
+                        'accounts': [{'name': 'a@pve', 'provider': 'codex', 'calls': 10, 'cost': 1.5}],
+                    }).encode()
+                return 200, 'application/json', json.dumps({
+                    'period': 'today', 'since': '2026-12-20T00:00:00+00:00',
+                    **{k: 5 for k in FIELDS},
+                    'series': [{'time': '2026-12-20T01:00', 'calls': 2, 'cost': 0.5}],
+                    'agents': [{'id': 'pi', 'name': 'Pi', 'calls': 5, 'cost': 0.5}],
+                    'models': [{'id': 'gpt-5', 'provider': 'codex', 'calls': 5, 'cost': 0.5}],
+                    'accounts': [{'name': 'b@grok', 'provider': 'codex', 'calls': 5, 'cost': 0.5}],
+                }).encode()
+            if path == 'usage/quotas':
+                return 200, 'application/json', json.dumps([{'provider': 'codex', 'name': 'ChatGPT', 'windows': []}]).encode()
+            return 404, 'application/json', b'{}'
+        with patch.object(native, '_read_one', side_effect=fake):
+            code, _, raw = native.read('usage/summary', 'source=all')
+            summary = json.loads(raw)
+            self.assertEqual(code, 200)
+            self.assertTrue(summary['ok'])
+            self.assertTrue(summary['differentDays'])
+            self.assertEqual(summary['calls'], 15)
+            code, _, raw = native.read('usage/view', 'period=today&source=all')
+            view = json.loads(raw)
+            self.assertEqual(code, 200)
+            self.assertTrue(view['ok'])
+            self.assertEqual(view['calls'], 15)
+            self.assertEqual(view['series'][0]['calls'], 6)
+            self.assertEqual(view['agents'][0]['calls'], 15)
+            self.assertEqual(view['models'][0]['calls'], 15)
+            self.assertEqual([q['machineSource'] for q in view['quotas']], ['pve', 'grok-bot'])
+            code, _, raw = native.read('usage/view', 'period=7d&source=grok-bot')
+            single = json.loads(raw)
+            self.assertEqual(code, 200)
+            self.assertEqual(single['sources'], ['grok-bot'])
+            self.assertEqual(single['calls'], 5)
+
+    def test_magpie_peer_caches_200_and_never_caches_errors(self):
+        from svcdash import magpie_peer
+        magpie_peer._CACHE.clear()
+        magpie_peer._PEER_DOWN_UNTIL = 0.0
+        calls = []
+        def fake_fetch(path, query, body, timeout):
+            calls.append((path, query))
+            if path == 'fail':
+                return magpie_peer._FAILED
+            return 200, 'application/json', b'{"ok":true}'
+        with patch.object(magpie_peer, '_fetch_uncached', side_effect=fake_fetch):
+            self.assertEqual(magpie_peer.read('usage', 'period=today', None, 12)[0], 200)
+            self.assertEqual(magpie_peer.read('usage', 'period=today', None, 12)[0], 200)
+            self.assertEqual(len(calls), 1)
+            # 502 trips the short cooldown so concurrent/follow-up requests fail fast instead of hanging
+            self.assertEqual(magpie_peer.read('fail', '', None, 12)[0], 502)
+            self.assertEqual(magpie_peer.read('other', '', None, 12)[0], 502)
+            self.assertEqual(len(calls), 2)
+            # After cooldown expires, recovery works immediately
+            magpie_peer._PEER_DOWN_UNTIL = 0.0
+            self.assertEqual(magpie_peer.read('other', '', None, 12)[0], 200)
+            self.assertEqual(len(calls), 3)
+        magpie_peer._CACHE.clear()
+        magpie_peer._PEER_DOWN_UNTIL = 0.0
+
     def test_source_redaction_preserves_expressions_but_masks_credentials(self):
         from svcdash.privacy import sanitize_text
         source = 'const token = ****** || 0) + 1; const secret = ******; firstToken: ******'

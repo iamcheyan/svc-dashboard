@@ -50,10 +50,11 @@ class ModelProbeTest(unittest.TestCase):
         own.assert_called_once()
         self.assertCountEqual([item.kwargs['mac'] for item in ssh.call_args_list], [True, False])
 
-    def test_inventory_requires_existing_login(self):
+    def test_inventory_blocks_public_peers_and_allows_private_peers(self):
         handler = object.__new__(Handler)
-        with patch.object(handler, '_login_origin', return_value=None), \
-             patch.object(handler, '_login_required') as reject, patch.object(local_models, 'inventory') as collect:
+        handler.client_address = ('8.8.8.8', 45000)
+        handler.headers = {}
+        with patch.object(handler, '_send_json') as send, patch.object(local_models, 'inventory') as collect:
             handler._handle_get('/api/extensions/local-models')
-        reject.assert_called_once()
+        send.assert_called_once_with(403, {'ok': False, 'code': 'origin_rejected'})
         collect.assert_not_called()

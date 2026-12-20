@@ -210,16 +210,24 @@ _frag_locks = {}                 # (frag, lang) -> per-key Lock: 渲染不占全
 _frag_lock = threading.Lock()    # 仅保护上面两个 dict 本身
 
 _SHELL_TPL = None
+_SHELL_TPL_MTIME = None
 _SHELL_TPL_LOCK = threading.Lock()
 _SHELL_LITE = {}   # (lang, dynamic_auth) -> lite 壳(含 {{BOOT_JSON}} 占位)
 
 def _shell_tpl():
-    global _SHELL_TPL
-    if _SHELL_TPL is None:
+    global _SHELL_TPL, _SHELL_TPL_MTIME
+    path = os.path.join(_STATIC_DIR, "index.html")
+    try:
+        mtime = os.stat(path).st_mtime_ns
+    except OSError:
+        mtime = None
+    if _SHELL_TPL is None or (mtime is not None and mtime != _SHELL_TPL_MTIME):
         with _SHELL_TPL_LOCK:
-            if _SHELL_TPL is None:
-                with open(os.path.join(_STATIC_DIR, "index.html"), encoding="utf-8") as f:
+            if _SHELL_TPL is None or (mtime is not None and mtime != _SHELL_TPL_MTIME):
+                with open(path, encoding="utf-8") as f:
                     _SHELL_TPL = f.read()
+                _SHELL_TPL_MTIME = mtime
+                _SHELL_LITE.clear()
     return _SHELL_TPL
 
 def _lite_sysbar(lang):
@@ -328,6 +336,7 @@ def _render_shell_core(host_header, entries, updated_ts, lang, sysdata, *, dynam
     lite = not entries
     cache_key = (lang, dynamic_auth, public_only)
     if lite:
+        _shell_tpl()
         cached = _SHELL_LITE.get(cache_key)
         if cached is not None:
             return cached
@@ -348,7 +357,7 @@ def _render_shell_core(host_header, entries, updated_ts, lang, sysdata, *, dynam
         events_panel = ""
     owner, repository = github_repository()
     entry = (
-        '<button class="h-login-btn" id="h-login-btn" type="button" aria-label="{{T:btn_login}}">{{ICO:lock:16}}<span>{{T:btn_login}}</span></button>'
+        '<button class="h-login-btn is-logged" id="h-login-btn" type="button" aria-label="{{T:auth_console}}">{{ICO:console:16}}<span>{{T:auth_console}}</span></button>'
         if dynamic_auth else
         f'<a class="h-login-btn h-repo-link" href="https://github.com/{owner}/{repository}" target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="GitHub">{{{{ICO:github:16}}}}<span>GitHub</span></a>'
     )
@@ -405,7 +414,6 @@ def render_console(lang, expires):
   <div class="console-top"><a class="console-back" href="/?lang={lang}">{icon("back", 14)} {{{{T:aria_back_home}}}}</a><span class="console-host">{host}</span></div>
   <section class="gpanel console-panel" aria-labelledby="console-title">
     <div class="cx-masthead"><h2 id="console-title" class="title-with-icon">{icon('console')} {{{{T:auth_console}}}}</h2>
-      <div class="cx-mast-actions"><div class="console-session"><span>{icon("lock", 14)} {{{{T:console_session}}}}</span><span>{{{{T:console_expiry}}}} <time id="console-expiry"></time></span></div><button id="console-logout" class="btn" type="button">{{{{T:auth_logout}}}}</button></div>
     </div>
     <div id="console-device-head"></div>
     <div class="cx-workspace">

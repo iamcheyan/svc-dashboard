@@ -131,6 +131,26 @@ class MachinesTest(unittest.TestCase):
             self.assertIsNone(self.run_remote(output))
         self.assertIsNone(self.run_remote(json.dumps(DATA).encode(), 1))
 
+    def test_remote_chart_burst_persists_and_is_preferred_by_collect(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(machines, '_REMOTE_HISTORY_PATH', os.path.join(tmp, 'history.json')), \
+             patch.object(machines, '_LOCAL_HISTORY_PATH', os.path.join(tmp, 'pve.json')), \
+             patch.object(machines, '_REMOTE_CACHE_PATH', os.path.join(tmp, 'cache.json')):
+            now_ms = int(machines.time.time() * 1000) - 60000
+            burst = [{'t': now_ms + i * 1000, 'load': 1.5, 'cpu': 10.0 + i, 'mem': 35.0, 'swap': 0.0, 'secret': 'drop'}
+                     for i in range(32)]
+            real_popen = subprocess.Popen
+            def spawn(args, **kwargs):
+                return real_popen([sys.executable, '-c',
+                    'import sys; sys.stdout.buffer.write(%r)' % json.dumps(burst).encode()], **kwargs)
+            with patch.object(machines.subprocess, 'Popen', side_effect=spawn):
+                recorded = machines.collect_remote_chart(limit=32)
+            self.assertEqual(len(recorded), 32)
+            self.assertNotIn('secret', recorded[0])
+            collected = machines.collect(None, system_supplied=True)
+            self.assertEqual(len(collected['grokChartData']), 32)
+            self.assertEqual(collected['grokChartData'][1]['t'] - collected['grokChartData'][0]['t'], 1000)
+
 
 if __name__ == '__main__':
     unittest.main()

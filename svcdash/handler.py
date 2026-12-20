@@ -192,23 +192,20 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(500, {"ok": False, "msg": f"server error: {e}"})
 
     def _handle_get(self, path):
-        origin = self._login_origin() if (path in _PROTECTED_GET or
-                 path.startswith("/api/agentlog") or path in
-                 ("/console", "/api/auth/session", "/api/svcctl", "/api/tmux", "/api/runtimes", "/api/extensions")) else None
-        expires = auth.valid(self._session_cookie(), origin) if origin else None
+        private_ok = self._private_peer()
+        expires = int(time.time()) + auth.TTL if private_ok else None
         if path == "/api/auth/session":
-            self._send_json(200, self._session_state(bool(origin), expires))
+            self._send_json(200, self._session_state(private_ok, expires))
             return
         if path == "/console":
             lang = detect_lang(self.headers.get("Accept-Language", ""), urlparse(self.path).query)
-            if not expires:
-                self._finish(303, "text/plain", b"", cache="no-store",
-                             extra=[("Location", f"/?lang={lang}&login=1")])
+            if not private_ok:
+                self._send_json(403, {"ok": False, "code": "origin_rejected"})
                 return
             self._send_html(_stamp_asset_versions(render.render_console(lang, expires)))
             return
-        if (path in _PROTECTED_GET or path.startswith("/api/agentlog")) and not expires:
-            self._login_required()
+        if (path in _PROTECTED_GET or path.startswith("/api/agentlog")) and not private_ok:
+            self._send_json(403, {"ok": False, "code": "origin_rejected"})
             return
         if path in ("/api/console/subview", "/api/console/services", "/api/console/metrics", "/api/console/ollama", "/api/console/updates"):
             from . import console_devices
@@ -233,9 +230,12 @@ class Handler(BaseHTTPRequestHandler):
             lang = detect_lang(self.headers.get("Accept-Language", ""), urlparse(self.path).query)
             self._send_json(200, {"updated": time.time(), "services": procscan.gather(lang)})
         elif path == "/api/machines":
-            from svcdash import machine_services, machines
-            data = machines.collect()
+            from svcdash import grok_wake, machine_services, machines
+            qs = parse_qs(urlparse(self.path).query)
+            want_refresh = ((qs.get("refresh") or [""])[0] == "1" and private_ok)
+            data = machines.collect(refresh_remote=want_refresh)
             data['serviceLinks'] = machine_services.links()
+            data['grokWake'] = grok_wake.status()
             self._send_json(200, data)
         elif path == "/api/sys":
             self._send_json(200, sysinfo.sys_info())
@@ -573,7 +573,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(code, payload)
         elif path == '/api/magpie/home-routes':
             from .magpie_native import home_routes
-            self._send_json(*home_routes())
+            qs = parse_qs(urlparse(self.path).query, keep_blank_values=True)
+            source_values = qs.get('source', ['pve'])
+            source = source_values[0] if len(source_values) == 1 else None
+            self._send_json(*(home_routes(source) if source else (400, {'ok': False})))
         elif path.startswith("/api/magpie/native/"):
             from . import magpie_native
             status, ctype, payload = magpie_native.read(path[len("/api/magpie/native/"):], urlparse(self.path).query)
@@ -637,8 +640,30 @@ class Handler(BaseHTTPRequestHandler):
             return origin
         return None
 
-    def _private_magpie_update_origin(self):
-        """Allow only same-origin Magpie update clicks from loopback/LAN/Tailscale peers."""
+    def _private_peer(self):
+        """Allow direct private dashboard access from loopback, LAN, or Tailscale peers."""
+        try:
+            client = getattr(self, "client_address", None)
+            if not client:
+                return False
+            peer = ipaddress.ip_address(client[0])
+            forwarded = self.headers.get_all("X-Forwarded-For") or [] if hasattr(self, "headers") and self.headers else []
+            if peer.is_loopback and forwarded:
+                if len(forwarded) != 1:
+                    return False
+                peer = ipaddress.ip_address(forwarded[0].split(",")[0].strip())
+            allowed = (ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("::1/128"),
+                       ipaddress.ip_network("10.0.0.0/8"), ipaddress.ip_network("172.16.0.0/12"),
+                       ipaddress.ip_network("192.168.0.0/16"), ipaddress.ip_network("100.64.0.0/10"),
+                       ipaddress.ip_network("fd7a:115c:a1e0::/48"))
+            return any(peer in network for network in allowed)
+        except (ValueError, IndexError, TypeError):
+            return False
+
+    def _same_origin_private(self):
+        """Verify private peer + same-origin Origin header (CSRF protection without login)."""
+        if not self._private_peer():
+            return None
         origins = self.headers.get_all("Origin") or []
         hosts = self.headers.get_all("Host") or []
         if len(origins) != 1 or len(hosts) != 1:
@@ -648,20 +673,10 @@ class Handler(BaseHTTPRequestHandler):
                 or parsed.path or parsed.params or parsed.query or parsed.fragment
                 or parsed.username or parsed.password):
             return None
-        try:
-            peer = ipaddress.ip_address(self.client_address[0])
-            forwarded = self.headers.get_all("X-Forwarded-For") or []
-            if peer.is_loopback and forwarded:
-                if len(forwarded) != 1:
-                    return None
-                peer = ipaddress.ip_address(forwarded[0].split(",")[0].strip())
-            allowed = (ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("::1/128"),
-                       ipaddress.ip_network("10.0.0.0/8"), ipaddress.ip_network("172.16.0.0/12"),
-                       ipaddress.ip_network("192.168.0.0/16"), ipaddress.ip_network("100.64.0.0/10"),
-                       ipaddress.ip_network("fd7a:115c:a1e0::/48"))
-        except (ValueError, IndexError):
-            return None
-        return origins[0] if any(peer in network for network in allowed) else None
+        return origins[0]
+
+    def _private_magpie_update_origin(self):
+        return self._same_origin_private()
 
     def _session_cookie(self):
         cookies = self.headers.get_all("Cookie") or []
@@ -695,25 +710,14 @@ class Handler(BaseHTTPRequestHandler):
         group_action = path.removeprefix('/api/magpie/groups/') if path.startswith('/api/magpie/groups/') else ''
         if not is_auth and group_action not in GROUP_ACTIONS and path not in ("/api/manage", "/api/cleanup", "/api/aicleanup", "/api/uservice", "/api/svcctl", "/api/runtimes", "/api/models", "/api/goalresume", "/api/tmux/wake", "/api/tmux/new", "/api/tmux/kill", "/api/tmux/send", "/api/tailscale/ping", "/api/tailscale/netcheck", "/api/tasks/run",
                 "/api/th/dispatch", "/api/th/state", "/api/th/cancel", "/api/th/resume", "/api/th/new", "/api/nas/files/action",
-                "/api/console/ollama/unload", "/api/console/updates/check", "/api/console/updates/start", "/api/console/maintenance", "/api/pullrequests/nudge", "/api/magpie/providers/switch", "/api/magpie/update"):
+                "/api/console/ollama/unload", "/api/console/updates/check", "/api/console/updates/start", "/api/console/maintenance", "/api/pullrequests/nudge", "/api/magpie/providers/switch", "/api/magpie/update",
+                "/api/machines/grok-wake", "/api/machines/grok-wake/config"):
             self.close_connection = True
             self.send_error(404)
             return
-        origin = self._login_origin()
-        private_update_origin = self._private_magpie_update_origin() if path == "/api/magpie/update" else None
-        local_magpie_update = private_update_origin is not None
-        if local_magpie_update:
-            origin = private_update_origin
-        if not origin and path == "/api/auth/login" and self._loopback_peer() and not auth.origin():
-            self._reject_post(503, "auth_unavailable")
-            return
-        if not origin or self.headers.get_all("Origin") != [origin]:
+        origin = self._same_origin_private()
+        if not origin:
             self._reject_post(403, "origin_rejected")
-            return
-        session_value = self._session_cookie()
-        if not is_auth and not local_magpie_update and not auth.valid(session_value, origin):
-            self.close_connection = True
-            self._login_required()
             return
         types = self.headers.get_all("Content-Type") or []
         if len(types) != 1 or types[0].split(";", 1)[0].strip().lower() != "application/json":
@@ -738,27 +742,21 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, OSError, RecursionError):
             self._reject_post(400, "bad_request")
             return
-        if path == "/api/auth/logout":
-            auth.logout(session_value, origin)
-            self._send_json(200, self._session_state(auth.origin() == origin), extra=self._set_session_cookie())
-            return
-        if path == "/api/auth/login":
-            status, code, session = auth.login(origin, session_value)
-            if session:
-                token, expires = session
-                self._send_json(200, self._session_state(True, expires),
-                                extra=self._set_session_cookie(token, auth.TTL))
-            else:
-                self._send_json(status, {"ok": False, "code": code})
-            return
-        # The session may have expired or been revoked while reading the body.
-        if not local_magpie_update and not auth.valid(session_value, origin):
-            self._login_required()
+        if is_auth:
+            self._send_json(200, self._session_state(True, int(time.time()) + auth.TTL))
             return
         lang = detect_lang(self.headers.get("Accept-Language", ""), urlparse(self.path).query)
         if path == "/api/nas/files/action":
             from . import nas_files
             self._send_json(*nas_files.action(body))
+            return
+        if path == '/api/machines/grok-wake':
+            from . import grok_wake
+            self._send_json(*grok_wake.trigger(reason='dashboard'))
+            return
+        if path == '/api/machines/grok-wake/config':
+            from . import grok_wake
+            self._send_json(*grok_wake.save_config(body))
             return
         if path == '/api/magpie/update':
             from .magpie_update import start
@@ -766,11 +764,17 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == '/api/magpie/providers/switch':
             from .magpie_native import provider_switch
-            self._send_json(*provider_switch(body))
+            sources = parse_qs(urlparse(self.path).query, keep_blank_values=True).get('source', ['pve'])
+            if len(sources) != 1 or sources[0] != 'pve':
+                self._send_json(403, {'ok': False, 'code': 'read_only_source'})
+            else:
+                self._send_json(*provider_switch(body))
             return
         if group_action in GROUP_ACTIONS:
             from .magpie_native import group_write
-            self._send_json(*group_write(group_action, body))
+            sources = parse_qs(urlparse(self.path).query, keep_blank_values=True).get('source', ['pve'])
+            source = sources[0] if len(sources) == 1 else None
+            self._send_json(*group_write(group_action, body, source))
             return
         if path == "/api/pullrequests/nudge":
             from .pr_nudge import start
@@ -1004,11 +1008,9 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             self.send_error(404)
             return
-        origin = self._login_origin()
-        session_value = self._session_cookie()
-        if not origin or self.headers.get_all("Origin") != [origin] or not auth.valid(session_value, origin):
-            self.close_connection = True
-            self._login_required()
+        origin = self._same_origin_private()
+        if not origin:
+            self._reject_post(403, "origin_rejected")
             return
         types = self.headers.get_all("Content-Type") or []
         lengths = self.headers.get_all("Content-Length") or []
@@ -1024,10 +1026,6 @@ class Handler(BaseHTTPRequestHandler):
         qs = parse_qs(urlparse(self.path).query, keep_blank_values=True)
         relative = (qs.get("path") or [""])[0]
         name = (qs.get("name") or [""])[0]
-        if not auth.valid(session_value, origin):
-            self.close_connection = True
-            self._login_required()
-            return
         from . import nas_files
         status, payload = nas_files.upload(relative, name, self.rfile, length)
         self._send_json(status, payload)

@@ -5,9 +5,9 @@ endpoint. session-titles is upstream's POST-shaped batch read.
 """
 from functools import lru_cache
 import json
-from pathlib import Path
 import re
 import time
+from pathlib import Path
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -28,7 +28,11 @@ STUBS={'plugin-panels':{'panels':[]},'plugin-pages':{'pages':[]},
        'plugins/updates':{'updates':[]},'update':{},'whatsnew':{}}
 
 
-def read(path, query=''):
+def _read_one(path, query='', source='pve'):
+    endpoint, sep, embedded_query = path.partition('?')
+    if sep:
+        query = '&'.join(part for part in (embedded_query, query) if part)
+        path = endpoint
     if path in STUBS:return 200,'application/json',json.dumps(STUBS[path]).encode()
     if path not in READS and path not in BATCH_READS and not re.fullmatch(r'(?:icons/[a-f0-9]+\.(?:png|svg|webp)|gateway/held/[A-Za-z0-9_-]+)',path):
         return 403,'application/json',b'{"error":"Read-only Magpie view"}'
@@ -38,28 +42,241 @@ def read(path, query=''):
     if path in BATCH_READS:
         try:
             incoming=json.loads(qs.get('payload',['{}'])[0])
-            body={k:incoming[k] for k in ('ids','routeIds','sessions','groups','day') if k in incoming} if path=='gateway/session-titles' else {}
+            body={k:incoming[k] for k in ('ids','routeIds','sessions','groups','day') if k in incoming}
             if any(isinstance(v,list) and len(v)>500 for v in body.values()):raise ValueError()
             body=json.dumps(body).encode()
         except (ValueError,TypeError):return 400,'application/json',b'{"error":"Invalid title query"}'
-        qs.pop('payload',None)
-        query=urllib.parse.urlencode(qs,doseq=True)
+        qs.pop('payload',None); query=urllib.parse.urlencode(qs,doseq=True)
+    if source == 'grok-bot':
+        from . import magpie_peer
+        return magpie_peer.read(path, query, body, 22 if path == 'gateway/trace' else 12)
     headers={'Cookie':f'magpie_web_{magpie.MAGPIE_PORT}={magpie._discover_magpie_key()}', 'Accept':'application/json'}
     if body is not None:headers['Content-Type']='application/json'
     url=magpie.MAGPIE_URL+'/api/'+path+('?' + query if query else '')
-    req=urllib.request.Request(url,data=body,headers=headers)
     try:
-        with urllib.request.urlopen(req,timeout=60 if path in {'context','tune','sessions','sessions/stats','sessions/overview'} else 30) as response:
-            raw=response.read(32*1024*1024)
-            return 200,response.headers.get('Content-Type','application/json'),raw
-    except urllib.error.HTTPError as error:
-        return error.code,'application/json',json.dumps({'error':f'Magpie HTTP {error.code}'}).encode()
-    except (OSError,ValueError) as error:
-        return 502,'application/json',json.dumps({'error':'Magpie temporarily unavailable'}).encode()
+        with urllib.request.urlopen(urllib.request.Request(url,data=body,headers=headers),timeout=60 if path in {'context','tune','sessions','sessions/stats','sessions/overview'} else 30) as response:
+            return 200,response.headers.get('Content-Type','application/json'),response.read(32*1024*1024)
+    except urllib.error.HTTPError as error:return error.code,'application/json',json.dumps({'error':f'Magpie HTTP {error.code}'}).encode()
+    except (OSError,ValueError):return 502,'application/json',b'{"error":"Magpie temporarily unavailable"}'
+
+
+def read(path, query=''):
+    if len(query) > 65536:
+        return 400, 'application/json', b'{"error":"Query too large"}'
+    qs = urllib.parse.parse_qs(query, keep_blank_values=True)
+    sources = qs.pop('source', ['pve'])
+    if len(sources) != 1 or sources[0] not in ('pve', 'grok-bot', 'all'):
+        return 400, 'application/json', b'{"error":"Invalid Magpie source"}'
+    source = sources[0]
+    if source not in ('pve', 'grok-bot', 'all'):
+        return 400, 'application/json', b'{"error":"Invalid Magpie source"}'
+    if path in ('usage/summary', 'usage/quotas/summary', 'usage/view'):
+        if path == 'usage/summary':
+            return _usage_summary(source)
+        if path == 'usage/quotas/summary':
+            return _quota_summary(source)
+        period = (qs.get('period') or ['today'])[0]
+        return _usage_view(period, source)
+    if source == 'all' and path == 'providers':
+        return _providers_all()
+    if source == 'all':
+        return 400, 'application/json', b'{"error":"This view requires a machine source"}'
+    if path not in READS and path not in BATCH_READS and path not in STUBS and not re.fullmatch(r'(?:icons/[a-f0-9]+\.(?:png|svg|webp)|gateway/held/[A-Za-z0-9_-]+)',path):
+        return 403, 'application/json', b'{"error":"Read-only Magpie view"}'
+    return _read_one(path, urllib.parse.urlencode(qs, doseq=True), source)
+
+
+def _usage_summary(source):
+    from concurrent.futures import ThreadPoolExecutor
+    from . import home_magpie
+
+    def load(machine):
+        status, _, raw = _read_one('usage', 'period=today', machine)
+        try:
+            return home_magpie.project(json.loads(raw)) if status == 200 else None
+        except (ValueError, TypeError):
+            return None
+
+    names = ('pve', 'grok-bot') if source == 'all' else (source,)
+    with ThreadPoolExecutor(max_workers=len(names)) as pool:
+        data = dict(zip(names, pool.map(load, names)))
+    from . import magpie_peer
+    peer_info = magpie_peer.peer_status() if 'grok-bot' in names else None
+    rows = {name: row for name, row in data.items() if row is not None}
+    same_day = bool(rows) and len({row['since'] for row in rows.values()}) == 1
+    output = {'sources': list(rows), 'unavailable': [name for name in names if name not in rows],
+              'bySource': rows, 'differentDays': bool(rows) and not same_day}
+    if peer_info is not None:
+        output['grokSleeping'] = bool(peer_info.get('sleeping'))
+        output['grokLastSeen'] = peer_info.get('lastSeenAt')
+    if rows:
+        output.update(ok=True, sampled_at=int(time.time()), since=min(row['since'] for row in rows.values()),
+                      **{key: sum(row[key] for row in rows.values()) for key in home_magpie.FIELDS})
+    return 200, 'application/json', json.dumps(output).encode()
+
+
+_USAGE_SUM_FIELDS = ('calls', 'errors', 'canceled', 'input', 'output', 'cache_read',
+                     'cache_write', 'reasoning', 'cost', 'unpriced', 'timed',
+                     'ttft_ms', 'decode_ms', 'decode_out', 'decode_n')
+
+
+def _merge_usage_rows(items, key_fn):
+    merged = {}
+    for row in items:
+        if not isinstance(row, dict):
+            continue
+        k = key_fn(row)
+        if k not in merged:
+            merged[k] = dict(row)
+            continue
+        target = merged[k]
+        for field in _USAGE_SUM_FIELDS:
+            if isinstance(row.get(field), (int, float)):
+                target[field] = (target.get(field) or 0) + row[field]
+    return list(merged.values())
+
+
+def _usage_view(period, source):
+    from concurrent.futures import ThreadPoolExecutor
+
+    if period not in ('today', '7d', '30d', 'all'):
+        return 400, 'application/json', b'{"ok":false,"error":"Invalid period"}'
+    names = ('pve', 'grok-bot') if source == 'all' else (source,)
+
+    def load_usage(machine):
+        u_status, _, u_raw = _read_one('usage', f'period={period}', machine)
+        if u_status == 200:
+            try:
+                parsed = json.loads(u_raw)
+                if isinstance(parsed, dict):
+                    return parsed
+            except (ValueError, TypeError):
+                pass
+        return None
+
+    def load_quotas(machine):
+        q_status, _, q_raw = _read_one('usage/quotas', '', machine)
+        if q_status == 200:
+            try:
+                parsed_q = json.loads(q_raw)
+                if isinstance(parsed_q, list):
+                    return [dict(q, machineSource=machine) for q in parsed_q if isinstance(q, dict)]
+            except (ValueError, TypeError):
+                pass
+        return []
+
+    with ThreadPoolExecutor(max_workers=len(names) * 2) as pool:
+        usage_futs = {m: pool.submit(load_usage, m) for m in names}
+        quota_futs = {m: pool.submit(load_quotas, m) for m in names}
+        loaded = [(m, usage_futs[m].result(), quota_futs[m].result()) for m in names]
+
+    from . import magpie_peer
+    peer_info = magpie_peer.peer_status() if 'grok-bot' in names else None
+    available = [(m, u, q) for m, u, q in loaded if u is not None]
+    unavailable = [m for m, u, _ in loaded if u is None]
+    all_quotas = [item for _, _, q in loaded for item in q]
+    now = int(time.time())
+    grok_meta = {'grokSleeping': bool(peer_info.get('sleeping')), 'grokLastSeen': peer_info.get('lastSeenAt')} if peer_info else {}
+
+    if not available:
+        return 200, 'application/json', json.dumps({
+            'ok': False, 'period': period, 'sources': [], 'unavailable': unavailable,
+            'fetched_at': now, 'calls': 0, 'cost': 0, 'input': 0, 'output': 0,
+            'cache_read': 0, 'reasoning': 0, 'agents': [], 'models': [],
+            'series': [], 'accounts': [], 'quotas': all_quotas, **grok_meta,
+        }).encode()
+
+    if len(available) == 1:
+        machine, usage, quotas = available[0]
+        result = dict(usage)
+        result.update({
+            'ok': True, 'period': period, 'sources': [machine], 'unavailable': unavailable,
+            'fetched_at': now, 'quotas': quotas if source != 'all' else all_quotas, **grok_meta,
+        })
+        return 200, 'application/json', json.dumps(result).encode()
+
+    first_usage = available[0][1]
+    combined = {
+        'ok': True,
+        'period': period,
+        'since': first_usage.get('since'),
+        'bucket': first_usage.get('bucket'),
+        'sources': [m for m, _, _ in available],
+        'unavailable': unavailable,
+        'differentDays': len({u.get('since') for _, u, _ in available if u.get('since')}) > 1,
+        'fetched_at': now,
+        **grok_meta,
+    }
+    for field in _USAGE_SUM_FIELDS:
+        combined[field] = sum((u.get(field) or 0) for _, u, _ in available if isinstance(u.get(field), (int, float)))
+
+    series_items = [row for _, u, _ in available for row in (u.get('series') or []) if isinstance(row, dict)]
+    merged_series = _merge_usage_rows(series_items, lambda r: r.get('time') or r.get('label') or '')
+    merged_series.sort(key=lambda r: str(r.get('time') or r.get('label') or ''))
+    combined['series'] = merged_series
+
+    agent_items = [row for _, u, _ in available for row in (u.get('agents') or []) if isinstance(row, dict)]
+    combined['agents'] = _merge_usage_rows(agent_items, lambda r: r.get('id') or r.get('name') or '')
+
+    model_items = [row for _, u, _ in available for row in (u.get('models') or []) if isinstance(row, dict)]
+    combined['models'] = _merge_usage_rows(model_items, lambda r: (r.get('provider') or '', r.get('id') or r.get('name') or ''))
+
+    account_items = [dict(row, machineSource=m) for m, u, _ in available for row in (u.get('accounts') or []) if isinstance(row, dict)]
+    combined['accounts'] = account_items
+    combined['quotas'] = all_quotas
+    return 200, 'application/json', json.dumps(combined).encode()
+
+
+def _quota_summary(source):
+    from concurrent.futures import ThreadPoolExecutor
+    from .home_quotas import project
+
+    names = ('pve', 'grok-bot') if source == 'all' else (source,)
+
+    def load(machine):
+        status, _, raw = _read_one('usage/quotas', '', machine)
+        try:
+            value = json.loads(raw) if status == 200 else None
+            return project(value) if isinstance(value, list) else None
+        except (ValueError, TypeError):
+            return None
+
+    with ThreadPoolExecutor(max_workers=len(names)) as pool:
+        data = dict(zip(names, pool.map(load, names)))
+    rows = {machine: value for machine, value in data.items() if value is not None}
+    output = {'sources': list(rows), 'unavailable': [machine for machine in names if machine not in rows],
+              'quotas': [{**quota, 'machineSource': machine}
+                         for machine, values in rows.items() for quota in values if isinstance(quota, dict)]}
+    return 200, 'application/json', json.dumps(output).encode()
+
+
+def _providers_all():
+    from concurrent.futures import ThreadPoolExecutor
+
+    def load(machine):
+        status, _, raw = _read_one('providers', '', machine)
+        try:
+            data = json.loads(raw) if status == 200 else None
+            return machine, data if isinstance(data, dict) else None
+        except (ValueError, TypeError):
+            return machine, None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        rows = dict(pool.map(load, ('pve', 'grok-bot')))
+    available = [machine for machine, data in rows.items() if data is not None]
+    providers = [{**item, 'machineSource': machine}
+                 for machine in available for item in rows[machine].get('providers') or []
+                 if isinstance(item, dict)]
+    return 200, 'application/json', json.dumps({
+        'ok': bool(available), 'providers': providers, 'sources': available,
+        'unavailable': [machine for machine in rows if rows[machine] is None],
+        'presets': {}, 'readOnly': True,
+    }).encode()
 
 
 GROUP_ACTIONS = frozenset({'save', 'switch', 'delete', 'copy', 'arrange', 'pick',
                            'skip', 'defaults', 'found', 'template', 'show', 'share', 'import'})
+
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -67,8 +284,10 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def group_write(action, payload):
+def group_write(action, payload, source='pve'):
     """Forward only native group operations; caller enforces dashboard auth."""
+    if source not in ('pve',):
+        return 403, {'error': 'Read-only Magpie source'}
     if action not in GROUP_ACTIONS or not isinstance(payload, dict):
         return 404, {'error': 'Unknown routing group operation'}
     return _write('groups/' + action, payload)
@@ -169,9 +388,9 @@ def _home_icon(name):
     return None
 
 
-@lru_cache(maxsize=2)
-def _home_agent_icons(_minute):
-    state = _json('state')
+@lru_cache(maxsize=4)
+def _home_agent_icons(_minute, source='pve'):
+    state = _json('state?source=' + urllib.parse.quote(source))
     if not isinstance(state, dict):
         return {}
     agents = state.get('clients')
@@ -191,9 +410,25 @@ def _home_route_member(route, attempt):
     return next(iter(same_seat or same_model or members), {})
 
 
-def home_routes():
-    """Compact live view; do not return raw traces, account names or prompts."""
-    trace = _json('gateway/trace?after=0')
+def home_routes(source='pve'):
+    """Compact, source-aware live view; never return raw traces or account data."""
+    if source not in ('pve', 'grok-bot', 'all'):
+        return 400, {'ok': False}
+    if source == 'all':
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(home_routes, ('pve', 'grok-bot')))
+        available = [body for code, body in results if code == 200 and body.get('ok')]
+        unavailable = [name for name, (code, body) in zip(('pve', 'grok-bot'), results)
+                       if code != 200 or not body.get('ok')]
+        rows = [dict(row, machineSource=name) for name, (code, body) in zip(('pve', 'grok-bot'), results)
+                if code == 200 and body.get('ok') for row in body.get('rows', [])]
+        rows.sort(key=lambda row: (row.get('state') not in ('active', 'routing'), row.get('machineSource') != 'pve'))
+        return 200, {'ok': bool(available), 'rows': rows[:3],
+                     'activeCount': sum(body.get('activeCount', 0) for body in available),
+                     'sources': [name for name, (code, body) in zip(('pve', 'grok-bot'), results) if code == 200 and body.get('ok')],
+                     'unavailable': unavailable}
+    trace = _json('gateway/trace?after=0&source=' + urllib.parse.quote(source))
     if not isinstance(trace, dict) or not isinstance(trace.get('routes'), list):
         return 502, {'ok': False}
 
@@ -204,7 +439,7 @@ def home_routes():
     routes = [r for r in trace['routes'] if isinstance(r, dict) and isinstance(r.get('done'), bool)]
     routes.sort(key=lambda r: (r['done'], -(r.get('id') if type(r.get('id')) is int else 0)))
     active_count = sum(not r['done'] for r in routes)
-    icons = _home_agent_icons(int(time.monotonic() // 60)) if routes else {}
+    icons = _home_agent_icons(int(time.monotonic() // 60), source) if routes else {}
     for route in routes[:3]:
         group = route.get('group')
         group = group if isinstance(group, dict) else {}

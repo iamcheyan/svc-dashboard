@@ -325,6 +325,11 @@ def _machine_chart_history(limit=32):
     return history
 
 
+def _remote_chart_history(limit=32):
+    """Record a 1-second burst on grok-bot matching PVE's 32-point window."""
+    return machines.collect_remote_chart(limit=limit)
+
+
 def _read_previous_json(dest_dir, filename, previous_data_dir=None):
     """Read sanitized prior data from a seeded directory or persistent state cache."""
     candidates = []
@@ -370,6 +375,7 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
     masking_job = _start_bounded_call(__import__('svcdash.masking_snapshot', fromlist=['collect']).collect)
     extension_job = _start_bounded_call(extension_snapshot.collect)
     chart_job = _start_bounded_call(_machine_chart_history)
+    remote_chart_job = _start_bounded_call(_remote_chart_history)
     try:
         sysdata = sysinfo.sys_info()
     except Exception:
@@ -382,6 +388,16 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
         raise RuntimeError("system and services collection both failed; cannot export")
     _snapshot_progress("system and service collection")
     machines_data = machines.collect(sysdata, system_supplied=True, refresh_remote=True)
+    from svcdash import grok_wake
+    if (grok_wake.is_configured() and
+            any(m.get('id') == 'grok-bot' and m.get('status') != 'online'
+                for m in machines_data.get('machines', []))):
+        _snapshot_progress("waking grok-bot via configured webhook")
+        wake_code, wake_res = grok_wake.trigger(reason='snapshot')
+        if wake_code == 200:
+            if wake_res.get('woke'):
+                time.sleep(10)
+            machines_data = machines.collect(sysdata, system_supplied=True, refresh_remote=True)
     if sysdata is None:
         sysdata = {"cpu_usage": None}
     try:
@@ -629,12 +645,22 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
     if len(chart_data or []) < 8 and len(previous_chart) > len(chart_data or []):
         _snapshot_progress("short chart recording; keeping the previous window")
         chart_data = previous_chart
+    try:
+        grok_chart_data = _wait_bounded_call(remote_chart_job, max(0, 75 - (time.monotonic() - collection_started)))
+    except Exception as exc:
+        _snapshot_progress(f"remote chart collection failed ({type(exc).__name__}); using previous recording")
+        grok_chart_data = (previous_machine or {}).get("grokChartData") or machines_data.get('grokChartData', [])
+    previous_grok_chart = (previous_machine or {}).get("grokChartData") or []
+    if len(grok_chart_data or []) < 8 and len(previous_grok_chart) > len(grok_chart_data or []):
+        grok_chart_data = previous_grok_chart
+    if not grok_chart_data:
+        grok_chart_data = machines_data.get('grokChartData', [])
     machine_json = {
         "ok": True,
         "generated_at": int(now),
         "pages": machine_pages,
         "chartData": chart_data,
-        "grokChartData": machines_data.get('grokChartData', []),
+        "grokChartData": grok_chart_data,
         "pveChartData": machines_data.get('pveChartData', []),
     }
     if page_summary is not None and source_cache_saved_at is not None:

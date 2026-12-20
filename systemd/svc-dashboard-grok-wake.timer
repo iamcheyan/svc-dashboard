@@ -1,0 +1,11 @@
+[Unit]
+Description=Check grok-bot every hour and wake if sleeping
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=2min
+Persistent=false
+Unit=svc-dashboard-grok-wake.service
+
+[Install]
+WantedBy=timers.target
