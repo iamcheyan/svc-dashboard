@@ -1029,19 +1029,28 @@ function renderSys(s) {
   };
   const mem = s.mem || {}, disk = s.disk || {};
   const SYS_ICONS = { load: "load", cpu: "cpu", mem: "mem", disk: "disk", up: "clock" };
-  const zone = p => p > 90 ? " bad" : p >= 75 ? " warn" : "";
+  const zoneFor = (k, p) => {
+    if (!Number.isFinite(p)) return "";
+    if (k === "cpu") return p >= 80 ? " bad" : p >= 50 ? " warn" : " low";
+    if (k === "disk") return p >= 88 ? " bad" : p >= 75 ? " warn" : " low";
+    return p >= 85 ? " bad" : p >= 70 ? " warn" : " low";
+  };
+  const load1 = Array.isArray(s.loadavg) && Number.isFinite(Number(s.loadavg[0])) ? Number(s.loadavg[0]) : NaN;
+  const coresN = Number(s.cpu_count) > 0 ? Number(s.cpu_count) : 1;
+  const loadRatio = Number.isFinite(load1) ? load1 / coresN : NaN;
+  const loadZone = Number.isFinite(loadRatio) ? (loadRatio >= 0.85 ? " bad" : loadRatio >= 0.5 ? " warn" : " low") : "";
   const percent = p => Number.isFinite(p) ? `${p.toFixed(1)}%` : "—";
   const cards = [
-    ["load", t("sys_load"), (s.loadavg || []).join(" / ") || "—", ""],
-    ["cpu", "CPU", percent(s.cpu_usage), s.cpu_usage, s.cpu_count && `${s.cpu_count} ${t("unit_core")}`],
-    ["mem", t("sys_mem"), percent(mem.percent), mem.percent, mem.total && `${fmtBytes(mem.used)} / ${fmtBytes(mem.total)}`],
-    ["disk", t("sys_disk"), percent(disk.percent), disk.percent, disk.total && `${fmtBytes(disk.used)} / ${fmtBytes(disk.total)}`],
-    ["up", t("sys_up"), fmtUp(s.uptime), ""],
+    ["load", t("sys_load"), (s.loadavg || []).join(" / ") || "—", "", "", loadZone],
+    ["cpu", "CPU", percent(s.cpu_usage), s.cpu_usage, s.cpu_count && `${s.cpu_count} ${t("unit_core")}`, zoneFor("cpu", s.cpu_usage)],
+    ["mem", t("sys_mem"), percent(mem.percent), mem.percent, mem.total && `${fmtBytes(mem.used)} / ${fmtBytes(mem.total)}`, zoneFor("mem", mem.percent)],
+    ["disk", t("sys_disk"), percent(disk.percent), disk.percent, disk.total && `${fmtBytes(disk.used)} / ${fmtBytes(disk.total)}`, zoneFor("disk", disk.percent)],
+    ["up", t("sys_up"), fmtUp(s.uptime), "", "", ""],
   ];
   const bar = $("sysbar");
-  if (bar) bar.innerHTML = cards.map(([k, label, value, p, detail]) => {
+  if (bar) bar.innerHTML = cards.map(([k, label, value, p, detail, z]) => {
     const meter = Number.isFinite(p);
-    return `<div class="stat${meter ? " has-meter" : ""}" data-k="${k}"><div class="label"><span class="lb-ico">${icon(SYS_ICONS[k], 13)}</span>${escHtml(label)}</div><div class="value${zone(p)}">${escHtml(value)}</div>${meter ? `<span class="hp-meter${zone(p)}" aria-hidden="true"><i style="width:${Math.max(0, Math.min(100, p))}%"></i></span>` : ""}${detail ? `<small class="hp-meter-detail">${escHtml(detail)}</small>` : ""}</div>`;
+    return `<div class="stat${meter ? " has-meter" : ""}" data-k="${k}"><div class="label"><span class="lb-ico">${icon(SYS_ICONS[k], 13)}</span>${escHtml(label)}</div><div class="value${z}">${escHtml(value)}</div>${meter ? `<span class="hp-meter${z}" aria-hidden="true"><i style="width:${Math.max(0, Math.min(100, p))}%"></i></span>` : ""}${detail ? `<small class="hp-meter-detail">${escHtml(detail)}</small>` : ""}</div>`;
   }).join("");
   const sampled = $('hp-resource-sampled');
   const at = Number(s.sampled_at);
@@ -2968,20 +2977,47 @@ function renderMachines(data) {
   const valid = n => typeof n === 'number' && Number.isFinite(n) && n >= 0;
   const pct = n => valid(n) && n <= 100 ? `${n.toFixed(1)}%` : '—';
   const total = n => valid(n) && n > 0 ? fmtBytes(n) : '—';
-  const resource = (key, label, glyph, value, capacity = '') => {
+  const THRESHOLDS = { cpu: [50, 80], mem: [70, 85], disk: [75, 88], swap: [50, 80] };
+  const levelOf = (key, value) => {
+    if (!valid(value) || value > 100) return '';
+    const [warnAt, highAt] = THRESHOLDS[key] || [60, 85];
+    return value >= highAt ? 'high' : value >= warnAt ? 'warn' : 'low';
+  };
+  const loadLevelOf = (load1, coreCount) => {
+    if (!valid(load1)) return '';
+    const ratio = load1 / (Number.isSafeInteger(coreCount) && coreCount > 0 ? coreCount : 1);
+    return ratio >= 0.85 ? 'high' : ratio >= 0.5 ? 'warn' : 'low';
+  };
+  const levelText = lv => lv ? t('machine_level_' + lv) : '';
+  const resource = (key, label, glyph, value, used, max) => {
     const percent = pct(value);
-    const hint = [label, percent, capacity].filter(Boolean).join(' · ');
-    return `<div class="hp-machine-metric" data-resource="${key}" title="${escAttr(hint)}">
+    const lv = levelOf(key, value);
+    const cap = total(max) === '—' ? '' : `${total(used)} / ${total(max)}`;
+    const freeBytes = valid(max) && max > 0 && valid(used) ? Math.max(0, max - used) : null;
+    const [warnAt, highAt] = THRESHOLDS[key] || [60, 85];
+    const lines = [lv ? `${label} · ${levelText(lv)}` : label, `${t('machine_tip_usage')}: ${percent}`];
+    if (cap) lines.push(`${t('machine_tip_used_total')}: ${cap}`);
+    if (freeBytes !== null) lines.push(`${t('machine_tip_free')}: ${fmtBytes(freeBytes)}`);
+    if (lv) lines.push(`${t('machine_tip_threshold')}: <${warnAt}% / ${warnAt}–${highAt}% / ≥${highAt}%`);
+    return `<div class="hp-machine-metric" data-resource="${key}"${lv ? ` data-level="${lv}" data-tip-level="${lv}"` : ''} title="${escAttr(lines.join('\n'))}">
       <span class="hp-machine-metric-label">${icon(glyph, 13)} ${escHtml(label)}</span>
       <span class="hp-machine-bar" aria-hidden="true"${percent === '—' ? ' data-unavailable' : ''}>${percent === '—' ? '' : `<i style="width:${value}%"></i>`}</span>
-      <div class="hp-machine-reading"><strong>${escHtml(percent)}</strong>${capacity ? `<small>${escHtml(capacity)}</small>` : ''}</div>
+      <div class="hp-machine-reading"><strong>${escHtml(percent)}</strong>${cap ? `<small>${escHtml(cap)}</small>` : ''}</div>
     </div>`;
   };
-  const donut = (m) => {
+  const donut = (m, loads, loadPerCore) => {
     const cpu = valid(m.cpu_percent) ? Math.min(100, m.cpu_percent) : 0;
     const mem = valid(m.memory_percent) ? Math.min(100, m.memory_percent) : 0;
     const disk = valid(m.disk_percent) ? Math.min(100, m.disk_percent) : 0;
-    return `<div class="hp-machine-donut" title="CPU ${escAttr(pct(m.cpu_percent))} · ${escAttr(t('machine_memory'))} ${escAttr(pct(m.memory_percent))} · ${escAttr(t('machine_disk'))} ${escAttr(pct(m.disk_percent))}" style="--cpu:${cpu}%;--mem:${mem}%;--disk:${disk}%" aria-label="CPU ${pct(m.cpu_percent)}, ${t('machine_memory')} ${pct(m.memory_percent)}, ${t('machine_disk')} ${pct(m.disk_percent)}"><span>${pct(m.cpu_percent)}</span><small>CPU</small></div>`;
+    const lv = levelOf('cpu', m.cpu_percent);
+    const tipLines = [
+      lv ? `CPU · ${levelText(lv)}` : 'CPU',
+      `${t('machine_tip_usage')}: ${pct(m.cpu_percent)}`,
+      `${t('machine_tip_load')}: ${loads}`,
+    ];
+    if (loadPerCore) tipLines.push(`${t('machine_tip_load_per_core')}: ${loadPerCore}`);
+    tipLines.push(`${t('machine_memory')}: ${pct(m.memory_percent)}`, `${t('machine_disk')}: ${pct(m.disk_percent)}`);
+    return `<div class="hp-machine-donut"${lv ? ` data-level="${lv}" data-tip-level="${lv}"` : ''} title="${escAttr(tipLines.join('\n'))}" style="--cpu:${cpu}%;--mem:${mem}%;--disk:${disk}%" aria-label="CPU ${pct(m.cpu_percent)}, ${t('machine_memory')} ${pct(m.memory_percent)}, ${t('machine_disk')} ${pct(m.disk_percent)}"><span>${pct(m.cpu_percent)}</span><small>CPU</small></div>`;
   };
   const html = ['pve', 'grok-bot'].map(id => {
     const m = items.find(item => item && item.id === id) || {};
@@ -2989,16 +3025,31 @@ function renderMachines(data) {
     const status = ['online', 'offline'].includes(m.status) ? m.status : 'unknown';
     const uptime = valid(m.uptime_seconds) ? (m.uptime_seconds === 0 ? '00:00:00' : fmtUptimeLang(Math.floor(m.uptime_seconds)) || '00:00:00') : '—';
     const model = typeof m.cpu_model === 'string' && m.cpu_model.trim() ? m.cpu_model.trim() : '—';
-    const cores = Number.isSafeInteger(m.cpu_cores) && m.cpu_cores > 0 ? `${m.cpu_cores} ${t('machine_cores')}` : '—';
+    const coreCount = Number.isSafeInteger(m.cpu_cores) && m.cpu_cores > 0 ? m.cpu_cores : null;
+    const cores = coreCount ? `${coreCount} ${t('machine_cores')}` : '—';
     const date = valid(m.sampled_at) && m.sampled_at > 0 ? new Date(m.sampled_at * 1000) : null;
     const validDate = date && Number.isFinite(date.getTime());
     const sampled = validDate ? date.toLocaleString(LOCALE_TAG) : '—';
-    const loads = Array.isArray(m.loadavg) ? m.loadavg.map(x => valid(x) ? x.toFixed(2) : '—').join(' / ') : '—';
-    const capacity = (used, max) => total(max) === '—' ? '' : `${total(used)} / ${total(max)}`;
-    const addressLine = (label, value) => value ? `<span class="hp-machine-address" title="${escAttr(`${label} address: ${value}`)}"><b>${escHtml(label)}</b> ${escHtml(value)}</span>` : '';
+    const loadArr = Array.isArray(m.loadavg) ? m.loadavg : [];
+    const load1 = loadArr.length ? loadArr[0] : null;
+    const loads = loadArr.length ? loadArr.map(x => valid(x) ? x.toFixed(2) : '—').join(' / ') : '—';
+    const loadLv = loadLevelOf(load1, coreCount);
+    const loadPerCore = valid(load1) && coreCount ? (load1 / coreCount).toFixed(2) : '';
+    const loadHtml = loadArr.length && valid(load1)
+      ? `<span class="hp-machine-load"${loadLv ? ` data-level="${loadLv}"` : ''}><i class="hp-machine-dot" aria-hidden="true"></i> Load <b>${load1.toFixed(2)}</b>${loadArr.length > 1 ? ` / ${loadArr.slice(1).map(x => valid(x) ? x.toFixed(2) : '—').join(' / ')}` : ''}</span>`
+      : `<span>${icon('activity',12)} Load ${escHtml(loads)}</span>`;
+    const overviewTipLines = [
+      model,
+      `${t('machine_tip_model')}: ${cores}`,
+      `${t('machine_tip_load')}: ${loads}`,
+    ];
+    if (loadPerCore) overviewTipLines.push(`${t('machine_tip_load_per_core')}: ${loadPerCore}${loadLv ? ` (${levelText(loadLv)})` : ''}`);
+    const addressLine = (label, tipKey, value) => value
+      ? `<span class="hp-machine-address" title="${escAttr(`${t(tipKey)}\n${label}: ${value}`)}"><b>${escHtml(label)}</b> ${escHtml(value)}</span>` : '';
     const region = typeof m.region === 'string' && m.region.trim() ? m.region.trim() : 'Region unknown';
     const flag = machineFlag(m.country_code);
     const regionTip = id === 'grok-bot' ? t('machine_egress_region_hint') : t('machine_region_hint');
+    const sampledTip = validDate ? `${t('machine_sampled')}\n${sampled}\nISO: ${date.toISOString()}` : `${t('machine_sampled')}: —`;
     const serviceLinks = BOOT.static ? null : data?.serviceLinks?.[id];
     const panel = Array.isArray(serviceLinks) ? machineServicePanel(id, serviceLinks) : null;
     const grokWake = !BOOT.static && id === 'grok-bot' && data && typeof data.grokWake === 'object' ? data.grokWake : null;
@@ -3006,16 +3057,16 @@ function renderMachines(data) {
       `<button id="machine-wake-grok-bot" type="button" class="hp-machine-wake" data-grok-wake="${grokWake.configured ? 'trigger' : 'config'}" data-offline="${status !== 'online' ? '1' : '0'}" title="${escAttr(t('grok_wake_btn_tip'))}">${icon('bolt', 13)}<span>${escHtml(t('grok_wake_btn'))}</span></button>` +
       (grokWake.configured ? `<button id="machine-wake-cfg-grok-bot" type="button" class="hp-machine-wake-cfg" data-grok-wake="config" aria-label="${escAttr(t('grok_wake_cfg_tip'))}" title="${escAttr(t('grok_wake_cfg_tip'))}">${icon('tool', 13)}</button>` : '')
     ) : '';
-    return `<div class="gpanel hp-vm-card hp-machine-card" data-machine="${id}" data-view="${panel && machineServicesOpen.has(id) ? 'services' : 'status'}"><div class="hp-vm-head"><div class="hp-vm-title-wrap" title="${escAttr(`${title} · ${region}`)}"><span class="hp-machine-avatar"><img src="/static/icons/machine-${id === 'pve' ? 'pve' : 'grok-bot'}.png" alt="${escAttr(title)}"></span><span class="hp-vm-name">${escHtml(title)}</span></div><div class="hp-machine-head-actions"><span class="hp-vm-status-badge ${status === 'online' ? 'running' : 'stopped'}" title="${escAttr(`${title}: ${t('machine_' + status)}`)}">${escHtml(t('machine_' + status))}</span>${wakeButtons}${panel?.button || ''}</div></div><div class="hp-machine-views"><div class="hp-machine-status"><div class="hp-machine-location"><span title="${escAttr(regionTip)}">${flag ? `<span class="hp-machine-flag" aria-label="${escAttr(m.country_code.trim().toUpperCase())}">${flag}</span>` : '◉'} ${escHtml(region)}</span>${addressLine('LAN', m.lan_ip)}${addressLine('TS', m.tailscale_ip)}</div><div class="hp-machine-overview">${donut(m)}<div class="hp-machine-overview-copy" title="CPU model: ${escAttr(model)} · ${escAttr(cores)} · Load ${escAttr(loads)}"><strong>${escHtml(model)}</strong><span>${icon('cpu',12)} ${escHtml(cores)}</span><span>${icon('activity',12)} Load ${escHtml(loads)}</span></div></div>
+    return `<div class="gpanel hp-vm-card hp-machine-card" data-machine="${id}" data-view="${panel && machineServicesOpen.has(id) ? 'services' : 'status'}"><div class="hp-vm-head"><div class="hp-vm-title-wrap" title="${escAttr(`${title}\n${region}`)}"><span class="hp-machine-avatar"><img src="/static/icons/machine-${id === 'pve' ? 'pve' : 'grok-bot'}.png" alt="${escAttr(title)}"></span><span class="hp-vm-name">${escHtml(title)}</span></div><div class="hp-machine-head-actions"><span class="hp-vm-status-badge ${status === 'online' ? 'running' : 'stopped'}" title="${escAttr(`${title}\n${t('machine_tip_status')}: ${t('machine_' + status)}`)}">${escHtml(t('machine_' + status))}</span>${wakeButtons}${panel?.button || ''}</div></div><div class="hp-machine-views"><div class="hp-machine-status"><div class="hp-machine-location"><span title="${escAttr(regionTip)}">${flag ? `<span class="hp-machine-flag" aria-label="${escAttr(m.country_code.trim().toUpperCase())}">${flag}</span>` : '◉'} ${escHtml(region)}</span>${addressLine('LAN', 'machine_tip_lan', m.lan_ip)}${addressLine('TS', 'machine_tip_ts', m.tailscale_ip)}</div><div class="hp-machine-overview">${donut(m, loads, loadPerCore)}<div class="hp-machine-overview-copy"${loadLv ? ` data-tip-level="${loadLv}"` : ''} title="${escAttr(overviewTipLines.join('\n'))}"><strong>${escHtml(model)}</strong><span>${icon('cpu',12)} ${escHtml(cores)}</span>${loadHtml}</div></div>
       <div class="hp-machine-values">
-        ${resource('cpu', t('machine_cpu'), 'cpu', m.cpu_percent)}
-        ${resource('mem', t('machine_memory'), 'mem', m.memory_percent, capacity(m.memory_used, m.memory_total))}
-        ${resource('disk', t('machine_disk'), 'disk', m.disk_percent, capacity(m.disk_used, m.disk_total))}
-        ${resource('swap', 'Swap', 'swap', m.swap_percent, capacity(m.swap_used, m.swap_total))}
+        ${resource('cpu', t('machine_cpu'), 'cpu', m.cpu_percent, null, null)}
+        ${resource('mem', t('machine_memory'), 'mem', m.memory_percent, m.memory_used, m.memory_total)}
+        ${resource('disk', t('machine_disk'), 'disk', m.disk_percent, m.disk_used, m.disk_total)}
+        ${resource('swap', 'Swap', 'swap', m.swap_percent, m.swap_used, m.swap_total)}
       </div>
       <div class="hp-machine-timing">
-        <div title="${escAttr(`${t('machine_uptime')}: ${uptime}`)}"><span>${icon('clock', 12)} ${escHtml(t('machine_uptime'))}</span><strong>${escHtml(uptime)}</strong></div>
-        <div class="hp-machine-sampled" title="${escAttr(`${t('machine_sampled')}: ${validDate ? date.toISOString() : sampled}`)}"><span>${icon('activity', 12)} ${escHtml(t('machine_sampled'))}</span>${validDate ? `<time datetime="${date.toISOString()}">${escHtml(sampled)}</time>` : '<span>—</span>'}</div>
+        <div title="${escAttr(`${t('machine_uptime')}\n${uptime}`)}"><span>${icon('clock', 12)} ${escHtml(t('machine_uptime'))}</span><strong>${escHtml(uptime)}</strong></div>
+        <div class="hp-machine-sampled" title="${escAttr(sampledTip)}"><span>${icon('activity', 12)} ${escHtml(t('machine_sampled'))}</span>${validDate ? `<time datetime="${date.toISOString()}">${escHtml(sampled)}</time>` : '<span>—</span>'}</div>
       </div></div>${panel?.panel || ''}</div></div>`;
   }).join('');
   if (machineRenderedHtml === html && el.children.length) return;
@@ -3051,20 +3102,70 @@ function ensureMachineTooltip(grid) {
   machineTooltip.hidden = true;
   document.body.append(machineTooltip);
   let active = null;
+  const renderTipContent = (text, level) => {
+    const lines = String(text).split('\n').map(s => s.trim()).filter(Boolean);
+    if (lines.length <= 1) {
+      machineTooltip.textContent = text;
+      delete machineTooltip.dataset.level;
+      return;
+    }
+    if (level) machineTooltip.dataset.level = level;
+    else delete machineTooltip.dataset.level;
+    const frag = document.createDocumentFragment();
+    const head = document.createElement('div');
+    head.className = 'hp-tip-head';
+    if (level) {
+      const dot = document.createElement('i');
+      dot.className = 'hp-tip-dot';
+      head.append(dot);
+    }
+    const titleSpan = document.createElement('span');
+    titleSpan.textContent = lines[0];
+    head.append(titleSpan);
+    frag.append(head);
+    const body = document.createElement('div');
+    body.className = 'hp-tip-body';
+    for (const line of lines.slice(1)) {
+      const idx = line.indexOf(': ');
+      if (idx > 0 && idx < 28) {
+        const row = document.createElement('div');
+        row.className = 'hp-tip-row';
+        const k = document.createElement('span');
+        k.textContent = line.slice(0, idx);
+        const v = document.createElement('strong');
+        v.textContent = line.slice(idx + 2);
+        row.append(k, v);
+        body.append(row);
+      } else {
+        const p = document.createElement('div');
+        p.className = 'hp-tip-note';
+        p.textContent = line;
+        body.append(p);
+      }
+    }
+    frag.append(body);
+    machineTooltip.replaceChildren(frag);
+  };
   const show = node => {
     const text = node?.dataset.machineTip;
     if (!text) return;
     active = node;
-    machineTooltip.textContent = text;
+    renderTipContent(text, node.dataset.tipLevel || '');
     machineTooltip.hidden = false;
     const rect = node.getBoundingClientRect();
     const tip = machineTooltip.getBoundingClientRect();
+    const bottomPad = innerWidth <= 700 ? 92 : 12;
+    const maxTop = Math.max(8, innerHeight - tip.height - bottomPad);
     const left = Math.max(8, Math.min(innerWidth - tip.width - 8, rect.left + rect.width / 2 - tip.width / 2));
-    const top = rect.top - tip.height - 8 >= 8 ? rect.top - tip.height - 8 : Math.min(innerHeight - tip.height - 8, rect.bottom + 8);
+    const rawTop = rect.top - tip.height - 10 >= 8 ? rect.top - tip.height - 10 : rect.bottom + 10;
     machineTooltip.style.left = `${left}px`;
-    machineTooltip.style.top = `${Math.max(8, top)}px`;
+    machineTooltip.style.top = `${Math.max(8, Math.min(maxTop, rawTop))}px`;
   };
   const hide = node => { if (active === node) { active = null; machineTooltip.hidden = true; } };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('scroll', () => { if (active) { active = null; machineTooltip.hidden = true; } }, { passive: true, capture: true });
+    document.addEventListener('pointerdown', event => { if (active && !event.target.closest('[data-machine-tip]')) { active = null; machineTooltip.hidden = true; } });
+  }
   grid.addEventListener('click', event => {
     const wakeBtn = event.target.closest('[data-grok-wake]');
     if (wakeBtn) {
