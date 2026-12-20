@@ -7940,11 +7940,14 @@ async function refreshHomeUsage(force = false) {
     }
     renderHomeSnapshotTotals(projection);
     if (BOOT.static || !magpieUpdateUI.data) renderMagpieUpdateOffer(projection?.magpieUpdate);
-    const d = projection?.magpieUsagePeriods?.today || projection?.magpieUsage;
+    const today = projection?.homeMagpieToday;
+    const d = today?.ok && Array.isArray(today.sources) && Date.now() / 1000 >= today.since && Date.now() / 1000 < today.since + 86400 ? today : null;
     homeUsageAt = Date.now();
     renderHomeQuotas(projection?.homeQuotas);
     const freshness = $('hp-usage-freshness');
-    sampledInfoText(freshness, magpieSnapshotFreshnessText(machine));
+    const sources = ['pve', 'grok-bot'].filter(id => d?.sources.includes(id)).map(id => id === 'pve' ? 'PVE' : id);
+    const sampled = d && Number.isFinite(d.sampled_at) ? new Date(d.sampled_at * 1000).toLocaleString(LOCALE_TAG, {hour:'2-digit', minute:'2-digit'}) : '';
+    sampledInfoText(freshness, sources.length ? t(sources.length === 2 ? 'hp_usage_both' : 'hp_usage_partial', {hosts:sources.join(' + '), time:sampled}) : '');
     if (!BOOT.static && projection?.sysData) renderSys(projection.sysData);
     if (!BOOT.static && machine && displayedChartSnapshot !== machine.generated_at) {
       displayedChartSnapshot = machine.generated_at;
