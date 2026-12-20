@@ -627,6 +627,7 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
         "generated_at": int(now),
         "pages": machine_pages,
         "chartData": chart_data,
+        "grokChartData": machines_data.get('grokChartData', []),
     }
     if page_summary is not None and source_cache_saved_at is not None:
         machine_json["source_cache_saved_at"] = source_cache_saved_at
