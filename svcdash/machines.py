@@ -19,6 +19,8 @@ from svcdash import sysinfo
 _REMOTE_HOST = 'grok-bot'
 _REMOTE_TIMEOUT = 8
 _REMOTE_HISTORY_LIMIT = 1440  # 30 days at 30-minute cadence
+_LOCAL_HISTORY_LIMIT = 1440
+_LOCAL_HISTORY_PATH = os.path.expanduser('~/.local/state/svc-dashboard/pve-chart-history.json')
 _REMOTE_HISTORY_PATH = os.path.expanduser('~/.local/state/svc-dashboard/grok-bot-history.json')
 _REMOTE_CACHE_TTL = 1800
 _REMOTE_CACHE_PATH = os.environ.get('SVC_DASHBOARD_MACHINE_CACHE',
@@ -203,10 +205,14 @@ def _history_points(value):
         if not isinstance(item, dict):
             continue
         t, load, cpu = item.get('t'), item.get('load'), item.get('cpu')
+        mem, swap = item.get('mem'), item.get('swap')
         if (type(t) is not int or t <= 0 or t > now + 60000 or
                 _number(load, 1e7) is None or _number(cpu, 100) is None):
             continue
-        points[t // 1800000] = {'t': t, 'load': load, 'cpu': cpu}
+        point = {'t': t, 'load': load, 'cpu': cpu}
+        if _number(mem, 100) is not None: point['mem'] = mem
+        if _number(swap, 100) is not None: point['swap'] = swap
+        points[t // 1800000] = point
     return [points[k] for k in sorted(points)][-_REMOTE_HISTORY_LIMIT:]
 
 
@@ -226,8 +232,8 @@ def _record_history(remote):
     sampled = _number(remote.get('sampled_at'), 4102444800) if isinstance(remote, dict) else None
     if card['cpu_percent'] is None or not card['loadavg'] or not sampled:
         return
-    point = {'t': int(sampled * 1000), 'load': card['loadavg'][0],
-             'cpu': card['cpu_percent']}
+    point = {'t': int(sampled * 1000), 'load': card['loadavg'][0], 'cpu': card['cpu_percent'],
+             'mem': card['memory_percent'], 'swap': card['swap_percent']}
     directory = os.path.dirname(_REMOTE_HISTORY_PATH)
     try:
         os.makedirs(directory, mode=0o700, exist_ok=True)
@@ -241,6 +247,59 @@ def _record_history(remote):
             os.replace(tmp, _REMOTE_HISTORY_PATH)
     except OSError:
         pass
+
+
+def _record_local_history(data):
+    if not isinstance(data, dict):
+        return
+    mem = data.get('mem') if isinstance(data.get('mem'), dict) else {}
+    loadavg = data.get('loadavg')
+    sampled = _number(data.get('sampled_at'), 4102444800)
+    cpu, load = _number(data.get('cpu_usage'), 100), _number(loadavg[0], 1e7) if isinstance(loadavg, list) and loadavg else None
+    memory, swap = _number(mem.get('percent'), 100), _number(mem.get('swap_percent'), 100)
+    if not sampled or cpu is None or load is None or memory is None or swap is None:
+        return
+    point = {'t': int(sampled * 1000), 'cpu': cpu, 'load': load, 'mem': memory, 'swap': swap}
+    directory = os.path.dirname(_LOCAL_HISTORY_PATH)
+    try:
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        with open(_LOCAL_HISTORY_PATH + '.lock', 'a', encoding='utf-8') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            history = _local_history_points(_read_local_history() + [point])
+            tmp = _LOCAL_HISTORY_PATH + '.tmp'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                os.chmod(tmp, 0o600)
+                json.dump(history, f, separators=(',', ':'), allow_nan=False)
+            os.replace(tmp, _LOCAL_HISTORY_PATH)
+    except OSError:
+        pass
+
+
+def _local_history_points(value):
+    if not isinstance(value, list):
+        return []
+    points = {}
+    now = int(time.time() * 1000)
+    for item in value[-_LOCAL_HISTORY_LIMIT * 2:]:
+        if not isinstance(item, dict):
+            continue
+        t = item.get('t')
+        values = {key: _number(item.get(key), 1e7 if key == 'load' else 100) for key in ('cpu', 'load', 'mem', 'swap')}
+        if type(t) is not int or t <= 0 or t > now + 60000 or any(v is None for v in values.values()):
+            continue
+        points[t // 1800000] = {'t': t, **values}
+    return [points[k] for k in sorted(points)][-_LOCAL_HISTORY_LIMIT:]
+
+
+def _read_local_history():
+    try:
+        with open(_LOCAL_HISTORY_PATH, encoding='utf-8') as f:
+            raw = f.read(256 * 1024 + 1)
+        if len(raw) > 256 * 1024:
+            return []
+        return _local_history_points(json.loads(raw))
+    except (OSError, ValueError):
+        return []
 
 
 def _local_addresses():
@@ -290,6 +349,7 @@ def collect(sysdata=None, *, system_supplied=False, refresh_remote=False):
             sysdata = None
     remote = _read_cached_remote()
     if refresh_remote:
+        _record_local_history(sysdata)
         fresh = _remote()
         if fresh is not None:
             _write_cached_remote(fresh)
@@ -297,4 +357,5 @@ def collect(sysdata=None, *, system_supplied=False, refresh_remote=False):
             remote = fresh
     result = from_system(sysdata, remote)
     result['grokChartData'] = _read_history()
+    result['pveChartData'] = _read_local_history()
     return result

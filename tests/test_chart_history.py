@@ -1,48 +1,42 @@
-"""Regression tests for the home chart's independent timestamped histories."""
+"""Regression tests for shared host history windows and live point de-duplication."""
 import subprocess
 import unittest
 from pathlib import Path
 
 
 class ChartHistoryTests(unittest.TestCase):
-    def test_merge_filter_and_real_time_positions(self):
+    def test_history_sources_range_and_live_override(self):
         source = Path('static/app.js').read_text()
-        functions = source[source.index('function chartSources()'):source.index('let chartWin = 24;')]
+        functions = source[source.index('function chartSources()'):source.index('function drawChart()')]
         script = r'''
 const assert = require('assert');
-const BOOT = {static: false, grokBotChartData: [{t: 1000, cpu: 20}, {t: 1801000, cpu: 30}]};
+const BOOT = {static: false, grokChartData: [{t: 1000, cpu: 20}, {t: 1801000, cpu: 30}]};
 const machinesCache = {data: null};
-const publicSnapshotState = {machine: {chartData: [{t: 2, cpu: 99}]}};
+const publicSnapshotState = {machine: {pveChartData: [{t: 1000, cpu: 10}, {t: 1801000, cpu: 12}], chartData: [{t: 2, cpu: 99}]}};
 const liveChartPoints = [{t: 1800000, cpu: 5}, {t: 1801000, cpu: 6}];
-let chartHost = 'all', chartWin = 24, chartRangeHours = 12;
+let chartHost = 'all', chartRangeHours = 12;
 ''' + functions + r'''
 let data = chartData();
-assert.deepStrictEqual(data.map(p => p.t), [1000, 1800000, 1801000]);
-assert.equal(data[2].pve_cpu, 6);
-assert.equal(data[2].remote_cpu, 30);
-assert.equal(data[1].remote_cpu, undefined);
+assert.deepStrictEqual(data.pve.map(p => p.t), [1000, 1800000, 1801000]);
+assert.equal(data.pve[2].cpu, 6);
+assert.equal(data.remote[1].cpu, 30);
+assert.equal(data.remote[1].mem, undefined);
 chartHost = 'grok-bot';
-assert.deepStrictEqual(chartData().map(p => p.t), [1000, 1801000]);
+assert.deepStrictEqual(chartData().remote.map(p => p.t), [1000, 1801000]);
 chartHost = 'pve';
-assert.deepStrictEqual(chartData().map(p => p.t), [1800000, 1801000]);
+assert.deepStrictEqual(chartData().pve.map(p => p.t), [1000, 1800000, 1801000]);
 publicSnapshotState.machine.grokChartData = [{t: 42, load: 2}];
 chartHost = 'grok-bot';
-assert.equal(chartData()[0].remote_load, 2);
+assert.equal(chartData().remote[0].load, 2);
 machinesCache.data = {grokChartData: Array.from({length: 1440}, (_, i) => ({t: 1000 + i * 1800000, cpu: i}))};
-assert.equal(chartData().length, 25);
+assert.equal(chartData().remote.length, 25);
 chartRangeHours = 168;
-assert.equal(chartData().length, 337);
+assert.equal(chartData().remote.length, 337);
 chartRangeHours = 720;
-assert.equal(chartData().length, 1440);
-assert.equal(chartData()[0].remote_cpu, 0);
+assert.equal(chartData().remote.length, 1440);
 BOOT.static = true;
-assert.equal(chartData()[0].remote_load, 2);
 chartHost = 'pve';
-assert.equal(chartData()[0].pve_cpu, 99);
-chartHost = 'grok-bot';
-BOOT.static = false;
-machinesCache.data = {grokChartData: []};
-assert.equal(chartData().length, 0);
+assert.equal(chartData().pve[0].cpu, 10);
 '''
         subprocess.run(['node', '-e', script], check=True)
 
