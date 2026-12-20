@@ -19,7 +19,7 @@ from svcdash.tools import tools_conf
 from svcdash.extensions import public_inventory
 from svcdash import extension_snapshot
 from svcdash.pve import sanitize_pve_vms_for_public, sanitize_pve_vm_detail_for_public
-from svcdash import pve
+from svcdash import pve, machines
 
 from svcdash.privacy import (
     sanitize_services_for_public,
@@ -377,6 +377,7 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
     if sysdata is None and raw_services is None:
         raise RuntimeError("system and services collection both failed; cannot export")
     _snapshot_progress("system and service collection")
+    machines_data = machines.collect(sysdata, system_supplied=True)
     if sysdata is None:
         sysdata = {"cpu_usage": None}
     chart_job = _start_bounded_call(_machine_chart_history)
@@ -586,6 +587,7 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
         machine_pages[lang] = {
             "apiData": api_data,
             "sysData": clean_sysdata,
+            "machinesData": machines_data,
             "goalsData": public_goals,
             "reposData": _mask_local_identities(
                 deep_sanitize(repos_data, mask_ips=True, mask_paths=True),

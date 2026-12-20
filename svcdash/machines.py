@@ -1,0 +1,141 @@
+"""Fixed, read-only machine card collectors with a narrow public schema."""
+import json
+import math
+import os
+import re
+import selectors
+import shlex
+import signal
+import subprocess
+import time
+
+from svcdash import sysinfo
+
+# No caller-controlled destination or command. Tailscale verifies the host key
+# against its coordination server; never weaken its SSH options.
+_REMOTE_HOST = 'grok-bot'
+_REMOTE_TIMEOUT = 8
+_REMOTE_SCRIPT = r'''import json, os, shutil, time
+
+def read(path):
+    with open(path) as f: return f.read()
+def ticks():
+    v = [int(x) for x in read('/proc/stat').splitlines()[0].split()[1:]]
+    return sum(v), v[3] + v[4]
+a, b = ticks(); time.sleep(0.3); c, d = ticks()
+m = {p[0].rstrip(':'): int(p[1])*1024 for line in read('/proc/meminfo').splitlines() if len(p := line.split()) >= 2 and p[0] in ('MemTotal:', 'MemAvailable:')}
+disk = shutil.disk_usage('/')
+model = next((line.split(':', 1)[1].strip() for line in read('/proc/cpuinfo').splitlines() if line.startswith('model name') and ':' in line), None)
+print(json.dumps({'cpu_model': model, 'cpu_count': os.cpu_count(), 'cpu_usage': round(100*(1-(d-b)/(c-a)), 1) if c>a else None, 'mem': {'total': m['MemTotal'], 'percent': round(100*(m['MemTotal']-m['MemAvailable'])/m['MemTotal'], 1)}, 'disk': {'total': disk.total, 'percent': round(100*disk.used/disk.total, 1)}, 'uptime': float(read('/proc/uptime').split()[0]), 'sampled_at': time.time()}))'''
+
+
+def _number(value, maximum=None):
+    if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+        return None
+    if maximum is not None and value > maximum:
+        return None
+    return value
+
+
+def _model(value):
+    # CPU names are untrusted remote text: admit only recognizable hardware
+    # model formats, not arbitrary strings, paths, addresses or account names.
+    if not isinstance(value, str) or len(value) > 100:
+        return None
+    value = ' '.join(value.split())
+    patterns = (r'(?:[0-9]{1,2}(?:st|nd|rd|th) Gen )?Intel\(R\) Core\(TM\) i[3579]-[0-9]{3,6}[A-Z][0-9A-Z]{0,3}(?: CPU)?(?: @ [0-9.]+GHz)?',
+                r'Intel\(R\) Xeon\(R\) Processor',
+                r'Intel\(R\) Xeon\(R\) (?:CPU )?[EWDL]-?[0-9]{3,6}[A-Z]{0,3}(?: v[0-9])?(?: @ [0-9.]+GHz)?',
+                r'AMD (?:Ryzen [3579]|EPYC) [0-9]{3,6}[A-Z]{0,3}(?: [0-9]+-Core Processor)?')
+    return value if any(re.fullmatch(p, value) for p in patterns) else None
+
+
+def _local_model():
+    try:
+        with open('/proc/cpuinfo', encoding='utf-8') as f:
+            for line in f:
+                if line.startswith('model name') and ':' in line:
+                    return line.split(':', 1)[1].strip()
+    except OSError:
+        pass
+    return None
+
+
+def _card(host, data):
+    data = data if isinstance(data, dict) else {}
+    mem = data.get('mem') if isinstance(data.get('mem'), dict) else {}
+    disk = data.get('disk') if isinstance(data.get('disk'), dict) else {}
+    memory_total = _number(mem.get('total'), 2**60) or None
+    disk_total = _number(disk.get('total'), 2**60) or None
+    cores = data.get('cpu_count')
+    cores = cores if type(cores) is int and 0 < cores <= 65536 else None
+    sampled = _number(data.get('sampled_at'), 4102444800)
+    return {'id': host, 'status': 'online' if data else 'unknown',
+            'cpu_model': _model(data.get('cpu_model')), 'cpu_cores': cores,
+            'cpu_percent': _number(data.get('cpu_usage'), 100),
+            'memory_total': memory_total, 'memory_percent': _number(mem.get('percent'), 100) if memory_total else None,
+            'disk_total': disk_total, 'disk_percent': _number(disk.get('percent'), 100) if disk_total else None,
+            'uptime_seconds': _number(data.get('uptime'), 2**40),
+            'sampled_at': int(sampled // 300 * 300) if sampled else None}
+
+
+def _remote():
+    """Bound execution time and output size; all errors become unknown."""
+    proc = None
+    try:
+        proc = subprocess.Popen(['tailscale', 'ssh', 'box@grok-bot',
+                                 'python3 -c ' + shlex.quote(_REMOTE_SCRIPT)],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, start_new_session=True)
+        deadline = time.monotonic() + _REMOTE_TIMEOUT
+        chunks = bytearray()
+        with selectors.DefaultSelector() as sel:
+            sel.register(proc.stdout, selectors.EVENT_READ)
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not sel.select(remaining):
+                    return None
+                part = os.read(proc.stdout.fileno(), 16385 - len(chunks))
+                if not part:
+                    break
+                chunks.extend(part)
+                if len(chunks) > 16384:
+                    return None
+        if proc.wait(timeout=max(0.001, deadline - time.monotonic())) != 0:
+            return None
+        value = json.loads(chunks)
+        # Require actual measurements; malformed or empty output is not online.
+        if not isinstance(value, dict) or not _number(value.get('sampled_at'), 4102444800):
+            return None
+        card = _card('grok-bot', value)
+        required = ('cpu_cores', 'cpu_percent', 'memory_total', 'memory_percent',
+                    'disk_total', 'disk_percent', 'uptime_seconds', 'sampled_at')
+        if any(card[key] is None for key in required):
+            return None
+        return value
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    finally:
+        if proc is not None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            proc.wait()
+            if proc.stdout:
+                proc.stdout.close()
+
+
+def from_system(data, remote=None):
+    if isinstance(data, dict) and data:
+        data = dict(data, cpu_model=_local_model())
+    return {'machines': [_card('pve', data), _card('grok-bot', remote)]}
+
+
+def collect(sysdata=None, *, system_supplied=False):
+    if not system_supplied:
+        try:
+            sysdata = sysinfo.sys_info()
+        except Exception:
+            sysdata = None
+    return from_system(sysdata, _remote())
