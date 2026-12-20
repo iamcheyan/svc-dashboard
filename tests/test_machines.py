@@ -20,13 +20,14 @@ class MachinesTest(unittest.TestCase):
             local, remote = machines.from_system(DATA)['machines']
         self.assertEqual(local, {'id': 'pve', 'status': 'online',
             'cpu_model': DATA['cpu_model'], 'cpu_cores': 16, 'cpu_percent': 12.5, 'loadavg': None,
-            'region': 'Japan · Tokyo', 'lan_ip': None, 'tailscale_ip': None,
+            'region': 'Japan · Tokyo', 'country_code': 'JP', 'lan_ip': None, 'tailscale_ip': None,
             'memory_total': 100, 'memory_used': None, 'memory_available': None, 'memory_percent': 50,
             'swap_total': None, 'swap_used': None, 'swap_percent': None,
             'disk_total': 200, 'disk_used': None, 'disk_free': None, 'disk_percent': 40, 'uptime_seconds': 123, 'sampled_at': 1700000100})
         self.assertEqual(remote['status'], 'unknown')
-        self.assertTrue(all(v is None for k, v in remote.items() if k not in ('id', 'status', 'region')))
-        self.assertEqual(remote['region'], 'Region unknown')
+        self.assertTrue(all(v is None for k, v in remote.items() if k not in ('id', 'status', 'region', 'country_code')))
+        self.assertEqual(remote['region'], 'Japan · Tokyo')
+        self.assertEqual(remote['country_code'], 'JP')
         self.assertNotIn('secret', repr(local))
         self.assertNotIn('/home', repr(local))
 

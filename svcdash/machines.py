@@ -20,7 +20,10 @@ _REMOTE_TIMEOUT = 8
 _REMOTE_CACHE_TTL = 1800
 _REMOTE_CACHE_PATH = os.environ.get('SVC_DASHBOARD_MACHINE_CACHE',
                                    os.path.expanduser('~/.local/state/svc-dashboard/grok-bot.json'))
-_REGION = {'pve': 'Japan · Tokyo', 'grok-bot': 'Region unknown'}
+# grok-bot location is an approximate geolocation of its observed public egress,
+# not proof of the machine's physical location (checked 2026-12-20).
+_REGION = {'pve': 'Japan · Tokyo', 'grok-bot': 'Japan · Tokyo'}
+_COUNTRY = {'pve': 'JP', 'grok-bot': 'JP'}
 _REMOTE_SCRIPT = r'''import json, os, shutil, socket, time
 
 def read(path):
@@ -99,6 +102,7 @@ def _card(host, data):
             return None
     return {'id': host, 'status': 'online' if data else 'unknown',
             'region': _REGION.get(host, 'Region unknown'),
+            'country_code': _COUNTRY.get(host),
             'lan_ip': address(data.get('lan_ip')), 'tailscale_ip': address(data.get('tailscale_ip')),
             'cpu_model': _model(data.get('cpu_model')), 'cpu_cores': cores,
             'cpu_percent': _number(data.get('cpu_usage'), 100), 'loadavg': loadavg,
