@@ -22,7 +22,7 @@ try{var _tm=localStorage.getItem("svc-theme");if(_tm==="dark"||_tm==="light")doc
     <span class="h-conn" id="conn-grid"></span>
   </div>
   <span class="meta" id="meta-line" hidden>
-    <span id="updated">2026-12-20 04:29:14</span> <span id="count">0</span>
+    <span id="updated">2026-12-20 04:32:09</span> <span id="count">0</span>
   </span>
   <nav id="catbar" aria-label="category"></nav>
 
@@ -72,9 +72,6 @@ try{var _tm=localStorage.getItem("svc-theme");if(_tm==="dark"||_tm==="light")doc
       <p class="magpie-snapshot-freshness" id="hp-usage-freshness" role="note" hidden></p>
     </section>
 
-    <!-- PVE 与 grok-bot 主机状态：由后台快照提供，位于实时负荷图之前 -->
-    <div class="hp-vms-grid" id="hp-vms-grid"></div>
-
     <div class="gpanel hp-side-card" id="chart-wrap">
       <div class="page-head chart-heading">
         <h2 class="title-with-icon"><svg class="ic" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8.5h3l2.2-5.5 3 10.5 2-6.5h2.8"/></svg> <span>負荷 / CPU 推移</span></h2>
@@ -84,6 +81,9 @@ try{var _tm=localStorage.getItem("svc-theme");if(_tm==="dark"||_tm==="light")doc
       <div id="chart-tip" class="chart-hover-tip" role="tooltip" hidden></div>
       <div id="chart-empty">サンプル収集中：数回更新すると曲線になります（ピンチで調整）</div>
     </div>
+
+    <!-- PVE 与 grok-bot 主机状态：位于实时负荷图之后 -->
+    <div class="hp-vms-grid" id="hp-vms-grid"></div>
 
     <section class="gpanel" id="hp-live-routing" aria-labelledby="hp-live-routing-title" hidden>
       <div class="page-head">
