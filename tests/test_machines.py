@@ -28,8 +28,8 @@ class MachinesTest(unittest.TestCase):
             'disk_total': 200, 'disk_used': None, 'disk_free': None, 'disk_percent': 40, 'uptime_seconds': 123, 'sampled_at': 1700000100})
         self.assertEqual(remote['status'], 'unknown')
         self.assertTrue(all(v is None for k, v in remote.items() if k not in ('id', 'status', 'region', 'country_code')))
-        self.assertEqual(remote['region'], 'Japan · Tokyo')
-        self.assertEqual(remote['country_code'], 'JP')
+        self.assertEqual(remote['region'], 'US · Ohio (AWS)')
+        self.assertEqual(remote['country_code'], 'US')
         self.assertNotIn('secret', repr(local))
         self.assertNotIn('/home', repr(local))
 
