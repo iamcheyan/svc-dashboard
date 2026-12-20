@@ -20,11 +20,12 @@ class MachineCardsTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which('chromium'), 'chromium unavailable')
     def test_render_and_narrow_layout(self):
         js = (ROOT / 'static/app.js').read_text()
-        render = js[js.index('function renderMachines(data) {'):js.index('// --- PVE', js.index('function renderMachines(data) {'))]
+        render = js[js.index('function machineFlag(value) {'):js.index('let vmsCache', js.index('function machineFlag(value) {'))]
         css = (ROOT / 'static/app.css').read_text()
         html = '''<!doctype html><style>''' + css + '''</style><div id="hp-workbench"><div id="hp-vms-grid" class="hp-vms-grid"></div></div><pre id="result">pending</pre><script>
 const $ = id => document.getElementById(id);
 const t = k => k;
+const LANG = 'en';
 const icon = () => '';
 const escHtml = s => String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const escAttr = escHtml;
