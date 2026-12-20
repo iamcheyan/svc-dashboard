@@ -136,19 +136,16 @@ class UpdateTest(unittest.TestCase):
         handler.client_address = ('8.8.8.8', 45000)
         self.assertIsNone(handler._private_magpie_update_origin())
 
-    def test_other_mutations_still_require_svc_login(self):
+    def test_other_mutations_reject_cross_origin_but_do_not_require_login(self):
         handler = object.__new__(Handler)
         handler.path = '/api/magpie/groups/save'
-        handler.headers = Headers(Origin='http://127.0.0.1', Host='127.0.0.1', **{'Content-Type':'application/json','Content-Length':'2'})
+        handler.headers = Headers(Origin='https://evil.example', Host='127.0.0.1', **{'Content-Type':'application/json','Content-Length':'2'})
         handler.client_address = ('127.0.0.1', 45000)
         handler.rfile = io.BytesIO(b'{}')
         handler.close_connection = False
-        with patch.object(handler, '_login_origin', return_value='http://127.0.0.1'), \
-             patch.object(handler, '_session_cookie', return_value=''), \
-             patch.object(Handler, '_login_required') as rejected, \
-             patch('svcdash.handler.auth.valid', return_value=None):
+        with patch.object(Handler, '_reject_post') as rejected:
             handler.do_POST()
-        rejected.assert_called_once()
+        rejected.assert_called_once_with(403, 'origin_rejected')
 
 
 if __name__ == '__main__':

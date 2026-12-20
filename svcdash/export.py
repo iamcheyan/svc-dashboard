@@ -388,6 +388,16 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
         raise RuntimeError("system and services collection both failed; cannot export")
     _snapshot_progress("system and service collection")
     machines_data = machines.collect(sysdata, system_supplied=True, refresh_remote=True)
+    from svcdash import grok_wake
+    if (grok_wake.is_configured() and
+            any(m.get('id') == 'grok-bot' and m.get('status') != 'online'
+                for m in machines_data.get('machines', []))):
+        _snapshot_progress("waking grok-bot via configured webhook")
+        wake_code, wake_res = grok_wake.trigger(reason='snapshot')
+        if wake_code == 200:
+            if wake_res.get('woke'):
+                time.sleep(10)
+            machines_data = machines.collect(sysdata, system_supplied=True, refresh_remote=True)
     if sysdata is None:
         sysdata = {"cpu_usage": None}
     try:

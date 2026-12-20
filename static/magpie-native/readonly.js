@@ -10,7 +10,7 @@
   const browserHidden=()=>document.visibilityState==='hidden';
   Object.defineProperty(document,'hidden',{configurable:true,get:()=>browserHidden() || !active});
   const allowedViews=new Set(['routing','groups','usage','providers']);
-  const groupEditor=query.get('view')==='groups' && query.get('groupEditor')==='1';
+  const groupEditor=query.get('view')==='groups' && query.get('groupEditor')==='1' && query.get('source')==='pve';
   const groupPath=/^groups\/(save|switch|delete|copy|arrange|pick|skip|defaults|found|template|show|share|import)$/;
   const inGroupView=target=>groupEditor && !window.SVC_MAGPIE_SNAPSHOT && !!target.closest('#view-groups');
   const exemptGroupControl=target=>inGroupView(target) || (groupEditor && !window.SVC_MAGPIE_SNAPSHOT && !!target.closest('.modal'));
@@ -23,14 +23,16 @@
     if(!url.pathname.startsWith('/api/'))return nativeFetch(input,options);
     const endpoint=url.pathname.slice(5);
     if(method==='POST' && groupEditor && !window.SVC_MAGPIE_SNAPSHOT && groupPath.test(endpoint)) {
-      return nativeFetch('/api/magpie/'+endpoint,withSessionOptions({method:'POST',headers:{'Content-Type':'application/json'},body:options.body,signal:options.signal}));
+      return nativeFetch('/api/magpie/'+endpoint+'?source=pve',withSessionOptions({method:'POST',headers:{'Content-Type':'application/json'},body:options.body,signal:options.signal}));
     }
     if(method!=='GET' && !(method==='POST' && ['gateway/session-titles'].includes(endpoint)))return response({error:'Read-only Magpie view'},403);
     if(!active)await new Promise(resolve=>waiters.push(resolve));
     if(window.SVC_MAGPIE_SNAPSHOT)return offline(endpoint,url.searchParams);
     const qs=new URLSearchParams(url.search);
+    qs.set('source', query.get('source') || 'pve');
     if(method==='POST')qs.set('payload',options.body || '{}');
     const result=await nativeFetch('/api/magpie/native/'+endpoint+(qs.size?'?'+qs:''),{cache:'no-store',signal:options.signal});
+    if(endpoint==='state') window.SVC_MAGPIE_UNAVAILABLE?.(!result.ok);
     if(result.ok && endpoint==='state'){
       const data=await result.json();
       if(data.settings){data.settings.lang=query.get('locale')||'zh';data.settings.theme=query.get('theme')||'system';data.settings.navSide=false;}

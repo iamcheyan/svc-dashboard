@@ -426,10 +426,9 @@ def _local_addresses():
     result = {}
     for key, target in (('lan_ip', ('8.8.8.8', 80)), ('tailscale_ip', ('100.100.100.100', 53))):
         try:
-            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            sock.connect(target)
-            value = sock.getsockname()[0]
-            sock.close()
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.connect(target)
+                value = sock.getsockname()[0]
             result[key] = value if not value.startswith('127.') else None
         except OSError:
             result[key] = None

@@ -126,6 +126,12 @@ const readTags = new WeakMap();
 // signal, when given, cancels the request (a read the reader moved on from)
 async function api(path, body, heads, signal) {
   if (web && path === "open") { window.open(body.url, "_blank", "noopener"); return null; }
+  if(!path.startsWith('usage/summary')){
+    const source = window.SVC_MAGPIE_SOURCE || 'pve';
+    const sourceParam = /([?&])source=[^&]*/;
+    if(sourceParam.test(path)) path=path.replace(sourceParam, '$1source='+encodeURIComponent(source));
+    else path += (path.includes('?') ? '&' : '?')+'source='+encodeURIComponent(source);
+  }
   // a segment may be an agent id, and omp's named profiles are omp#<name>:
   // left raw, the browser reads #work as the fragment and the request
   // reaches the default omp row (#1187). Only # is encoded: ? = & stay a

@@ -34,6 +34,7 @@ class MachineExportTest(unittest.TestCase):
         }))
         stack.enter_context(patch.object(export.machines, '_REMOTE_CACHE_PATH', str(root / 'remote.json')))
         stack.enter_context(patch.object(export.machines, '_REMOTE_HISTORY_PATH', str(root / 'remote-history.json')))
+        stack.enter_context(patch('svcdash.grok_wake._CONFIG_PATH', str(root / 'grok-wake.json')))
         self.home_usage = stack.enter_context(patch('svcdash.home_magpie.collect', return_value={'ok': False}))
         self.remote_machine = stack.enter_context(patch.object(export.machines, '_remote', return_value=None))
         stack.enter_context(patch.object(export, '_machine_chart_history', return_value=[{'t': 1000, 'cpu': 5}]))

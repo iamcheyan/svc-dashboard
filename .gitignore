@@ -7,3 +7,5 @@ screenshots/
 docs/screenshots/
 .hermes/
 .playwright-mcp/
+.env
+.env.*

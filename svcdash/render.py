@@ -357,7 +357,7 @@ def _render_shell_core(host_header, entries, updated_ts, lang, sysdata, *, dynam
         events_panel = ""
     owner, repository = github_repository()
     entry = (
-        '<button class="h-login-btn" id="h-login-btn" type="button" aria-label="{{T:btn_login}}">{{ICO:lock:16}}<span>{{T:btn_login}}</span></button>'
+        '<button class="h-login-btn is-logged" id="h-login-btn" type="button" aria-label="{{T:auth_console}}">{{ICO:console:16}}<span>{{T:auth_console}}</span></button>'
         if dynamic_auth else
         f'<a class="h-login-btn h-repo-link" href="https://github.com/{owner}/{repository}" target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="GitHub">{{{{ICO:github:16}}}}<span>GitHub</span></a>'
     )
@@ -414,7 +414,6 @@ def render_console(lang, expires):
   <div class="console-top"><a class="console-back" href="/?lang={lang}">{icon("back", 14)} {{{{T:aria_back_home}}}}</a><span class="console-host">{host}</span></div>
   <section class="gpanel console-panel" aria-labelledby="console-title">
     <div class="cx-masthead"><h2 id="console-title" class="title-with-icon">{icon('console')} {{{{T:auth_console}}}}</h2>
-      <div class="cx-mast-actions"><div class="console-session"><span>{icon("lock", 14)} {{{{T:console_session}}}}</span><span>{{{{T:console_expiry}}}} <time id="console-expiry"></time></span></div><button id="console-logout" class="btn" type="button">{{{{T:auth_logout}}}}</button></div>
     </div>
     <div id="console-device-head"></div>
     <div class="cx-workspace">
