@@ -26,6 +26,8 @@ class MachineCardsTest(unittest.TestCase):
 const $ = id => document.getElementById(id);
 const t = k => ({machine_cpu:'CPU', machine_memory:'Memory', machine_disk:'Disk', machine_uptime:'Uptime', machine_sampled:'Sampled'})[k] || k;
 const LOCALE_TAG = 'en-US';
+const BOOT = {static: false};
+const linkHost = h => h;
 const icon = () => '';
 const escHtml = s => String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const escAttr = escHtml;
@@ -33,7 +35,8 @@ const fmtBytes = n => n + ' B';
 const fmtUptimeLang = n => String(n);
 ''' + render + '''
 const grid = $('hp-vms-grid');
-renderMachines({machines:[{id:'pve', status:'online', cpu_percent:0, memory_percent:38, memory_used:389, memory_total:1024, disk_percent:null, swap_percent:0, uptime_seconds:0, cpu_model:'<script>', cpu_cores:8, sampled_at:1}]});
+const input = {machines:[{id:'pve', status:'online', cpu_percent:0, memory_percent:38, memory_used:389, memory_total:1024, disk_percent:null, swap_percent:0, uptime_seconds:0, cpu_model:'<script>', cpu_cores:8, sampled_at:1}], serviceLinks:{pve:[{id:'magpie',url:'https://pve.tailtest.ts.net:8446/'}], 'grok-bot':[{id:'tailremote',url:'https://grok-bot.tailtest.ts.net:7443/'}]}};
+renderMachines(input);
 const cards = grid.querySelectorAll('.hp-machine-card');
 const metrics = [...cards[0].querySelectorAll('.hp-machine-metric')];
 const memBar = metrics[1].querySelector('.hp-machine-bar');
@@ -47,7 +50,23 @@ const ok = cards.length === 2 && cards[0].textContent.includes('0.0%') && cards[
   && metrics.every(m => m.scrollWidth <= m.clientWidth)
   && !!cards[0].querySelector('.hp-machine-timing time[datetime]')
   && !tip.hidden && tip.textContent.includes('389 B / 1024 B');
-$('result').textContent = ok ? 'PASS' : 'FAIL';
+const button = $('machine-toggle-pve');
+const link = $('machine-link-pve-magpie');
+const before = cards[0].clientHeight;
+const initiallyHidden = getComputedStyle(link).visibility === 'hidden';
+button.click();
+const independent = cards[0].dataset.view === 'services' && cards[1].dataset.view === 'status';
+const visible = getComputedStyle(link).visibility === 'visible' && button.getAttribute('aria-expanded') === 'true';
+const stable = cards[0].clientHeight === before && cards[0].scrollWidth <= cards[0].clientWidth;
+input.machines[0].cpu_percent = 5;
+renderMachines(input);
+const persisted = $('machine-toggle-pve').getAttribute('aria-expanded') === 'true';
+$('machine-toggle-pve').click();
+const closed = getComputedStyle($('machine-link-pve-magpie')).visibility === 'hidden';
+BOOT.static = true;
+renderMachines(input);
+const privateOnly = !$('machine-toggle-pve') && !grid.querySelector('a');
+$('result').textContent = ok && initiallyHidden && independent && visible && stable && persisted && closed && privateOnly ? 'PASS' : 'FAIL';
 </script>'''
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'test.html'

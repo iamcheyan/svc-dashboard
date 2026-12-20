@@ -32,6 +32,8 @@ class MachineExportTest(unittest.TestCase):
         self.system = stack.enter_context(patch.object(export.sysinfo, 'sys_info', return_value={
             'cpu_usage': 2, 'test': self.synthetic_secret + ' ' + self.nas_path + ' ' + self.other_private_ip,
         }))
+        stack.enter_context(patch.object(export.machines, '_REMOTE_CACHE_PATH', str(root / 'remote.json')))
+        stack.enter_context(patch.object(export.machines, '_REMOTE_HISTORY_PATH', str(root / 'remote-history.json')))
         self.remote_machine = stack.enter_context(patch.object(export.machines, '_remote', return_value=None))
         stack.enter_context(patch.object(export, '_machine_chart_history', return_value=[{'t': 1000, 'cpu': 5}]))
         stack.enter_context(patch.object(export.goals, 'scan_goals', return_value=[]))

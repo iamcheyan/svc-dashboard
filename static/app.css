@@ -12144,6 +12144,25 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
 .hp-machine-timing > div > span { display:inline-flex; align-items:center; gap:5px; font-size:11px; color:var(--text-muted); }
 .hp-machine-timing strong, .hp-machine-timing time { font-size:12px; font-variant-numeric:tabular-nums; color:var(--text-title); }
 .hp-machine-timing time { font-weight:500; }
+.hp-machine-card .hp-vm-head { flex-wrap:wrap; gap:8px; }
+.hp-machine-head-actions { display:flex; align-items:center; gap:7px; margin-inline-start:auto; }
+.hp-machine-toggle { display:inline-grid; place-items:center; min-height:32px; padding:3px 9px; border:1px solid var(--border-soft); border-radius:8px; background:transparent; color:var(--text-title); font:inherit; font-size:11px; font-weight:600; cursor:pointer; }
+.hp-machine-toggle:hover, .hp-machine-toggle[aria-expanded="true"] { background:var(--bg-hover); }
+.hp-machine-toggle > span { grid-area:1/1; display:inline-flex; gap:5px; align-items:center; white-space:nowrap; }
+.hp-machine-card[data-view="services"] .hp-machine-to-services, .hp-machine-card[data-view="status"] .hp-machine-to-status { visibility:hidden; }
+.hp-machine-views { display:grid; }
+.hp-machine-views > div { grid-area:1/1; min-width:0; }
+.hp-machine-card[data-view="services"] .hp-machine-status, .hp-machine-card[data-view="status"] .hp-machine-services { visibility:hidden; }
+.hp-machine-services { text-align:start; }
+.hp-machine-service-kicker { display:flex; align-items:center; gap:5px; margin:4px 0 7px; font-size:11px; color:var(--text-muted); }
+.hp-machine-services ul { margin:0; padding:0; list-style:none; }
+.hp-machine-services li + li { border-top:1px solid var(--border-soft); }
+.hp-machine-services a { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:11px; align-items:center; padding:10px 6px; border-radius:8px; color:var(--text-title); text-decoration:none; }
+.hp-machine-services a:hover { background:var(--bg-hover); }
+.hp-machine-toggle:focus-visible, .hp-machine-services a:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.hp-machine-service-icon { display:grid; place-items:center; width:34px; height:34px; border-radius:8px; background:var(--bg-elev); color:var(--text-muted); }
+.hp-machine-service-label { display:grid; gap:3px; font-size:13px; }
+.hp-machine-service-label small, .hp-machine-services a > .ic { color:var(--text-muted); font-size:11px; }
 
 .chart-filters,.chart-key { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0; }
 .chart-filters button { cursor:pointer; border:1px solid var(--border); border-radius:999px; padding:5px 12px; background:transparent; color:inherit; }
