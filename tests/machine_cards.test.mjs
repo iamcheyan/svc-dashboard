@@ -13,7 +13,7 @@ function setup() {
     body: { append() {} },
   };
   const context = vm.createContext({ document, $: () => grid, t: x => x, icon: () => '', fmtBytes: String,
-    fmtUptimeLang: String, escHtml: String, escAttr: String, LANG: 'en', innerWidth: 1000, innerHeight: 800 });
+    fmtUptimeLang: String, escHtml: String, escAttr: String, LOCALE_TAG: 'en-US', innerWidth: 1000, innerHeight: 800 });
   vm.runInContext(section, context);
   return { context, render(data) { context.input = data; vm.runInContext('renderMachines(input)', context); return rendered; } };
 }
@@ -31,6 +31,6 @@ test('machine cards do not guess flags and tolerate invalid timestamps', () => {
   const html = render({ machines: [{ id: 'pve', country_code: 'JP', region: 'Japan', sampled_at: 1e100 }, { id: 'grok-bot', region: 'unknown' }] });
   assert.match(html, /🇯🇵/);
   assert.equal((html.match(/hp-machine-flag/g) || []).length, 1);
-  assert.match(html, /Exact sample time: —/);
+  assert.match(html, /machine_sampled: —/);
   assert.match(html, /machine_egress_region_hint/);
 });
