@@ -379,7 +379,7 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
     if sysdata is None and raw_services is None:
         raise RuntimeError("system and services collection both failed; cannot export")
     _snapshot_progress("system and service collection")
-    machines_data = machines.collect(sysdata, system_supplied=True)
+    machines_data = machines.collect(sysdata, system_supplied=True, refresh_remote=True)
     if sysdata is None:
         sysdata = {"cpu_usage": None}
     try:

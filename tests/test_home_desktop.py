@@ -23,7 +23,7 @@ class HomeDesktopTests(unittest.TestCase):
             self.assertIn('/dev/stdout', argv)
 
     def test_preview_is_downsampled_and_stripped(self):
-        source = subprocess.run(['/usr/bin/convert', '-size', '640x360', 'pattern:checkerboard',
+        source = subprocess.run([console_desktop.image_tool('convert'), '-size', '640x360', 'pattern:checkerboard',
                                  '-set', 'comment', 'private metadata', 'jpeg:-'],
                                 capture_output=True, check=True).stdout
         with patch.object(console_desktop, 'preview', return_value=source):
@@ -31,7 +31,7 @@ class HomeDesktopTests(unittest.TestCase):
         self.assertTrue(result.startswith(b'\xff\xd8'))
         self.assertNotEqual(result, source)
         self.assertNotIn(b'private metadata', result)
-        info = subprocess.run(['/usr/bin/identify', '-format', '%wx%h', 'jpeg:-'],
+        info = subprocess.run([console_desktop.image_tool('identify'), '-format', '%wx%h', 'jpeg:-'],
                               input=result, capture_output=True, check=True).stdout
         self.assertEqual(info, b'640x360')
 

@@ -12,6 +12,16 @@ _lock = threading.Lock()
 _cached = (0, None)
 
 
+def image_tool(name):
+    """Use the system package, or this unprivileged account's local install."""
+    if name not in ('convert', 'identify'):
+        raise ValueError('unsupported image tool')
+    system = f'/usr/bin/{name}'
+    if os.geteuid() != 0 and not os.access(system, os.X_OK):
+        return str(SERVICE_HOME / '.local/bin' / name)
+    return system
+
+
 def preview():
     global _cached
     host = socket.gethostname().split('.')[0]
@@ -52,7 +62,7 @@ def blurred_preview():
     if not image:
         return None
     try:
-        result = subprocess.run(['/usr/bin/convert', 'jpeg:-', '-auto-orient', '-strip',
+        result = subprocess.run([image_tool('convert'), 'jpeg:-', '-auto-orient', '-strip',
                                  '-resize', '16x9!', '-filter', 'point', '-resize', '640x360!',
                                  '-blur', '0x12', '-quality', '65', 'jpeg:-'],
                                 input=image, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,

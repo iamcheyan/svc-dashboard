@@ -276,8 +276,7 @@ function magpieSnapshotFreshnessText(envelope = staticMagpieEnvelope) {
   const cached = date(Number(envelope.source_cache_saved_at));
   if (!generated) return '';
   const unknown = t('mp_snapshot_cache_unknown');
-  const cachedLabel = cached || (unknown === 'mp_snapshot_cache_unknown'
-    ? ({zh:'未知', en:'unknown', ja:'不明'}[LANG] || 'unknown') : unknown);
+  const cachedLabel = cached || (unknown === 'mp_snapshot_cache_unknown' ? t('machine_unknown') : unknown);
   const label = t('mp_snapshot_freshness', {generated, cached: cachedLabel});
   if (label !== 'mp_snapshot_freshness') return label;
   // A running private server may still have an older translation table in memory.
@@ -2659,8 +2658,15 @@ function renderMachines(data) {
   if (!el) return;
   const items = Array.isArray(data?.machines) ? data.machines : [];
   const valid = n => typeof n === 'number' && Number.isFinite(n) && n >= 0;
-  const value = n => valid(n) && n <= 100 ? `${n.toFixed(1)}%` : '—';
+  const pct = n => valid(n) && n <= 100 ? `${n.toFixed(1)}%` : '—';
   const total = n => valid(n) && n > 0 ? fmtBytes(n) : '—';
+  const bar = (n, cls) => valid(n) && n <= 100 ? `<span class="hp-machine-bar"><i class="${cls}" style="width:${Math.max(0, Math.min(100, n))}%"></i></span>` : '';
+  const donut = (m) => {
+    const cpu = valid(m.cpu_percent) ? Math.min(100, m.cpu_percent) : 0;
+    const mem = valid(m.memory_percent) ? Math.min(100, m.memory_percent) : 0;
+    const disk = valid(m.disk_percent) ? Math.min(100, m.disk_percent) : 0;
+    return `<div class="hp-machine-donut" style="--cpu:${cpu}%;--mem:${mem}%;--disk:${disk}%" aria-label="CPU ${pct(m.cpu_percent)}, ${t('machine_memory')} ${pct(m.memory_percent)}, ${t('machine_disk')} ${pct(m.disk_percent)}"><span>${pct(m.cpu_percent)}</span><small>CPU</small></div>`;
+  };
   el.innerHTML = ['pve', 'grok-bot'].map(id => {
     const m = items.find(item => item && item.id === id) || {};
     const title = id === 'pve' ? `${t('machine_local')} · PVE` : 'grok-bot';
@@ -2670,8 +2676,9 @@ function renderMachines(data) {
     const cores = Number.isSafeInteger(m.cpu_cores) && m.cpu_cores > 0 ? `${m.cpu_cores} ${t('machine_cores')}` : '—';
     const date = valid(m.sampled_at) && m.sampled_at > 0 ? new Date(m.sampled_at * 1000) : null;
     const sampled = date && Number.isFinite(date.getTime()) ? date.toLocaleString() : '—';
-    const rows = [[t('machine_cpu'), value(m.cpu_percent), `${model} · ${cores}`], [t('machine_memory'), value(m.memory_percent), total(m.memory_total)], [t('machine_disk'), value(m.disk_percent), total(m.disk_total)], [t('machine_uptime'), uptime, '']];
-    return `<div class="gpanel hp-vm-card hp-machine-card"><div class="hp-vm-head"><div class="hp-vm-title-wrap"><span class="hp-vm-ico ${status === 'online' ? 'running' : 'stopped'}">${icon('server',15)}</span><span class="hp-vm-name">${escHtml(title)}</span></div><span class="hp-vm-status-badge ${status === 'online' ? 'running' : 'stopped'}">${escHtml(t('machine_' + status))}</span></div><div class="hp-machine-values">${rows.map(([label, val, detail]) => `<div><span>${escHtml(label)}</span><strong>${escHtml(val)}</strong>${detail ? `<small title="${escAttr(detail)}">${escHtml(detail)}</small>` : ''}</div>`).join('')}</div><div class="hp-machine-sampled">${escHtml(t('machine_sampled'))}: ${escHtml(sampled)}</div></div>`;
+    const loads = Array.isArray(m.loadavg) ? m.loadavg.map(x => valid(x) ? x.toFixed(2) : '—').join(' / ') : '—';
+    const swap = valid(m.swap_percent) ? pct(m.swap_percent) : '—';
+    return `<div class="gpanel hp-vm-card hp-machine-card"><div class="hp-vm-head"><div class="hp-vm-title-wrap"><span class="hp-vm-ico ${status === 'online' ? 'running' : 'stopped'}">${icon('server',15)}</span><span class="hp-vm-name">${escHtml(title)}</span></div><span class="hp-vm-status-badge ${status === 'online' ? 'running' : 'stopped'}">${escHtml(t('machine_' + status))}</span></div><div class="hp-machine-overview">${donut(m)}<div class="hp-machine-overview-copy"><strong>${escHtml(model)}</strong><span>${icon('cpu',12)} ${escHtml(cores)}</span><span>${icon('activity',12)} Load ${escHtml(loads)}</span></div></div><div class="hp-machine-values"><div><span>${icon('cpu',13)} ${escHtml(t('machine_cpu'))}</span><strong>${escHtml(pct(m.cpu_percent))}</strong>${bar(m.cpu_percent, 'cpu')}</div><div><span>${icon('mem',13)} ${escHtml(t('machine_memory'))}</span><strong>${escHtml(pct(m.memory_percent))}</strong><small>${escHtml(total(m.memory_used))} / ${escHtml(total(m.memory_total))}</small>${bar(m.memory_percent, 'mem')}</div><div><span>${icon('disk',13)} ${escHtml(t('machine_disk'))}</span><strong>${escHtml(pct(m.disk_percent))}</strong><small>${escHtml(total(m.disk_used))} / ${escHtml(total(m.disk_total))}</small>${bar(m.disk_percent, 'disk')}</div><div><span>${icon('clock',13)} ${escHtml(t('machine_uptime'))}</span><strong>${escHtml(uptime)}</strong><small>Swap ${escHtml(swap)}</small></div></div><div class="hp-machine-sampled">${icon('clock',11)} ${escHtml(t('machine_sampled'))}: ${escHtml(sampled)}</div></div>`;
   }).join('');
 }
 
