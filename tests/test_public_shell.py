@@ -34,6 +34,7 @@ class PublicShellTest(unittest.TestCase):
                 text = html.read_text(encoding='utf-8')
                 match = re.search(r'window\.__BOOT__=(.*?);</script>', text)
                 self.assertIsNotNone(match)
+                self.assertRegex(text, r'<html lang="(?:zh|en|ja)" class="is-readonly">')
                 boot = json.loads(match.group(1))
                 self.assertEqual(set(boot), allowed)
                 self.assertTrue(boot['static'] and boot['readonly'] and not boot['publicOnly'] and boot['auto'] == 0)

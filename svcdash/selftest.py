@@ -7,7 +7,7 @@ import unittest
 from svcdash.goals import (parse_ctx_k, ctx_level, parse_retry, parse_progress,
                            parse_completed_goals, parse_watchdog_events,
                            merge_events, scan_goals, goal_detail,
-                           _WD_LINE_RE, _wd_event_kind, GOAL_COMPLETED_LOG)
+                           _WD_LINE_RE, _wd_event_kind)
 from svcdash.sysinfo import sys_info, load_zone
 from svcdash.repos import agent_repos, repo_stats, parse_repo_commits
 from svcdash.procscan import gather
@@ -275,13 +275,22 @@ def selftest():
             self.assertEqual(_wd_event_kind("goal paused: pid=1; driving with '继续'"), "nudge")
 
         def test_completed(self):
-            with open(GOAL_COMPLETED_LOG) as f:
-                real = f.read()
-            entries = parse_completed_goals()
-            if "Zircon全代码文档化" in real:
-                self.assertTrue(any("Zircon" in c["label"] for c in entries))
-                self.assertTrue(entries[0]["resume_cmd"].startswith(
-                    str(SERVICE_HOME / ".bun/bin/omp")))
+            import tempfile
+            from pathlib import Path
+            from unittest.mock import patch
+            from svcdash import goals
+
+            with tempfile.TemporaryDirectory() as directory:
+                log = Path(directory) / 'goal-completed.log'
+                with patch.object(goals, 'GOAL_COMPLETED_LOG', log):
+                    self.assertEqual(parse_completed_goals(), [])
+                    log.write_text('[2026-08-14 08:15:10] goal=fixture label=Example goal status=complete\n'
+                                   'transcript=/fixture/session.jsonl\nworkdir=/fixture\n'
+                                   'resume_cmd: omp --resume fixture\n', encoding='utf-8')
+                    entries = parse_completed_goals()
+                    self.assertEqual(len(entries), 1)
+                    self.assertEqual(entries[0]['label'], 'Example goal')
+                    self.assertEqual(entries[0]['resume_cmd'], 'omp --resume fixture')
 
         def test_svcctl(self):
             import os, signal, subprocess, tempfile, time

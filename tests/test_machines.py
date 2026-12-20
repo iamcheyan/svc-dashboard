@@ -15,14 +15,18 @@ DATA = {'cpu_model': 'AMD Ryzen 9 5950X 16-Core Processor', 'cpu_count': 16,
 
 class MachinesTest(unittest.TestCase):
     def test_allowlist_and_unknown_remote(self):
-        with patch.object(machines, '_local_model', return_value=DATA['cpu_model']):
+        with patch.object(machines, '_local_model', return_value=DATA['cpu_model']), \
+             patch.object(machines, '_local_addresses', return_value={'lan_ip': None, 'tailscale_ip': None}):
             local, remote = machines.from_system(DATA)['machines']
         self.assertEqual(local, {'id': 'pve', 'status': 'online',
-            'cpu_model': DATA['cpu_model'], 'cpu_cores': 16, 'cpu_percent': 12.5,
-            'memory_total': 100, 'memory_percent': 50, 'disk_total': 200,
-            'disk_percent': 40, 'uptime_seconds': 123, 'sampled_at': 1700000100})
+            'cpu_model': DATA['cpu_model'], 'cpu_cores': 16, 'cpu_percent': 12.5, 'loadavg': None,
+            'region': 'Japan · Tokyo', 'lan_ip': None, 'tailscale_ip': None,
+            'memory_total': 100, 'memory_used': None, 'memory_available': None, 'memory_percent': 50,
+            'swap_total': None, 'swap_used': None, 'swap_percent': None,
+            'disk_total': 200, 'disk_used': None, 'disk_free': None, 'disk_percent': 40, 'uptime_seconds': 123, 'sampled_at': 1700000100})
         self.assertEqual(remote['status'], 'unknown')
-        self.assertTrue(all(v is None for k, v in remote.items() if k not in ('id', 'status')))
+        self.assertTrue(all(v is None for k, v in remote.items() if k not in ('id', 'status', 'region')))
+        self.assertEqual(remote['region'], 'Region unknown')
         self.assertNotIn('secret', repr(local))
         self.assertNotIn('/home', repr(local))
 

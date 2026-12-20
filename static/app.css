@@ -9900,7 +9900,33 @@ button.hp-cal-cell:focus-visible { outline: 2px solid var(--accent); outline-off
   box-shadow: 0 0 5px #38bdf8;
 }
 
-/* Two VM Cards: WORKOUT.LOG card aesthetic polish */
+
+.hp-machine-location { display:flex; flex-wrap:wrap; align-items:center; gap:5px; margin:-3px 0 11px; color:var(--text-soft); font-size:10.5px; }
+.hp-machine-location > span { display:inline-flex; align-items:center; gap:3px; padding:3px 6px; border:1px solid var(--border-faint); border-radius:999px; background:var(--bg-elev); }
+.hp-machine-location > span:first-child { color:var(--text-title); }
+.hp-machine-address b { color:var(--text-muted); font-weight:600; }
+
+.hp-machine-overview { display:flex; align-items:center; gap:14px; min-width:0; margin:0 0 12px; }
+.hp-machine-donut { width:72px; height:72px; flex:0 0 72px; border-radius:50%; display:grid; place-items:center; position:relative; background:conic-gradient(var(--ch-cpu, #38bdf8) 0 var(--cpu), var(--ch-mem, #34d399) var(--cpu) calc(var(--cpu) + var(--mem)), var(--ch-disk, #a78bfa) calc(var(--cpu) + var(--mem)) calc(var(--cpu) + var(--mem) + var(--disk)), var(--border-soft, #273449) 0); }
+.hp-machine-donut::after { content:""; position:absolute; inset:8px; border-radius:50%; background:var(--bg-card); }
+.hp-machine-donut span,.hp-machine-donut small { position:relative; z-index:1; grid-area:1/1; font-variant-numeric:tabular-nums; }
+.hp-machine-donut span { font-size:13px; font-weight:700; margin-top:-12px; }
+.hp-machine-donut small { font-size:9px; color:var(--text-muted); margin-top:18px; }
+.hp-machine-overview-copy { min-width:0; display:grid; gap:4px; font-size:11px; color:var(--text-muted); }
+.hp-machine-overview-copy strong { color:var(--text-title); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.hp-machine-overview-copy .ic { vertical-align:-2px; color:var(--text-soft); }
+.hp-machine-values { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px 12px; }
+.hp-machine-values > div { min-width:0; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:3px 6px; align-items:center; }
+.hp-machine-values > div > span { color:var(--text-muted); font-size:11px; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.hp-machine-values > div > strong { font-size:13px; font-variant-numeric:tabular-nums; }
+.hp-machine-values > div > small { grid-column:1/-1; color:var(--text-dead); font-size:10px; font-variant-numeric:tabular-nums; }
+.hp-machine-bar { grid-column:1/-1; display:block; height:4px; overflow:hidden; border-radius:99px; background:var(--border-faint); }
+.hp-machine-bar i { display:block; height:100%; border-radius:inherit; background:var(--ch-cpu,#38bdf8); }
+.hp-machine-bar i.mem { background:var(--ch-mem,#34d399); }
+.hp-machine-bar i.disk { background:var(--ch-disk,#a78bfa); }
+.hp-machine-sampled { display:flex; align-items:center; gap:4px; margin-top:12px; padding-top:9px; border-top:1px solid var(--border-faint); color:var(--text-dead); font-size:10px; }
+@media (max-width:700px) { .hp-machine-values { gap:8px; } .hp-machine-overview { gap:10px; } }
+
 .hp-vms-grid {
   display: grid !important;
   grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
@@ -11298,22 +11324,22 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
   :root {
     --app-bg: #141418; --app-card: #222228; --app-ink: #f6f5fa; --app-muted: #aaa8b7;
     --app-line: #3a3843; --app-control: #303038; --app-accent: #bdb2ff; --app-tint: #393151;
-    --app-glass: rgba(35, 37, 46, .68); --app-glass-edge: rgba(255,255,255,.24);
-    --app-glass-spec: rgba(255,255,255,.64); --app-glass-shadow: rgba(189,178,255,.3); --app-shadow: rgba(0, 0, 0, .42);
+    --app-glass: rgba(24, 25, 32, .76); --app-glass-edge: rgba(255,255,255,.12);
+    --app-glass-spec: rgba(255,255,255,.16); --app-glass-shadow: rgba(130,113,219,.14); --app-shadow: rgba(0, 0, 0, .32);
     --app-radius: 22px; --app-gutter: 16px; --app-nav-space: calc(90px + env(safe-area-inset-bottom, 0px));
     --app-tab-icon-cutout: var(--app-bg);
   }
   :root[data-theme="light"] {
     --app-bg: #f1f0f5; --app-card: #fff; --app-ink: #171622; --app-muted: #635f70;
     --app-line: #e9e7ef; --app-control: #e9e7ef; --app-accent: #5140b5; --app-tint: #eae5fc;
-    --app-glass: rgba(255, 255, 255, .68); --app-glass-edge: rgba(255,255,255,.88);
+    --app-glass: rgba(255, 255, 255, .48); --app-glass-edge: rgba(255,255,255,.82);
     --app-glass-spec: rgba(255,255,255,.94); --app-glass-shadow: rgba(81,64,181,.18); --app-shadow: rgba(29, 24, 51, .2);
   }
   @media (prefers-color-scheme: light) {
     :root:not([data-theme]) {
       --app-bg: #f1f0f5; --app-card: #fff; --app-ink: #171622; --app-muted: #635f70;
       --app-line: #e9e7ef; --app-control: #e9e7ef; --app-accent: #5140b5; --app-tint: #eae5fc;
-      --app-glass: rgba(255, 255, 255, .68); --app-glass-edge: rgba(255,255,255,.88);
+      --app-glass: rgba(255, 255, 255, .48); --app-glass-edge: rgba(255,255,255,.82);
       --app-glass-spec: rgba(255,255,255,.94); --app-glass-shadow: rgba(81,64,181,.18); --app-shadow: rgba(29, 24, 51, .2);
     }
   }
@@ -11365,46 +11391,44 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
   #pages { overflow: hidden; overflow: clip; }
   #tabbar {
     left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right));
-    bottom: calc(9px + env(safe-area-inset-bottom, 0px)); gap: 3px; padding: 4px;
+    bottom: calc(4px + env(safe-area-inset-bottom, 0px)); gap: 3px; padding: 4px;
     overflow: visible; isolation: isolate; border-radius: 999px;
     border: 1px solid var(--app-glass-edge); background: var(--app-glass);
-    box-shadow: 0 14px 36px var(--app-shadow), 0 3px 10px rgba(0,0,0,.12),
-      inset 0 1px 0 var(--app-glass-spec), inset 0 -1px 0 rgba(0,0,0,.09);
-    -webkit-backdrop-filter: none; backdrop-filter: none;
+    box-shadow: 0 10px 28px var(--app-shadow), 0 2px 8px rgba(0,0,0,.12),
+      inset 0 1px 0 var(--app-glass-spec);
+    -webkit-backdrop-filter: blur(28px) saturate(1.7); backdrop-filter: blur(28px) saturate(1.7);
   }
   #tabbar::before, #tabbar::after { content:""; position:absolute; pointer-events:none; border-radius:inherit; }
   #tabbar::before {
     inset:0; z-index:0;
-    background:radial-gradient(110% 150% at 3% 0%, rgba(255,255,255,.22), transparent 48%),
-      radial-gradient(70% 140% at 100% 100%, color-mix(in srgb, var(--app-accent) 17%, transparent), transparent 66%),
-      linear-gradient(180deg, rgba(255,255,255,.12), transparent 54%);
+    background:radial-gradient(110% 150% at 3% 0%, var(--app-glass-spec), transparent 48%),
+      radial-gradient(70% 140% at 100% 100%, color-mix(in srgb, var(--app-accent) 9%, transparent), transparent 66%);
   }
   #tabbar::after {
     z-index:3; left:12%; right:12%; top:1px; height:1px;
-    background:linear-gradient(90deg, transparent, var(--app-glass-spec) 18%, rgba(255,255,255,.25) 82%, transparent);
-    opacity:.82;
+    background:linear-gradient(90deg, transparent, var(--app-glass-spec) 18%, var(--app-glass-spec) 82%, transparent);
+    opacity:.48;
   }
   @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-    #tabbar { background:var(--app-glass); -webkit-backdrop-filter:blur(26px) saturate(1.8); backdrop-filter:blur(26px) saturate(1.8); }
+    #tabbar { background:var(--app-glass); -webkit-backdrop-filter:blur(28px) saturate(1.7); backdrop-filter:blur(28px) saturate(1.7); }
   }
   #tabbar .tabbar-liquid {
     position:absolute; z-index:1; top:0; left:0; width:0; height:0; pointer-events:none;
-    border:1px solid rgba(255,255,255,.3); border-radius:999px;
+    border:1px solid var(--app-glass-edge); border-radius:999px;
     background:var(--app-tint);
-    box-shadow:0 4px 16px var(--app-glass-shadow), inset 0 1px 0 rgba(255,255,255,.7),
-      inset 0 -1px 0 rgba(255,255,255,.12);
+    box-shadow:0 3px 10px var(--app-glass-shadow), inset 0 1px 0 var(--app-glass-spec);
     transition:transform .54s cubic-bezier(.2,.85,.22,1), width .34s cubic-bezier(.2,.85,.22,1), height .34s ease;
   }
   #tabbar .tabbar-liquid::before {
     content:""; position:absolute; inset:1px 2px auto; height:48%; border-radius:inherit; pointer-events:none;
-    background:linear-gradient(180deg, rgba(255,255,255,.34), rgba(255,255,255,.06) 70%, transparent);
-    opacity:.72;
+    background:linear-gradient(180deg, var(--app-glass-spec), transparent 75%);
+    opacity:.45;
   }
   @supports (background:color-mix(in srgb, white 50%, transparent)) {
     #tabbar .tabbar-liquid {
-      background:radial-gradient(110% 180% at 14% 0%, color-mix(in srgb, white 34%, var(--app-accent) 22%), transparent 62%),
-        linear-gradient(135deg, color-mix(in srgb, var(--app-accent) 23%, transparent), rgba(255,255,255,.08) 52%, color-mix(in srgb, var(--app-accent) 13%, transparent));
-      border-color:color-mix(in srgb, var(--app-glass-spec) 55%, transparent);
+      background:linear-gradient(135deg, color-mix(in srgb, var(--app-accent) 19%, var(--app-glass)),
+        color-mix(in srgb, var(--app-accent) 9%, var(--app-glass)));
+      border-color:var(--app-glass-edge);
     }
   }
   #tabbar .tab:is(button, [role="button"]) {
@@ -11757,6 +11781,20 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
   }
   #usage-page .mp-kpi-card { min-width: 0; overflow-wrap: anywhere; }
   #usage-page :is(.mp-grid-columns, .mp-period-bar) { min-width: 0; }
+  #extensions-page > .page-head h2 { display:none; }
+  #extensions-page > .page-head .page-hint { margin:0; }
+  #extensions-page #extensions-subnav {
+    justify-content:flex-start;
+    overscroll-behavior-x:contain;
+    -webkit-overflow-scrolling:touch;
+  }
+  #extensions-page #extensions-subnav > .page-subnav-btn {
+    flex:0 0 auto !important;
+    width:max-content;
+    min-width:max-content !important;
+    padding-inline:12px !important;
+    white-space:nowrap;
+  }
   #extensions-page .ext-node h3 { font-size: 17px; color: var(--app-ink); }
   #extensions-page :is(.ext-node li, .ext-library-entry) { border-color: var(--app-line); }
   #extensions-page .ext-library-entry:last-child { border-bottom: 0; }

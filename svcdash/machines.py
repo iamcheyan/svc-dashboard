@@ -1,4 +1,5 @@
 """Fixed, read-only machine card collectors with a narrow public schema."""
+import ipaddress
 import json
 import math
 import os
@@ -6,6 +7,7 @@ import re
 import selectors
 import shlex
 import signal
+import socket
 import subprocess
 import time
 
@@ -15,7 +17,11 @@ from svcdash import sysinfo
 # against its coordination server; never weaken its SSH options.
 _REMOTE_HOST = 'grok-bot'
 _REMOTE_TIMEOUT = 8
-_REMOTE_SCRIPT = r'''import json, os, shutil, time
+_REMOTE_CACHE_TTL = 1800
+_REMOTE_CACHE_PATH = os.environ.get('SVC_DASHBOARD_MACHINE_CACHE',
+                                   os.path.expanduser('~/.local/state/svc-dashboard/grok-bot.json'))
+_REGION = {'pve': 'Japan · Tokyo', 'grok-bot': 'Region unknown'}
+_REMOTE_SCRIPT = r'''import json, os, shutil, socket, time
 
 def read(path):
     with open(path) as f: return f.read()
@@ -23,10 +29,21 @@ def ticks():
     v = [int(x) for x in read('/proc/stat').splitlines()[0].split()[1:]]
     return sum(v), v[3] + v[4]
 a, b = ticks(); time.sleep(0.3); c, d = ticks()
-m = {p[0].rstrip(':'): int(p[1])*1024 for line in read('/proc/meminfo').splitlines() if len(p := line.split()) >= 2 and p[0] in ('MemTotal:', 'MemAvailable:')}
+mem = {p[0].rstrip(':'): int(p[1])*1024 for line in read('/proc/meminfo').splitlines() if len(p := line.split()) >= 2 and p[0] in ('MemTotal:', 'MemAvailable:', 'SwapTotal:', 'SwapFree:')}
 disk = shutil.disk_usage('/')
 model = next((line.split(':', 1)[1].strip() for line in read('/proc/cpuinfo').splitlines() if line.startswith('model name') and ':' in line), None)
-print(json.dumps({'cpu_model': model, 'cpu_count': os.cpu_count(), 'cpu_usage': round(100*(1-(d-b)/(c-a)), 1) if c>a else None, 'mem': {'total': m['MemTotal'], 'percent': round(100*(m['MemTotal']-m['MemAvailable'])/m['MemTotal'], 1)}, 'disk': {'total': disk.total, 'percent': round(100*disk.used/disk.total, 1)}, 'uptime': float(read('/proc/uptime').split()[0]), 'sampled_at': time.time()}))'''
+def local_ip(target):
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.connect(target)
+        value = sock.getsockname()[0]
+        sock.close()
+        return value if not value.startswith('127.') else None
+    except OSError:
+        return None
+lan_ip = local_ip(('8.8.8.8', 80))
+tailscale_ip = local_ip(('100.100.100.100', 53))
+print(json.dumps({'cpu_model': model, 'cpu_count': os.cpu_count(), 'lan_ip': lan_ip, 'tailscale_ip': tailscale_ip, 'cpu_usage': round(100*(1-(d-b)/(c-a)), 1) if c>a else None, 'loadavg': list(os.getloadavg()), 'mem': {'total': mem['MemTotal'], 'used': mem['MemTotal']-mem['MemAvailable'], 'available': mem['MemAvailable'], 'percent': round(100*(mem['MemTotal']-mem['MemAvailable'])/mem['MemTotal'], 1), 'swap_total': mem['SwapTotal'], 'swap_used': mem['SwapTotal']-mem['SwapFree'], 'swap_percent': round(100*(mem['SwapTotal']-mem['SwapFree'])/mem['SwapTotal'], 1) if mem['SwapTotal'] else 0}, 'disk': {'total': disk.total, 'used': disk.used, 'free': disk.free, 'percent': round(100*disk.used/disk.total, 1)}, 'uptime': float(read('/proc/uptime').split()[0]), 'sampled_at': time.time()}))'''
 
 
 def _number(value, maximum=None):
@@ -70,11 +87,27 @@ def _card(host, data):
     cores = data.get('cpu_count')
     cores = cores if type(cores) is int and 0 < cores <= 65536 else None
     sampled = _number(data.get('sampled_at'), 4102444800)
+    loadavg = data.get('loadavg')
+    loadavg = [round(x, 2) for x in loadavg[:3]] if isinstance(loadavg, list) and len(loadavg) >= 3 and all(_number(x, 1e7) is not None for x in loadavg[:3]) else None
+    def amount(source, key):
+        return _number(source.get(key), 2**60)
+    def address(value):
+        try:
+            parsed = ipaddress.ip_address(value)
+            return str(parsed) if parsed.version == 4 and not parsed.is_loopback else None
+        except (ValueError, TypeError):
+            return None
     return {'id': host, 'status': 'online' if data else 'unknown',
+            'region': _REGION.get(host, 'Region unknown'),
+            'lan_ip': address(data.get('lan_ip')), 'tailscale_ip': address(data.get('tailscale_ip')),
             'cpu_model': _model(data.get('cpu_model')), 'cpu_cores': cores,
-            'cpu_percent': _number(data.get('cpu_usage'), 100),
-            'memory_total': memory_total, 'memory_percent': _number(mem.get('percent'), 100) if memory_total else None,
-            'disk_total': disk_total, 'disk_percent': _number(disk.get('percent'), 100) if disk_total else None,
+            'cpu_percent': _number(data.get('cpu_usage'), 100), 'loadavg': loadavg,
+            'memory_total': memory_total, 'memory_used': amount(mem, 'used'),
+            'memory_available': amount(mem, 'available'), 'memory_percent': _number(mem.get('percent'), 100) if memory_total else None,
+            'swap_total': amount(mem, 'swap_total'), 'swap_used': amount(mem, 'swap_used'),
+            'swap_percent': _number(mem.get('swap_percent'), 100),
+            'disk_total': disk_total, 'disk_used': amount(disk, 'used'),
+            'disk_free': amount(disk, 'free'), 'disk_percent': _number(disk.get('percent'), 100) if disk_total else None,
             'uptime_seconds': _number(data.get('uptime'), 2**40),
             'sampled_at': int(sampled // 300 * 300) if sampled else None}
 
@@ -126,16 +159,79 @@ def _remote():
                 proc.stdout.close()
 
 
+def _read_cached_remote():
+    try:
+        if time.time() - os.path.getmtime(_REMOTE_CACHE_PATH) > _REMOTE_CACHE_TTL:
+            return None
+        with open(_REMOTE_CACHE_PATH, encoding='utf-8') as f:
+            value = json.load(f)
+        return value if isinstance(value, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _write_cached_remote(value):
+    try:
+        directory = os.path.dirname(_REMOTE_CACHE_PATH)
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        temporary = _REMOTE_CACHE_PATH + '.tmp'
+        with open(temporary, 'w', encoding='utf-8') as f:
+            json.dump(value, f, ensure_ascii=False, separators=(',', ':'))
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, _REMOTE_CACHE_PATH)
+    except OSError:
+        pass
+
+
+def _local_addresses():
+    result = {}
+    for key, target in (('lan_ip', ('8.8.8.8', 80)), ('tailscale_ip', ('100.100.100.100', 53))):
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.connect(target)
+            value = sock.getsockname()[0]
+            sock.close()
+            result[key] = value if not value.startswith('127.') else None
+        except OSError:
+            result[key] = None
+    return result
+
+
 def from_system(data, remote=None):
     if isinstance(data, dict) and data:
-        data = dict(data, cpu_model=_local_model())
+        data = dict(data, cpu_model=_local_model(), **_local_addresses())
     return {'machines': [_card('pve', data), _card('grok-bot', remote)]}
 
 
-def collect(sysdata=None, *, system_supplied=False):
+def public_data(data):
+    """Mask addresses while retaining region labels in public snapshots."""
+    result = {'machines': []}
+    for machine in (data or {}).get('machines', []):
+        if not isinstance(machine, dict):
+            continue
+        item = dict(machine)
+        for key in ('lan_ip', 'tailscale_ip'):
+            value = item.get(key)
+            try:
+                address = ipaddress.ip_address(value)
+                item[key] = ('100.*.*.*' if address in ipaddress.ip_network('100.64.0.0/10')
+                             else '192.168.*.*' if address.is_private else '***')
+            except (ValueError, TypeError):
+                item[key] = '***' if value else None
+        result['machines'].append(item)
+    return result
+
+
+def collect(sysdata=None, *, system_supplied=False, refresh_remote=False):
     if not system_supplied:
         try:
             sysdata = sysinfo.sys_info()
         except Exception:
             sysdata = None
-    return from_system(sysdata, _remote())
+    remote = None if refresh_remote else _read_cached_remote()
+    if remote is None:
+        fresh = _remote()
+        if fresh is not None:
+            _write_cached_remote(fresh)
+            remote = fresh
+    return from_system(sysdata, remote)

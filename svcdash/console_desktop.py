@@ -1,4 +1,4 @@
-"""Private preview of the enrolled Debian VM's existing local desktop."""
+"""Private preview of the local desktop, including the PVE X11 session."""
 import os
 import socket
 import subprocess
@@ -12,22 +12,37 @@ _lock = threading.Lock()
 _cached = (0, None)
 
 
+def image_tool(name):
+    """Use the system package, or this unprivileged account's local install."""
+    if name not in ('convert', 'identify'):
+        raise ValueError('unsupported image tool')
+    system = f'/usr/bin/{name}'
+    if os.geteuid() != 0 and not os.access(system, os.X_OK):
+        return str(SERVICE_HOME / '.local/bin' / name)
+    return system
+
+
 def preview():
     global _cached
-    if socket.gethostname().split('.')[0] != 'debian' or not _lock.acquire(blocking=False):
+    host = socket.gethostname().split('.')[0]
+    if host not in ('debian', 'pve') or not _lock.acquire(blocking=False):
         return None
     try:
         now = time.monotonic()
         if now - _cached[0] < 5:
             return _cached[1]
         try:
-            # Fixed loopback service for the existing :10 desktop, never a client-supplied target.
-            with socket.create_connection(('127.0.0.1', 5900), timeout=1) as vnc:
-                greeting = vnc.makefile('rb').readline(12)
-                if not greeting.startswith(b'RFB '):
-                    raise ValueError('Not a VNC listener')
-            argv = ['/usr/bin/env', 'DISPLAY=:10', f'XAUTHORITY={SERVICE_HOME / ".Xauthority"}',
-                    '/usr/bin/import', '-window', 'root', '-resize', '800x450>', '-quality', '72', 'jpeg:-']
+            if host == 'pve':
+                # Same fixed X11 session as the PVE TailRemote service.
+                argv = ['/usr/bin/env', 'DISPLAY=:10', f'XAUTHORITY={SERVICE_HOME / ".Xauthority"}',
+                        '/usr/bin/scrot', '--format', 'jpg', '-q', '60', '-o', '/dev/stdout']
+            else:
+                with socket.create_connection(('127.0.0.1', 5900), timeout=1) as vnc:
+                    greeting = vnc.makefile('rb').readline(12)
+                    if not greeting.startswith(b'RFB '):
+                        raise ValueError('Not a VNC listener')
+                argv = ['/usr/bin/env', 'DISPLAY=:10', f'XAUTHORITY={SERVICE_HOME / ".Xauthority"}',
+                        '/usr/bin/import', '-window', 'root', '-resize', '800x450>', '-quality', '72', 'jpeg:-']
             if os.geteuid() == 0:
                 argv = ['/usr/sbin/runuser', '-u', SERVICE_USER, '--', *argv]
             result = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -47,7 +62,7 @@ def blurred_preview():
     if not image:
         return None
     try:
-        result = subprocess.run(['/usr/bin/convert', 'jpeg:-', '-auto-orient', '-strip',
+        result = subprocess.run([image_tool('convert'), 'jpeg:-', '-auto-orient', '-strip',
                                  '-resize', '16x9!', '-filter', 'point', '-resize', '640x360!',
                                  '-blur', '0x12', '-quality', '65', 'jpeg:-'],
                                 input=image, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
