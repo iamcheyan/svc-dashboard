@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://svc.iamcheyan.com/schemas/workbench.json",
+  "title": "SVC Workbench Document",
+  "type": "object",
+  "required": ["version", "id", "title", "projects"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {"const": 1},
+    "id": {"type": "string", "pattern": "^[a-zA-Z0-9_-]{1,80}$"},
+    "title": {"type": "string", "minLength": 1, "maxLength": 160},
+    "summary": {"type": "string", "maxLength": 500},
+    "updatedAt": {"type": "string", "format": "date-time"},
+    "projects": {
+      "type": "array", "minItems": 1, "maxItems": 50,
+      "items": {"$ref": "#/$defs/project"}
+    }
+  },
+  "$defs": {
+    "project": {
+      "type": "object", "required": ["id", "title", "phases"], "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-zA-Z0-9_-]{1,80}$"},
+        "title": {"type": "string", "minLength": 1, "maxLength": 160},
+        "summary": {"type": "string", "maxLength": 500},
+        "color": {"enum": ["orange", "blue", "green", "violet", "red"]},
+        "phases": {"type": "array", "minItems": 1, "maxItems": 100, "items": {"$ref": "#/$defs/phase"}}
+      }
+    },
+    "phase": {
+      "type": "object", "required": ["id", "title", "items"], "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-zA-Z0-9_-]{1,80}$"},
+        "title": {"type": "string", "minLength": 1, "maxLength": 160},
+        "summary": {"type": "string", "maxLength": 500},
+        "items": {"type": "array", "minItems": 1, "maxItems": 200, "items": {"$ref": "#/$defs/item"}}
+      }
+    },
+    "item": {
+      "type": "object", "required": ["id", "title", "progress"], "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-zA-Z0-9_-]{1,80}$"},
+        "title": {"type": "string", "minLength": 1, "maxLength": 240},
+        "summary": {"type": "string", "maxLength": 500},
+        "progress": {"type": "integer", "minimum": 0, "maximum": 100},
+        "status": {"enum": ["planned", "active", "blocked", "done"]}
+      }
+    }
+  }
+}

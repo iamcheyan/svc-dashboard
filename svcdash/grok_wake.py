@@ -27,6 +27,7 @@ _LOCK = threading.Lock()
 _LAST_WAKE_MONO = 0.0
 _LAST_WAKE_WALL = 0
 _WAKE_COOLDOWN = 15.0
+_TIMER_UNIT = 'svc-dashboard-grok-wake.timer'
 _PROBE_HOST = 'grok-bot'
 _PROBE_TIMEOUT_SEC = 3
 _PONG_LATENCY_RE = re.compile(r'in\s+([0-9]+(?:\.[0-9]+)?)\s*(ms|s)\b', re.IGNORECASE)
@@ -218,6 +219,37 @@ def probe_peer(timeout_sec=_PROBE_TIMEOUT_SEC):
     return {'awake': False, 'latencyMs': None, 'checkedAt': checked_at}
 
 
+def timer_status():
+    """Return the actual user timer state; never infer success from a command alone."""
+    try:
+        enabled = subprocess.run(['systemctl', '--user', 'is-enabled', _TIMER_UNIT],
+                                 capture_output=True, text=True, timeout=5)
+        active = subprocess.run(['systemctl', '--user', 'is-active', _TIMER_UNIT],
+                                capture_output=True, text=True, timeout=5)
+        e, a = enabled.stdout.strip(), active.stdout.strip()
+        if e not in ('enabled', 'disabled') or a not in ('active', 'inactive', 'failed'):
+            return {'available': False}
+        return {'available': True, 'enabled': e == 'enabled', 'active': a == 'active'}
+    except (OSError, subprocess.TimeoutExpired):
+        return {'available': False}
+
+
+def set_timer(body):
+    if not isinstance(body, dict) or type(body.get('enabled')) is not bool:
+        return 400, {'ok': False, 'code': 'bad_request'}
+    desired = body['enabled']
+    try:
+        action = 'enable' if desired else 'disable'
+        result = subprocess.run(['systemctl', '--user', action, '--now', _TIMER_UNIT],
+                                capture_output=True, text=True, timeout=15)
+        state = timer_status()
+        if result.returncode or not state.get('available') or state.get('enabled') != desired or state.get('active') != desired:
+            return 503, {'ok': False, 'code': 'timer_update_failed', 'timer': state}
+        return 200, {'ok': True, 'timer': state}
+    except (OSError, subprocess.TimeoutExpired):
+        return 503, {'ok': False, 'code': 'timer_update_failed', 'timer': timer_status()}
+
+
 def status():
     cfg = _load_config()
     now_mono = time.monotonic()
@@ -230,10 +262,24 @@ def status():
         'lastWakeAt': last_wake,
         'cooldownRemaining': rem,
         'peer': magpie_peer.peer_status(),
+        'timer': timer_status(),
     }
 
 
-def trigger(*, reason='manual', force=False):
+_MESSAGE_MAX = 200
+_CONTROL_RE = re.compile(r'[\x00-\x1f\x7f\u2028\u2029]+')
+
+
+def clean_message(message):
+    """Short one-line task intro for the wake payload (plain text, capped)."""
+    if not isinstance(message, str):
+        return None
+    text = _CONTROL_RE.sub(' ', message)
+    text = ' '.join(text.split())[:_MESSAGE_MAX].strip()
+    return text or None
+
+
+def trigger(*, reason='manual', force=False, message=None):
     global _LAST_WAKE_MONO, _LAST_WAKE_WALL
     cfg = _load_config()
     if not cfg:
@@ -266,12 +312,15 @@ def trigger(*, reason='manual', force=False):
         _LAST_WAKE_MONO = now_mono
     webhook_id = 'msg_' + secrets.token_hex(12)
     ts = str(int(time.time()))
-    payload_text = json.dumps({
+    body_obj = {
         'event': 'svc_dashboard.wake',
         'source': 'pve',
         'reason': str(reason)[:32],
         'timestamp': int(ts),
-    }, separators=(',', ':'))
+    }
+    intro = clean_message(message) or clean_message(f'wake | {reason}') or 'wake'
+    body_obj['message'] = intro
+    payload_text = json.dumps(body_obj, separators=(',', ':'), ensure_ascii=False)
     headers = {
         'Content-Type': 'application/json',
         'Accept': 'application/json',
@@ -318,12 +367,12 @@ def trigger(*, reason='manual', force=False):
     }
 
 
-def check_and_wake_cli():
+def check_and_wake_cli(message=None):
     """Hourly scheduled task: check grok-bot via Tailscale ping; wake only if sleeping."""
     if not is_configured():
         print('[grok-wake] webhook not configured; skipping', flush=True)
         return 0
-    code, res = trigger(reason='hourly-timer')
+    code, res = trigger(reason='hourly-timer', message=message)
     if code == 200 and res.get('alreadyOnline'):
         ms = res.get('latencyMs')
         suffix = f' ({ms}ms)' if ms is not None else ''
@@ -362,5 +411,7 @@ def check_and_wake_cli():
 
 if __name__ == '__main__':
     if '--check-and-wake' in sys.argv[1:]:
-        raise SystemExit(check_and_wake_cli())
+        _args = sys.argv[1:]
+        _msg = _args[_args.index('--message') + 1] if '--message' in _args and _args.index('--message') + 1 < len(_args) else None
+        raise SystemExit(check_and_wake_cli(message=_msg))
     print(json.dumps(probe_peer(), ensure_ascii=False))
