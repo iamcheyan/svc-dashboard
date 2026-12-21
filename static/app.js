@@ -11866,7 +11866,7 @@ function bindGithubYearPills() {
   if (!status || !image) return;
   if (BOOT.static) {
     image.loading = 'lazy';
-    image.src = BOOT.remotePreviewUrl || '';
+    image.src = (BOOT.remotePreviewUrl || '') + '?v=' + Date.now();
     image.addEventListener('load', () => { image.hidden = false; status.hidden = true; }, {once:true});
     image.addEventListener('error', () => { image.hidden = true; status.hidden = false; status.textContent = t('hp_remote_failed'); }, {once:true});
     return;

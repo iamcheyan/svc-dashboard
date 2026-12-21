@@ -387,6 +387,7 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
     if sysdata is None and raw_services is None:
         raise RuntimeError("system and services collection both failed; cannot export")
     _snapshot_progress("system and service collection")
+    previous_machine = _read_previous_json(dest_dir, "machine.json", previous_data_dir)
     machines_data = machines.collect(sysdata, system_supplied=True, refresh_remote=True)
     from svcdash import grok_wake
     if (grok_wake.is_configured() and
@@ -398,6 +399,18 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
             if wake_res.get('woke'):
                 time.sleep(10)
             machines_data = machines.collect(sysdata, system_supplied=True, refresh_remote=True)
+    old_cards = [m for page in ((previous_machine or {}).get("pages") or {}).values()
+                 for m in (((page or {}).get("machinesData") or {}).get("machines") or [])
+                 if isinstance(m, dict) and m.get("id") == "grok-bot"]
+    current_cards = machines_data.get("machines", []) if isinstance(machines_data, dict) else []
+    if old_cards:
+        current = next((m for m in current_cards if isinstance(m, dict) and m.get("id") == "grok-bot"), None)
+        if current and current.get("status") == "unknown":
+            machines_data = dict(machines_data)
+            machines_data["machines"] = [
+                dict(old_cards[0], status="unknown") if m is current else m
+                for m in current_cards
+            ]
     if sysdata is None:
         sysdata = {"cpu_usage": None}
     try:

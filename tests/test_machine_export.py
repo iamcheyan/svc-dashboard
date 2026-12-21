@@ -25,6 +25,7 @@ class MachineExportTest(unittest.TestCase):
         self.nas_path = '/'.join(('', 'data', 'NAS', 'private'))
         self.nas_root = '/'.join(('', 'data', 'NAS'))
         stack.enter_context(patch.dict(os.environ, {'SVC_DASHBOARD_STATIC_STATE': str(self.state)}))
+        stack.enter_context(patch('svcdash.console_desktop.blurred_preview', return_value=None))
         self.services = stack.enter_context(patch.object(export.procscan, 'gather', return_value=[{
             'name': 'test-service', 'port': 80, 'ip': self.private_ip, 'cmdline': 'sensitive command',
             'cwd': self.nas_path,
@@ -73,6 +74,32 @@ class MachineExportTest(unittest.TestCase):
             'ok': True, 'sampledAt': 1796033821, 'agents': [], 'mcp': [], 'skills': [],
             'hidden': {'mcp': 0, 'skills': 0}, 'skillUsage': {},
         }))
+
+    def test_export_retains_previous_remote_card_when_no_remote_cache_exists(self):
+        old_card = {
+            'id': 'grok-bot', 'status': 'online', 'cpu_model': 'AMD EPYC', 'cpu_cores': 16,
+            'cpu_percent': 42, 'memory_total': 100, 'memory_used': 70, 'memory_percent': 70,
+            'disk_total': 200, 'disk_used': 80, 'disk_percent': 40,
+            'uptime_seconds': 86400, 'sampled_at': 1700000100, 'region': 'US · Ohio (AWS)',
+            'country_code': 'US', 'lan_ip': None, 'tailscale_ip': None,
+        }
+        previous = {'ok': True, 'pages': {'en': {'machinesData': {'machines': [old_card]}}}}
+        def read_previous(dest, filename, previous_data_dir=None):
+            return previous if filename == 'machine.json' else None
+        with patch.object(export, '_read_previous_json', side_effect=read_previous):
+            export.export_machine_snapshot(self.dest)
+        for page in self.read('machine.json')['pages'].values():
+            remote = next(m for m in page['machinesData']['machines'] if m['id'] == 'grok-bot')
+            self.assertEqual(remote['status'], 'unknown')
+            self.assertEqual(remote['cpu_percent'], 42)
+            self.assertEqual(remote['memory_used'], 70)
+            self.assertEqual(remote['sampled_at'], 1700000100)
+
+    def test_blurred_tailremote_preview_is_saved_as_a_separate_image(self):
+        image = b'\xff\xd8' + b'jpeg-preview' + b'\xff\xd9'
+        with patch('svcdash.console_desktop.blurred_preview', return_value=image):
+            export.export_machine_snapshot(self.dest)
+        self.assertEqual((self.dest / 'tailremote-preview.jpg').read_bytes(), image)
 
     def test_machine_cards_export_collects_and_projects_remote(self):
         self.remote_machine.return_value = {'cpu_model': 'AMD EPYC 7763', 'cpu_count': 64,
