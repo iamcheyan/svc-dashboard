@@ -242,6 +242,14 @@ function syncGrokWakeDialog(statusMsg = '', tone = '') {
     stateEl.dataset.configured = state.configured ? '1' : '0';
     stateEl.textContent = t(state.configured ? 'grok_wake_configured' : 'grok_wake_unconfigured');
   }
+  const autoState = $('grok-wake-auto-state'), autoToggle = $('grok-wake-auto-toggle');
+  const timer = state.timer;
+  if (autoState) autoState.textContent = !timer?.available ? t('grok_wake_auto_unknown') : timer.enabled && timer.active ? t('grok_wake_auto_on') : !timer.enabled && !timer.active ? t('grok_wake_auto_off') : t('grok_wake_auto_unknown');
+  if (autoToggle) {
+    autoToggle.disabled = grokWakeUI.busy || !timer?.available;
+    autoToggle.textContent = t(timer?.enabled || timer?.active ? 'grok_wake_auto_disable' : 'grok_wake_auto_enable');
+    autoToggle.setAttribute('aria-pressed', String(!!(timer?.enabled && timer?.active)));
+  }
   const clearBtn = $('grok-wake-clear');
   if (clearBtn) clearBtn.hidden = !state.configured;
   const trigBtn = $('grok-wake-trigger');
@@ -403,6 +411,21 @@ function initGrokWake() {
   if (!dialog) return;
   $('grok-wake-close')?.addEventListener('click', () => dialog.close());
   $('grok-wake-trigger')?.addEventListener('click', e => triggerGrokWake(e.currentTarget));
+  $('grok-wake-auto-toggle')?.addEventListener('click', async () => {
+    const state = currentGrokWakeState();
+    if (grokWakeUI.busy || !state?.timer?.available) return;
+    const enabled = !(state.timer.enabled || state.timer.active);
+    grokWakeUI.busy = true;
+    syncGrokWakeDialog(null);
+    try {
+      const response = await apiPost('/api/machines/grok-wake/timer', {enabled});
+      const result = await response.json();
+      if (result.timer) state.timer = result.timer;
+      if (!response.ok || !result.ok) syncGrokWakeDialog(t('grok_wake_auto_fail'), 'err');
+      else syncGrokWakeDialog(enabled ? t('grok_wake_auto_on') : t('grok_wake_auto_off'), 'ok');
+    } catch (_) { syncGrokWakeDialog(t('grok_wake_auto_fail'), 'err'); }
+    finally { grokWakeUI.busy = false; syncGrokWakeDialog(null); }
+  });
   $('grok-wake-clear')?.addEventListener('click', async () => {
     if (grokWakeUI.busy) return;
     grokWakeUI.busy = true;
@@ -488,6 +511,12 @@ async function loadStaticMachineSnapshot(force = false) {
   BOOT.chartData = Array.isArray(value.chartData) ? value.chartData : [];
   BOOT.grokChartData = Array.isArray(value.grokChartData) ? value.grokChartData : [];
   BOOT.extensionCatalog = value.extensionCatalog && typeof value.extensionCatalog === 'object' ? value.extensionCatalog : null;
+  BOOT.workbenchSnapshot = value.workbenchSnapshot && typeof value.workbenchSnapshot === 'object' ? value.workbenchSnapshot : null;
+  if (BOOT.workbenchSnapshot) {
+    if (BOOT.workbenchSnapshot.document?.version === 1) WORKBENCH_DOCUMENT = BOOT.workbenchSnapshot.document;
+    if (BOOT.workbenchSnapshot.dispatch) WORKBENCH_DISPATCH = BOOT.workbenchSnapshot.dispatch;
+    if (curCat === 'workbench' && typeof renderWorkbench === 'function') renderWorkbench();
+  }
   BOOT.generatedAt = Number(value.generated_at) || 0;
   if (BOOT.static) renderMagpieUpdateOffer(page.magpieUpdate);
   lastUpdatedTs = BOOT.generatedAt * 1000;
@@ -2006,7 +2035,7 @@ async function load(alsoSys) {
         refreshHomeUsage(true);
         if (curCat === 'agent') await refreshAgentsPage();
         if (curCat === 'usage') await refreshUsagePage(!!alsoSys);
-        if (curCat === 'extensions') loadExtensions();
+        if (curCat === 'workbench') renderWorkbench();
         return;
       }
       ompCache = null; tasksCache = null; tmuxCache = null; // 手动刷新清面板缓存,拿到最新 agent/tmux/任务状态
@@ -2050,7 +2079,7 @@ async function triggerSharedRefresh(opts = {}) {
       } else if (page === 3) {
         await refreshUsagePage(true);
       } else if (page === 4) {
-        loadSvcSubview();
+        renderWorkbench();
         if (typeof filter !== "undefined" && filter === "tailscale" && typeof renderNetworkPage === "function") {
           await renderNetworkPage(true);
         } else if (typeof filter !== "undefined" && filter === "omp" && typeof loadAgents === "function") {
@@ -5882,9 +5911,9 @@ const mobileTabs = [0, 1, 2, 3, 4];
 if (BOOT.static) {
   document.documentElement.classList.add('app-static');
   const extensionsTab = document.querySelector('#tabbar [data-p="4"]');
-  extensionsTab?.setAttribute('aria-label', t('tab_extensions'));
+  extensionsTab?.setAttribute('aria-label', t('tab_workbench'));
   const label = extensionsTab?.querySelector('.tlabel');
-  if (label) label.textContent = t('tab_extensions');
+  if (label) label.textContent = t('tab_workbench');
 }
 const haptic = (ms) => {
   try {
@@ -5899,7 +5928,7 @@ const PAGE_GROUPS = [
   ["#activity-page"],
   ["#agents-page"],
   ["#usage-page"],
-  ["#extensions-page", "#mobile-public-more"],
+  ["#workbench-page"],
 ];
 const mobileScroll = new Map();
 let pagesHomeOrder = null, pgWrappers = null, trackEl = null, headerHome = null;
@@ -6039,7 +6068,7 @@ function activatePage(i) {
     initAgentsPage();
   }
   if (i === 3) initUsagePage();
-  if (i === 4) loadExtensions();
+  if (i === 4) { const wp = $('workbench-page'); if (wp) wp.hidden = false; renderWorkbench(); loadWorkbench(); }
 }
 $('tabbar')?.addEventListener('click', event => {
   const button = event.target.closest('.tab');
@@ -10290,7 +10319,7 @@ function initToolsPage() {
 // --- 桌面端分类条(右上角 #catbar): 概览/活动/Tmux/Agent/服务; 移动端隐藏(底部页签) ---
 const CATS = [
   ["home", "tab_home"], ["activity", "tab_activity"],
-  ["agent", "tab_agent"], ["usage", "tab_usage"], ["extensions", "tab_extensions"],
+  ["agent", "tab_agent"], ["usage", "tab_usage"], ["workbench", "tab_workbench"],
 ];
 const CAT_SELS = {
   home: ["#hp-workbench", "#toolchips"],
@@ -10299,12 +10328,698 @@ const CAT_SELS = {
   goal: ["#tmux-panel"],
   agent: ["#agents-page"],
   usage: ["#usage-page"],
-  extensions: ["#extensions-page"],
+  workbench: ["#workbench-page"],
   manage: ["#agents-page"],
   svc: ["#svc-page"],
   network: ["#svc-page"],
 };
 var curCat = "all";
+let WORKBENCH_DOCUMENT = null;
+let WORKBENCH_DISPATCH = null;
+const WORKBENCH_UI = {
+  logsOpen: false, logsData: null, logsBusy: false,
+  formOpen: false, actionBusy: false,
+  hiddenMatches: new Set(), selectedPlan: '', selectedPhase: 'all', statusFilter: 'all',
+  expandedTask: '', branches: new Set(), search: '', lastError: '', pollTimer: null,
+};
+function wbCopy(row, key) {
+  return row.labels?.[LANG]?.[key] || row[key] || '';
+}
+function workbenchProjects() {
+  if (!WORKBENCH_DOCUMENT?.projects) return [];
+  return WORKBENCH_DOCUMENT.projects.map(project => ({
+    id:project.id, nameKey:wbCopy(project,'title'), summaryKey:wbCopy(project,'summary'), tone:project.color || 'orange',
+    groups:project.phases.map(phase => ({
+      id:phase.id, nameKey:wbCopy(phase,'title'), summaryKey:wbCopy(phase,'summary'),
+      tasks:phase.items.map(item => ({id:item.id, key:wbCopy(item,'title'), summaryKey:wbCopy(item,'summary'), status:item.status || '', progress:item.progress}))
+    }))
+  }));
+}
+function workbenchText(value) {
+  return typeof value === 'string' && value.startsWith('workbench_') ? t(value) : (value || '');
+}
+function workbenchStats() {
+  const tasks = workbenchProjects().flatMap(project => project.groups.flatMap(group => group.tasks));
+  const progress = tasks.reduce((sum, task) => sum + task.progress, 0);
+  return {done: tasks.filter(task => task.progress === 100).length, total:tasks.length, percent:tasks.length ? Math.round(progress / tasks.length) : 0};
+}
+function workbenchGroupStats(group) {
+  const percent = group.tasks.length ? Math.round(group.tasks.reduce((sum, task) => sum + task.progress, 0) / group.tasks.length) : 0;
+  return {percent, done:group.tasks.filter(task => task.progress === 100).length, total:group.tasks.length};
+}
+function workbenchProjectStats(project) {
+  const tasks = project.groups.flatMap(group => group.tasks);
+  const percent = tasks.length ? Math.round(tasks.reduce((sum, task) => sum + task.progress, 0) / tasks.length) : 0;
+  return {percent, done:tasks.filter(task => task.progress === 100).length, total:tasks.length};
+}
+function wbMergeTasks(dispatch) {
+  const brokerMap = new Map();
+  (dispatch?.tasks || []).forEach(bt => brokerMap.set(bt.id, bt));
+  const merged = [];
+  const seen = new Set();
+  (dispatch?.planTasks || []).forEach(pt => {
+    seen.add(pt.id);
+    const live = brokerMap.get(pt.id);
+    const differentTitle = live?.title && live.title !== pt.title;
+    merged.push({
+      id: pt.id,
+      progress_item: live?.progress_item || pt.progress_item || '',
+      title: differentTitle ? (live.displayTitle || wbCopy(live,'title')) : (pt.displayTitle || wbCopy(pt,'title')),
+      displayPrompt: !differentTitle && (!live?.prompt || live.prompt === pt.prompt) ? pt.displayPrompt : '',
+      prompt: live?.prompt || (differentTitle ? '' : pt.prompt) || '',
+      status: live ? live.status : 'unscheduled',
+      verdict: live?.verdict || null,
+      summary: live?.summary || '',
+      artifacts: live?.artifacts || [],
+      inPlan: true,
+    });
+  });
+  (dispatch?.tasks || []).forEach(bt => {
+    if (seen.has(bt.id)) return;
+    merged.push({
+      id: bt.id,
+      progress_item: bt.progress_item || '',
+      title: bt.displayTitle || wbCopy(bt,'title') || bt.id,
+      prompt: bt.prompt || '',
+      status: bt.status,
+      verdict: bt.verdict || null,
+      summary: bt.summary || '',
+      artifacts: bt.artifacts || [],
+      inPlan: false,
+    });
+  });
+  return merged;
+}
+function wbLabel(key, params) {
+  return t('wb_' + key, params);
+}
+function wbStateInfo(task) {
+  const key = task.status === 'failed' || task.status === 'stalled' ? 'blocked'
+    : ['running','done','pending','blocked'].includes(task.status) ? task.status : 'idle';
+  return { key, label: wbLabel(key === 'blocked' && task.status !== 'blocked' && task.verdict !== 'blocked' ? 'failed' : key) };
+}
+function wbMatchesFilter(task, filterKey) {
+  if (filterKey === 'all') return true;
+  const k = wbStateInfo(task).key;
+  if (filterKey === 'todo') return k === 'idle' || k === 'pending';
+  return k === filterKey;
+}
+function wbGrokBotSvg(state) {
+  const eyes = state === 'sleeping'
+    ? '<path d="M16 25.5c2.2 1.8 4.4 1.8 6.6 0M26.5 25.5c2.2 1.8 4.4 1.8 6.6 0" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/>'
+    : '<g class="wb-bot-look"><g class="wb-bot-eyes"><rect x="17.2" y="18.5" width="4.8" height="10.4" rx="2.4" fill="currentColor"/><rect x="26.2" y="18.5" width="4.8" height="10.4" rx="2.4" fill="currentColor"/></g><g class="wb-bot-happy"><path d="M16.2 24.5c1.8-2.4 4.2-2.4 6 0M25.8 24.5c1.8-2.4 4.2-2.4 6 0" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></g></g>';
+  const zzz = state === 'sleeping' ? '<span class="wb-zzz" aria-hidden="true">Zzz</span>' : '';
+  return `<span class="wb-bot-avatar is-${state}" title="${wbLabel('interact')}" role="button" tabindex="0">${zzz}<span class="wb-bot-bubble" aria-live="polite"></span><svg viewBox="0 0 48 48" width="46" height="46" aria-hidden="true"><defs><clipPath id="wb-orb-clip"><circle cx="24" cy="24" r="19.5"/></clipPath></defs><circle cx="24" cy="24" r="20.5" class="wb-bot-orb"/><g clip-path="url(#wb-orb-clip)">${eyes}</g></svg></span>`;
+}
+function wbBotSay(avatar, text, animClass, ms = 1700) {
+  if (!avatar) return;
+  const bubble = avatar.querySelector('.wb-bot-bubble');
+  avatar.classList.remove('anim-boop', 'anim-party', 'anim-sleep-poke');
+  void avatar.offsetWidth;
+  if (animClass) avatar.classList.add(animClass);
+  if (bubble) {
+    bubble.textContent = text;
+    bubble.classList.add('is-show');
+    clearTimeout(avatar._wbBubbleTimer);
+    avatar._wbBubbleTimer = setTimeout(() => {
+      bubble.classList.remove('is-show');
+      avatar.classList.remove('anim-boop', 'anim-party', 'anim-sleep-poke');
+    }, ms);
+  }
+}
+if (!window._wbEyeTrackBound) {
+  window._wbEyeTrackBound = true;
+  document.addEventListener('mousemove', e => {
+    if (curCat !== 'workbench') return;
+    const avatar = document.querySelector('#workbench-content .wb-bot-avatar.is-online, #workbench-content .wb-bot-avatar.is-working');
+    if (!avatar || avatar.classList.contains('anim-party')) return;
+    const look = avatar.querySelector('.wb-bot-look');
+    const svg = avatar.querySelector('svg');
+    if (!look) return;
+    const rect = avatar.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const vx = e.clientX - cx;
+    const vy = e.clientY - cy;
+    const dist = Math.hypot(vx, vy) || 1;
+    const mag = Math.min(10.5, dist / 16);
+    const dx = (vx / dist) * mag;
+    const dy = (vy / dist) * (mag * 0.88);
+    const tilt = (dx / 10.5) * -14;
+    const sx = 1 - Math.abs(dx) * 0.018;
+    look.style.transform = `translate(${dx.toFixed(2)}px, ${dy.toFixed(2)}px) rotate(${tilt.toFixed(1)}deg) scaleX(${sx.toFixed(3)})`;
+    if (svg) svg.style.transform = `translate(${(dx * 0.25).toFixed(2)}px, ${(dy * 0.25).toFixed(2)}px)`;
+  }, { passive: true });
+  document.addEventListener('mouseleave', () => {
+    const avatar = document.querySelector('#workbench-content .wb-bot-avatar');
+    const look = avatar?.querySelector('.wb-bot-look');
+    const svg = avatar?.querySelector('svg');
+    if (look) look.style.transform = 'translate(0px, 0px) rotate(0deg) scaleX(1)';
+    if (svg) svg.style.transform = 'translate(0px, 0px)';
+  }, { passive: true });
+  let wbClickTimer = null;
+  document.addEventListener('click', e => {
+    const avatar = e.target?.closest?.('#workbench-content .wb-bot-avatar');
+    if (!avatar) return;
+    clearTimeout(wbClickTimer);
+    wbClickTimer = setTimeout(() => {
+      if (avatar.classList.contains('is-sleeping')) {
+        wbBotSay(avatar, wbLabel('wake_tip'), 'anim-sleep-poke', 1600);
+      } else if (avatar.classList.contains('is-working')) {
+        const lines = wbLabel('busy_lines').split('|');
+        wbBotSay(avatar, lines[Math.floor(Math.random() * lines.length)], 'anim-boop', 1500);
+      } else {
+        const lines = wbLabel('idle_lines').split('|');
+        wbBotSay(avatar, lines[Math.floor(Math.random() * lines.length)], 'anim-boop', 1500);
+      }
+    }, 210);
+  });
+  document.addEventListener('dblclick', e => {
+    const avatar = e.target?.closest?.('#workbench-content .wb-bot-avatar');
+    if (!avatar) return;
+    clearTimeout(wbClickTimer);
+    if (avatar.classList.contains('is-sleeping')) {
+      wbBotSay(avatar, wbLabel('sleep_tip'), 'anim-sleep-poke', 1800);
+    } else {
+      const lines = wbLabel('happy_lines').split('|');
+      wbBotSay(avatar, lines[Math.floor(Math.random() * lines.length)], 'anim-party', 1900);
+    }
+  });
+}
+function wbElapsed(iso) {
+  if (!iso) return '';
+  const sec = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000));
+  if (!Number.isFinite(sec)) return '';
+  const m = Math.floor(sec / 60), s = sec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+function wbRenderTaskRow(task, canManage) {
+  const st = wbStateInfo(task);
+  const open = WORKBENCH_UI.expandedTask === task.id;
+  const indicator = st.key === 'running'
+    ? '<span class="wb-spin wb-spin-sm" aria-hidden="true"></span>'
+    : st.key === 'done'
+      ? '<span class="wb-ico is-done">✓</span>'
+      : st.key === 'blocked'
+        ? '<span class="wb-ico is-blocked">!</span>'
+        : st.key === 'pending'
+          ? '<span class="wb-ico is-pending">•</span>'
+          : '<span class="wb-ico is-idle"></span>';
+  let opBtn = '';
+  if (canManage) {
+    if (st.key === 'running') {
+      opBtn = `<button type="button" class="wb-row-btn is-live" data-wb-open-logs="1">${wbLabel('logs')}</button>`;
+    } else if (st.key === 'blocked') {
+      opBtn = `<button type="button" class="wb-row-btn is-warn" data-wb-retry="${escAttr(task.id)}"${WORKBENCH_UI.actionBusy ? ' disabled' : ''}>↻ ${wbLabel('retry')}</button>`;
+    } else if (st.key === 'pending') {
+      opBtn = `<button type="button" class="wb-row-btn is-muted" data-wb-cancel="${escAttr(task.id)}"${WORKBENCH_UI.actionBusy ? ' disabled' : ''}>✕ ${wbLabel('cancel')}</button>`;
+    } else if (st.key === 'idle' && task.inPlan) {
+      opBtn = `<button type="button" class="wb-row-btn" data-wb-run-one="${escAttr(task.id)}"${WORKBENCH_UI.actionBusy ? ' disabled' : ''}>▶ ${wbLabel('single')}</button>`;
+    }
+  }
+  const hasDetail = Boolean(task.summary || task.prompt || (task.artifacts && task.artifacts.length));
+  const detailHtml = open && hasDetail ? `<div class="wb-row-detail">${task.summary ? `<div class="wb-detail-block"><span>${wbLabel('result')}</span><p>${escHtml(task.summary)}</p></div>` : ''}${task.artifacts && task.artifacts.length ? `<div class="wb-detail-block"><span>${wbLabel('evidence')}</span><div class="wb-arts">${task.artifacts.map(a => `<code>${escHtml(a)}</code>`).join('')}</div></div>` : ''}${task.prompt ? `<div class="wb-detail-block"><span>${wbLabel('instructions')}</span><p class="wb-prompt-text">${escHtml(task.displayPrompt || task.prompt)}</p>${task.displayPrompt ? `<details><summary>${wbLabel('original')}</summary><p class="wb-prompt-text">${escHtml(task.prompt)}</p></details>` : ''}</div>` : ''}</div>` : '';
+  return `<div class="wb-row is-${st.key}${open ? ' is-open' : ''}"><div class="wb-row-main" data-wb-toggle="${escAttr(task.id)}">${indicator}<code class="wb-row-id">${escHtml(task.id)}</code><span class="wb-row-title">${escHtml(task.title)}</span><span class="wb-pill is-${st.key}">${escHtml(st.label)}</span></div><div class="wb-row-ops">${opBtn}</div>${detailHtml}</div>`;
+}
+function wbPlanPicker(plans, selected) {
+  if (!plans.length) return '';
+  const current = plans.find(p => p.name === selected) || plans[0];
+  const name = p => p.name === 'full-game-acceptance-plan.json' ? wbLabel('full_plan')
+    : p.name.replace(/\.json$/i, '').replace(/[-_]+/g, ' ').trim() || p.name;
+  const count = p => `<span class="wb-plan-size">${escHtml(wbLabel('plan_size',{n:p.count}))}</span>`;
+  const face = `<svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="2.5" width="15" height="15" rx="3"/><path d="m5.5 7 1 1 2-2m2.5 1h3m-8.5 5 1 1 2-2m2.5 1h3"/></svg><span class="wb-plan-name">${escHtml(name(current))}</span>${count(current)}`;
+  const title = escAttr(`${wbLabel('plan')} · ${current.name}`);
+  if (plans.length === 1) return `<span class="wb-plan-face" title="${title}">${face}</span>`;
+  const options = plans.map(p => `<button type="button" data-wb-plan="${escAttr(p.name)}" aria-current="${p === current}"><span><b>${escHtml(name(p))}</b><small>${escHtml(p.name)}</small></span>${count(p)}<i aria-hidden="true">${p === current ? '✓' : ''}</i></button>`).join('');
+  return `<details class="wb-plan-picker"><summary class="wb-plan-face" title="${title}">${face}</summary><div class="wb-plan-options"><strong>${wbLabel('plan')}</strong>${options}</div></details>`;
+}
+document.addEventListener('click', event => {
+  const picker = document.querySelector('.wb-plan-picker[open]');
+  if (picker && !picker.contains(event.target)) picker.open = false;
+});
+function renderWorkbench() {
+  const root = $('workbench-content'); if (!root) return;
+  const projects = workbenchProjects();
+  if (!projects.length) {
+    root.innerHTML = `<div class="wb-empty">${escHtml(t('workbench_empty'))}</div>`;
+    return;
+  }
+  const canManage = !BOOT.static && !BOOT.readonly;
+  const dispatch = WORKBENCH_DISPATCH;
+  const project = projects[0];
+  // A previous plan may reuse these IDs for different tests. Keep its queue separate.
+  const planned = new Map((dispatch?.planTasks || []).map(task => [task.id, task]));
+  const queue = dispatch?.tasks || [];
+  const conflicts = queue.filter(task => planned.has(task.id) && task.title && task.title !== planned.get(task.id).title);
+  const conflictIds = new Set(conflicts.map(task => task.id));
+  const merged = dispatch ? wbMergeTasks({...dispatch, tasks:queue.filter(task => !conflictIds.has(task.id))}) : [];
+  const allTasks = planned.size ? merged.filter(task => task.inPlan) : merged;
+  const tasksByItem = {};
+  const unlinkedTasks = planned.size ? merged.filter(task => !task.inPlan) : [];
+  const allItems = project.groups.flatMap(g => g.tasks);
+  const allItemIds = new Set(allItems.map(x => x.id));
+  allTasks.forEach(tk => {
+    if (tk.progress_item && allItemIds.has(tk.progress_item)) (tasksByItem[tk.progress_item] ||= []).push(tk);
+    else unlinkedTasks.push(tk);
+  });
+
+  const totalCount = allTasks.length || allItems.length;
+  const doneCount = allTasks.length ? allTasks.filter(x => x.status === 'done').length : allItems.filter(x => x.progress === 100).length;
+  const runningTask = allTasks.find(x => x.status === 'running') || dispatch?.activeTask || null;
+  const blockedCount = allTasks.filter(x => wbStateInfo(x).key === 'blocked').length;
+  const pendingCount = allTasks.filter(x => x.status === 'pending').length;
+  const overallPct = workbenchProjectStats(project).percent;
+  const isRunning = Boolean(runningTask || (dispatch?.running > 0));
+  const plans = Array.isArray(dispatch?.plans) ? dispatch.plans : [];
+  if (plans.length && !plans.some(p => p.name === WORKBENCH_UI.selectedPlan)) {
+    WORKBENCH_UI.selectedPlan = plans.find(p => p.name === dispatch?.selectedPlan)?.name || plans[0].name;
+  }
+
+  // Top Header + Controls
+  const serviceOk = dispatch?.serviceOnline !== false;
+  const grokAwake = dispatch?.grokHost?.awake;
+  const grokMs = dispatch?.grokHost?.latencyMs;
+  const piRun = Boolean(dispatch?.piAgent?.running || runningTask || (dispatch?.running > 0));
+  const botState = piRun ? 'working' : (grokAwake === true ? 'online' : grokAwake === false ? 'sleeping' : 'unknown');
+  const botStatusLabel = botState === 'working'
+    ? `${wbLabel('working')}${grokMs != null ? ` (${grokMs}ms)` : ''}`
+    : botState === 'online'
+      ? `${wbLabel('ready')}${grokMs != null ? ` · ${grokMs}ms` : ''}`
+      : botState === 'sleeping'
+        ? wbLabel('sleep_auto')
+        : wbLabel('checking');
+  const piStatusLabel = piRun
+    ? `${wbLabel('running')} ${runningTask?.id || dispatch?.piAgent?.taskId || ''}${dispatch?.piAgent?.startedAt ? ` · ${wbLabel('elapsed')} ${wbElapsed(dispatch.piAgent.startedAt)}` : ''}`
+    : botState === 'sleeping'
+      ? wbLabel('standby')
+      : wbLabel('waiting');
+  const statusChip = piRun
+    ? `<span class="wb-chip is-running"><span class="wb-spin wb-spin-xs"></span> ${wbLabel('running')} · ${escHtml(runningTask?.id || '')}</span>`
+    : !serviceOk
+      ? `<span class="wb-chip is-err">${wbLabel('offline')}</span>`
+      : grokAwake === true
+        ? `<span class="wb-chip is-ok"><i class="wb-dot"></i> grok-bot ${wbLabel('online')}</span>`
+        : `<span class="wb-chip is-idle"><i class="wb-dot"></i> grok-bot ${wbLabel(botState)}</span>`;
+
+  let statusStripHtml = '';
+  if (dispatch) {
+    const wakeBtn = canManage && botState === 'sleeping'
+      ? `<button type="button" class="wb-row-btn" id="wb-wake-btn"${WORKBENCH_UI.actionBusy ? ' disabled' : ''}>⚡ ${wbLabel('wake')}</button>`
+      : '';
+    const piLogBtn = canManage && piRun
+      ? `<button type="button" class="wb-row-btn is-live" id="wb-pi-logs">${wbLabel('view_logs')}</button>`
+      : '';
+    statusStripHtml = `<section class="wb-status-strip">
+      <div class="wb-node-card is-${botState}">
+        ${wbGrokBotSvg(botState)}
+        <div class="wb-node-info">
+          <div class="wb-node-head"><b>Grok Bot</b><span class="wb-pill is-${botState === 'working' ? 'running' : botState === 'online' ? 'done' : 'idle'}">${wbLabel(botState === 'working' ? 'running' : botState)}</span></div>
+          <small>${escHtml(botStatusLabel)}</small>
+        </div>
+        ${wakeBtn}
+      </div>
+      <div class="wb-node-card is-${piRun ? 'working' : 'idle'}">
+        <span class="wb-pi-avatar${piRun ? ' is-working' : ''}">${piRun ? '<span class="wb-spin"></span>' : 'π'}</span>
+        <div class="wb-node-info">
+          <div class="wb-node-head"><b>Pi Agent</b><span class="wb-pill is-${piRun ? 'running' : 'idle'}">${wbLabel(piRun ? 'running' : 'available')}</span></div>
+          <small>${escHtml(piStatusLabel)}</small>
+        </div>
+        ${piLogBtn}
+      </div>
+      <div class="wb-node-card wb-queue-card">
+        <div class="wb-q-metric"><b>${dispatch.running || 0}</b><span>${wbLabel('running')}</span></div>
+        <div class="wb-q-metric"><b>${dispatch.pending ?? pendingCount}</b><span>${wbLabel('pending')}</span></div>
+        <div class="wb-q-metric${blockedCount ? ' is-warn' : ''}"><b>${queue.filter(x => wbStateInfo(x).key === 'blocked').length}</b><span>${wbLabel('blocked')}</span></div>
+        <div class="wb-q-metric is-ok"><b>${queue.filter(x => x.status === 'done').length}</b><span>${wbLabel('done')}</span></div>
+      </div>
+    </section>`;
+  }
+
+  let heroControls = '';
+  if (canManage) {
+    const planPicker = wbPlanPicker(plans, WORKBENCH_UI.selectedPlan);
+    const playText = wbLabel(isRunning ? 'run_logs' : blockedCount > 0 ? 'resume' : 'play');
+    const playCls = isRunning ? ' is-running' : blockedCount > 0 ? ' is-warn' : '';
+    heroControls = `<div class="wb-actions">${planPicker}<button type="button" class="wb-hero-play${playCls}" id="wb-play-btn"${(!serviceOk || WORKBENCH_UI.actionBusy || (!isRunning && (!plans.length || conflicts.length))) ? ' disabled' : ''}>${isRunning ? '<span class="wb-spin"></span>' : '<span>▶</span>'}<span>${escHtml(playText)}</span></button><button type="button" class="wb-tool-btn${WORKBENCH_UI.logsOpen ? ' is-on' : ''}" id="wb-logs-btn">${wbLabel('logs')}</button><button type="button" class="wb-tool-btn${WORKBENCH_UI.formOpen ? ' is-on' : ''}" id="wb-form-btn">+ ${wbLabel('dispatch')}</button><button type="button" class="wb-icon-btn" id="wb-refresh-btn" title="${t('refresh')}">↻</button></div>`;
+  }
+
+  let bannerHtml = conflicts.length ? `<details class="wb-drawer"><summary>${wbLabel('conflicts',{n:conflicts.length})}</summary>${conflicts.map(old => `<p><code>${escHtml(old.id)}</code> · ${escHtml(wbStateInfo(old).label)} · ${escHtml(old.displayTitle || wbCopy(old,'title'))}</p>`).join('')}</details>` : '';
+  if (canManage && WORKBENCH_UI.lastError) {
+    bannerHtml += `<div class="wb-banner is-err"><span class="wb-ico is-err">!</span><div class="wb-banner-copy"><b>${wbLabel('action_failed')}</b><span>${escHtml(WORKBENCH_UI.lastError)}</span></div><button type="button" class="wb-icon-btn" id="wb-err-close">✕</button></div>`;
+  }
+  if (isRunning || blockedCount > 0) {
+    const blockedFirst = allTasks.find(x => wbStateInfo(x).key === 'blocked');
+    bannerHtml += isRunning
+      ? `<div class="wb-banner is-running"><span class="wb-spin"></span><div class="wb-banner-copy"><b>${wbLabel('running')} · ${escHtml(runningTask?.id || '')}</b><span>${escHtml(runningTask?.title || '')}</span></div>${canManage ? `<button type="button" class="wb-row-btn is-live" id="wb-banner-logs">${wbLabel('view_logs')}</button>` : ''}</div>`
+      : `<div class="wb-banner is-blocked"><span class="wb-ico is-blocked">!</span><div class="wb-banner-copy"><b>${wbLabel('paused',{n:blockedCount})}</b><span>${escHtml(blockedFirst?.id || '')} · ${escHtml((blockedFirst?.summary || blockedFirst?.title || '').slice(0, 120))}</span></div>${canManage ? `<button type="button" class="wb-row-btn is-warn" data-wb-retry="${escAttr(blockedFirst?.id || '')}">↻ ${wbLabel('retry_one')}</button>` : ''}</div>`;
+  }
+
+  let drawersHtml = '';
+  if (canManage && WORKBENCH_UI.formOpen) {
+    const itemOpts = `<option value="">${wbLabel('unbound')}</option>` + allItems.map(it => `<option value="${escAttr(it.id)}">${escHtml(it.id)} · ${escHtml(it.key.slice(0, 34))}</option>`).join('');
+    drawersHtml += `<form class="wb-drawer wb-form" id="wb-submit-form"><div class="wb-drawer-head"><b>${wbLabel('new')}</b><button type="button" class="wb-icon-btn" id="wb-form-close">✕</button></div><div class="wb-form-grid"><input type="text" name="title" placeholder="${wbLabel('title')}" maxlength="120" required><select name="progress_item">${itemOpts}</select><input type="text" name="workdir" value="mir2ei-test-reports" placeholder="${wbLabel('dir')}"></div><textarea name="prompt" rows="4" placeholder="${wbLabel('prompt')}" required></textarea><div class="wb-form-foot"><label><input type="checkbox" name="require_verdict" checked> ${wbLabel('receipt')} (verdict.json)</label><button type="submit" class="wb-hero-play"${WORKBENCH_UI.actionBusy ? ' disabled' : ''}><span>▶</span><span>${wbLabel('submit')}</span></button></div></form>`;
+  }
+  if (canManage && WORKBENCH_UI.logsOpen) {
+    const ld = WORKBENCH_UI.logsData;
+    const remoteText = WORKBENCH_UI.logsBusy && !ld ? wbLabel('loading') : (ld?.remoteLog || wbLabel('no_logs'));
+    const brokerText = ld?.brokerLog || '';
+    drawersHtml += `<section class="wb-drawer wb-logs"><div class="wb-drawer-head"><b>grok-bot · ${wbLabel('logs')}</b><span class="wb-drawer-meta">${ld ? wbLabel(ld.remoteOk ? 'connected' : 'unreachable') : ''}</span><button type="button" class="wb-row-btn" id="wb-logs-refresh"${WORKBENCH_UI.logsBusy ? ' disabled' : ''}>↻ ${t('refresh')}</button><button type="button" class="wb-icon-btn" id="wb-logs-close">✕</button></div><pre class="wb-pre">${escHtml(remoteText)}</pre>${brokerText ? `<details class="wb-broker-log"><summary>${wbLabel('broker_log')}</summary><pre class="wb-pre">${escHtml(brokerText)}</pre></details>` : ''}</section>`;
+  }
+
+  // Left Sidebar: All + Phases + Status Filter
+  const oldNav = root.querySelector('.wb-nav');
+  const navScroll = oldNav?.scrollTop || 0;
+  const focused = document.activeElement;
+  const restoreSearch = focused === root.querySelector('#wb-find');
+  const focusKey = focused?.closest('.wb-sidebar') ? focused.dataset.focusKey : '';
+  const ui = WORKBENCH_UI;
+  const meter = pct => `<span class="wb-meter" aria-hidden="true"><i style="width:${pct}%"></i></span>`;
+  const overview = `<button type="button" class="wb-overview" data-wb-phase="all" data-focus-key="all" title="${escAttr(wbLabel('progress_note'))}">
+    <b>${wbLabel('all_phases')}</b><strong>${overallPct}%</strong>${meter(overallPct)}<small>${t('workbench_items_count',{done:doneCount,total:totalCount})}</small></button>`;
+  const sectionRow = (type, id, code, label, full, stats, expanded, state, hasChildren) => {
+    const selected = type === 'phase' && ui.selectedPhase === id;
+    const hint = `${full} · ${wbLabel('progress_note')} ${stats.done}/${stats.total}`;
+    return `<div class="wb-node wb-${type}-node${selected ? ' is-selected' : ''}">
+      <button type="button" data-wb-${type}="${escAttr(id)}" data-focus-key="${escAttr(id)}" ${hasChildren ? `aria-expanded="${expanded}"` : ''} title="${escAttr(hint)}">
+        <span class="wb-arrow" aria-hidden="true"></span><span class="wb-code">${escHtml(code)}</span>
+        <span class="wb-caption">${escHtml(label)}</span><span class="wb-number">${stats.percent}%</span>
+        <span class="wb-meta">${meter(stats.percent)}<small>${stats.done}/${stats.total}</small>${state ? `<small class="is-${state}">${wbLabel(state)}</small>` : ''}</span>
+      </button>
+      <button class="wb-locate" type="button" data-wb-locate="${escAttr(id)}" data-focus-key="loc-${escAttr(id)}" title="${wbLabel('locate')}" aria-label="${escAttr(wbLabel('locate') + ': ' + label)}">↗</button></div>`;
+  };
+  const normalize = s => s.normalize('NFKC').toLowerCase();
+  function directory() {
+    const query = normalize(ui.search.trim());
+    const filtering = ui.statusFilter !== 'all';
+    const auto = Boolean(query || filtering);
+    const isOpen = id => auto ? !ui.hiddenMatches.has(id) : ui.branches.has(id);
+    const stateOf = (tasks,items) => tasks.some(x => x.status === 'running') ? 'running'
+      : tasks.some(x => wbStateInfo(x).key === 'blocked') || items.some(x => x.status === 'blocked') ? 'blocked' : '';
+    const stats = (tasks,items,pct) => ({percent:pct, total:tasks.length || items.length,
+      done:tasks.length ? tasks.filter(x => x.status === 'done').length : items.filter(x => x.progress === 100).length});
+    return project.groups.map((group,idx) => {
+      const open = isOpen(group.id);
+      const children = group.tasks.map(mod => {
+        const tasks = tasksByItem[mod.id] || [];
+        const key = 'wb_' + mod.id;
+        const label = t(key) === key ? mod.key : t(key);
+        const match = normalize(`${group.nameKey} ${mod.id} ${mod.key} ${label}`).includes(query);
+        const rows = tasks.filter(task => wbMatchesFilter(task,ui.statusFilter) && (match || normalize(`${task.title} ${task.id}`).includes(query)));
+        if (!rows.length && (filtering || !match)) return '';
+        const expanded = isOpen(mod.id);
+        const button = sectionRow('module',mod.id,mod.id.split('-').pop().toUpperCase(),label,mod.key,
+          stats(tasks,[mod],mod.progress),expanded,stateOf(tasks,[mod]),tasks.length);
+        if (!open || !expanded) return button;
+        return button + `<div class="wb-leaves">${rows.map(task => {
+          const st = wbStateInfo(task);
+          const code = task.title.match(/^M\d+-\d+\s+/i)?.[0] || '';
+          return `<button type="button" class="wb-leaf is-${st.key}" data-wb-jump="${escAttr(task.id)}" data-focus-key="${escAttr(task.id)}" aria-current="${ui.expandedTask === task.id}" title="${escAttr(task.title + ' · ' + st.label)}"><i aria-hidden="true"></i><span>${escHtml(code.trim().split('-').pop())}</span><b>${escHtml(task.title.slice(code.length))}</b><span class="wb-sr">${escHtml(st.label)}</span></button>`;
+        }).join('')}</div>`;
+      }).join('');
+      if (!children) return '';
+      const tasks = group.tasks.flatMap(mod => tasksByItem[mod.id] || []);
+      return sectionRow('phase',group.id,String(idx+1).padStart(2,'0'),group.nameKey.replace(/^Wave\s+[\d–-]+\s*[:：·]\s*/i,''),group.nameKey,
+        stats(tasks,group.tasks,workbenchGroupStats(group).percent),open,stateOf(tasks,group.tasks),true)
+        + (open ? `<div class="wb-branches">${children}</div>` : '');
+    }).join('') || `<div class="wb-empty">${wbLabel('empty')}</div>`;
+  }
+  const filterHtml = allTasks.length ? `<select id="wb-status" aria-label="${wbLabel('filter')}" data-focus-key="status">${['all','running','blocked','done','todo'].map(k => `<option value="${k}"${ui.statusFilter === k ? ' selected' : ''}>${wbLabel(k)} (${allTasks.filter(task => wbMatchesFilter(task,k)).length})</option>`).join('')}</select>` : '';
+
+  // Right Main Feed: ALL visible phases -> modules -> concrete sub-tasks
+  const visibleGroups = WORKBENCH_UI.selectedPhase === 'all'
+    ? project.groups
+    : project.groups.filter(g => g.id === WORKBENCH_UI.selectedPhase);
+
+  const feedHtml = visibleGroups.map((group, gIdx) => {
+    const modulesHtml = group.tasks.map(mod => {
+      const subs = (tasksByItem[mod.id] || []).filter(tk => wbMatchesFilter(tk, WORKBENCH_UI.statusFilter));
+      if (WORKBENCH_UI.statusFilter !== 'all' && !subs.length) return '';
+      const allSubs = tasksByItem[mod.id] || [];
+      const mDone = allSubs.filter(x => x.status === 'done').length;
+      const mPct = mod.progress;
+      const mRunning = allSubs.some(x => x.status === 'running');
+      const mBlocked = allSubs.some(x => wbStateInfo(x).key === 'blocked') || mod.status === 'blocked';
+      const mState = mRunning ? 'running' : mPct === 100 ? 'done' : mBlocked ? 'blocked' : mPct > 0 ? 'pending' : 'idle';
+      const mLabel = mState === 'idle' ? t('workbench_planned') : mState === 'pending' ? t('workbench_active') : wbLabel(mState);
+      const rowsHtml = subs.length
+        ? `<div class="wb-rows">${subs.map(s => wbRenderTaskRow(s, canManage && !conflictIds.has(s.id))).join('')}</div>`
+        : (!canManage ? '' : `<div class="wb-rows-empty">${wbLabel('no_sub')}</div>`);
+      return `<section data-wb-section="${escAttr(mod.id)}" class="wb-module${mRunning ? ' is-running' : ''}${mBlocked ? ' is-blocked' : ''}"><header class="wb-mod-head"><code class="wb-mod-id">${escHtml(mod.id.toUpperCase())}</code><div class="wb-mod-title"><b>${escHtml(mod.key)}</b></div><div class="wb-mod-meta"><span class="wb-mod-count">${allSubs.length ? `${mDone}/${allSubs.length}` : `${mod.progress}%`}</span><div class="wb-bar"><i style="width:${mPct}%"></i></div><span class="wb-pill is-${mState}">${mLabel}</span></div></header>${rowsHtml}</section>`;
+    }).filter(Boolean).join('');
+    if (!modulesHtml) return '';
+    return `<div class="wb-wave"><div class="wb-wave-head"><span>WAVE ${String(project.groups.indexOf(group) + 1).padStart(2, '0')}</span><h4>${escHtml(group.nameKey)}</h4>${group.summaryKey ? `<p>${escHtml(group.summaryKey)}</p>` : ''}</div>${modulesHtml}</div>`;
+  }).filter(Boolean).join('');
+
+  const filteredUnlinked = WORKBENCH_UI.selectedPhase === 'all' ? unlinkedTasks.filter(tk => wbMatchesFilter(tk, WORKBENCH_UI.statusFilter)) : [];
+  const extraHtml = canManage && filteredUnlinked.length
+    ? `<div class="wb-wave"><div class="wb-wave-head"><span>QUEUE</span><h4>${wbLabel('other')} (${filteredUnlinked.length})</h4></div><section class="wb-module"><div class="wb-rows">${filteredUnlinked.map(s => wbRenderTaskRow(s, canManage)).join('')}</div></section></div>`
+    : '';
+
+  root.innerHTML = `
+    <div class="wb-shell">
+      <header class="wb-top">
+        <div class="wb-top-left">
+          <div class="wb-top-row"><h3>${escHtml(project.nameKey)}</h3>${statusChip}</div>
+          <p class="wb-top-sub">${escHtml(project.summaryKey)}</p>
+          <div class="wb-top-prog"><div class="wb-bar wb-bar-lg"><i style="width:${overallPct}%"></i></div><span><b>${overallPct}%</b> · ${t('workbench_items_count',{done:doneCount,total:totalCount})}${pendingCount ? ` · ${wbLabel('pending')} ${pendingCount}` : ''}</span></div>
+        </div>
+        ${heroControls}
+      </header>
+      ${statusStripHtml}
+      ${bannerHtml}
+      ${drawersHtml}
+      <div class="wb-body">
+        <aside class="wb-sidebar">
+          <div class="wb-nav-top"><b>${wbLabel('directory')}</b>${filterHtml}<button type="button" id="wb-fold" data-focus-key="fold" title="${wbLabel('collapse')}" aria-label="${wbLabel('collapse')}"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m4 2 4 4 4-4M4 14l4-4 4 4"/></svg></button></div>
+          <input type="search" id="wb-find" autocomplete="off" placeholder="${wbLabel('search')}" aria-label="${wbLabel('search')}" value="${escAttr(ui.search)}">
+          ${overview}
+          <nav class="wb-nav" aria-label="${wbLabel('directory')}">${directory()}</nav>
+        </aside>
+        <main class="wb-main">${feedHtml || `<div class="wb-empty">${wbLabel('empty')}</div>`}${extraHtml}</main>
+      </div>
+    </div>`;
+
+  // Bindings
+  const nav = root.querySelector('.wb-nav');
+  nav.scrollTop = navScroll;
+  const search = root.querySelector('#wb-find');
+  if (restoreSearch) {
+    search.focus({preventScroll:true});
+    search.setSelectionRange(focused.selectionStart, focused.selectionEnd);
+  } else if (focusKey) root.querySelector(`[data-focus-key="${CSS.escape(focusKey)}"]`)?.focus({preventScroll:true});
+  search.oncompositionstart = () => { search.dataset.composing = '1'; };
+  search.oncompositionend = () => { delete search.dataset.composing; };
+  search.addEventListener('input', () => {
+    ui.search = search.value;
+    ui.hiddenMatches.clear();
+    nav.innerHTML = directory();
+    nav.scrollTop = 0;
+  });
+  search.addEventListener('keydown', e => {
+    if (e.isComposing) return;
+    if (e.key === 'Enter') nav.querySelector('[data-wb-jump]')?.click();
+    if (e.key === 'ArrowDown') { e.preventDefault(); nav.querySelector('button')?.focus(); }
+  });
+  root.querySelector('#wb-fold').onclick = () => {
+    ui.branches.clear();
+    ui.hiddenMatches = new Set(project.groups.map(group => group.id));
+    nav.innerHTML = directory();
+    nav.scrollTop = 0;
+  };
+  root.querySelector('#wb-status')?.addEventListener('change', e => {
+    ui.statusFilter = e.target.value;
+    ui.selectedPhase = 'all';
+    ui.hiddenMatches.clear();
+    nav.scrollTop = 0;
+    renderWorkbench();
+  });
+  function jump(id) {
+    const group = project.groups.find(g => g.id === id || g.tasks.some(mod => mod.id === id || (tasksByItem[mod.id] || []).some(task => task.id === id)));
+    const mod = group?.tasks.find(item => item.id === id || (tasksByItem[item.id] || []).some(task => task.id === id));
+    ui.selectedPhase = group?.id || 'all';
+    ui.expandedTask = mod && id !== mod.id ? id : '';
+    if (group) ui.branches.add(group.id);
+    if (mod) ui.branches.add(mod.id);
+    if (id === 'all') { ui.search = ''; ui.statusFilter = 'all'; ui.hiddenMatches.clear(); }
+    renderWorkbench();
+    const target = ui.expandedTask ? root.querySelector(`[data-wb-toggle="${CSS.escape(id)}"]`)
+      : mod ? root.querySelector(`[data-wb-section="${CSS.escape(id)}"]`) : root.querySelector('.wb-main');
+    target?.scrollIntoView({block:'start'});
+  }
+  root.querySelector('.wb-overview').onclick = () => jump('all');
+  nav.addEventListener('keydown', e => {
+    if (!['ArrowDown','ArrowUp','ArrowRight','ArrowLeft','Home','End'].includes(e.key) || e.altKey || e.metaKey || e.ctrlKey) return;
+    const row = e.target.closest('button:not(.wb-locate)');
+    if (!row) return;
+    const rows = [...nav.querySelectorAll('button:not(.wb-locate)')];
+    const index = rows.indexOf(row);
+    const expanded = row.getAttribute('aria-expanded');
+    e.preventDefault();
+    if ((e.key === 'ArrowRight' && expanded === 'false') || (e.key === 'ArrowLeft' && expanded === 'true')) return row.click();
+    if (e.key === 'ArrowLeft') return row.closest('.wb-leaves,.wb-branches')?.previousElementSibling?.querySelector('button')?.focus();
+    if (e.key === 'ArrowRight' && !expanded) return;
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 : index + (e.key === 'ArrowUp' ? -1 : 1);
+    rows[next]?.focus();
+  });
+  nav.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    const {wbPhase, wbModule, wbJump, wbLocate} = button.dataset;
+    const id = wbPhase || wbModule;
+    if (!button.hasAttribute('aria-expanded')) return jump(wbJump || wbLocate || id);
+    const set = ui.search.trim() || ui.statusFilter !== 'all' ? ui.hiddenMatches : ui.branches;
+    if (set.has(id)) set.delete(id); else set.add(id);
+    const top = button.getBoundingClientRect().top;
+    nav.innerHTML = directory();
+    const next = nav.querySelector(`[data-focus-key="${CSS.escape(id)}"]`);
+    next.focus({preventScroll:true});
+    nav.scrollTop += next.getBoundingClientRect().top - top;
+  });
+  root.querySelectorAll('[data-wb-toggle]').forEach(el => el.addEventListener('click', () => {
+    const id = el.dataset.wbToggle;
+    WORKBENCH_UI.expandedTask = WORKBENCH_UI.expandedTask === id ? '' : id;
+    renderWorkbench();
+  }));
+  const picker = root.querySelector('.wb-plan-picker');
+  picker?.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      picker.open = false;
+      picker.querySelector('summary').focus();
+    }
+  });
+  picker?.addEventListener('focusout', e => {
+    if (e.relatedTarget && !picker.contains(e.relatedTarget)) picker.open = false;
+  });
+  picker?.addEventListener('click', e => {
+    const plan = e.target.closest('[data-wb-plan]')?.dataset.wbPlan;
+    if (!plan) return;
+    picker.open = false;
+    picker.querySelector('summary').focus();
+    if (plan === WORKBENCH_UI.selectedPlan || root.dataset.busy) return;
+    loadWorkbench(true, plan);
+  });
+  const openLogs = () => { WORKBENCH_UI.logsOpen = true; renderWorkbench(); loadWorkbenchLogs(); scheduleWorkbenchPoll(); };
+  root.querySelector('#wb-play-btn')?.addEventListener('click', () => {
+    if (isRunning) openLogs();
+    else if (WORKBENCH_UI.selectedPlan) wbRunAction({ action: 'play', plan: WORKBENCH_UI.selectedPlan });
+  });
+  root.querySelector('#wb-banner-logs')?.addEventListener('click', openLogs);
+  root.querySelector('#wb-pi-logs')?.addEventListener('click', openLogs);
+  root.querySelector('#wb-wake-btn')?.addEventListener('click', () => wbRunAction({ action: 'wake' }));
+  root.querySelectorAll('[data-wb-open-logs]').forEach(b => b.addEventListener('click', openLogs));
+  root.querySelector('#wb-logs-btn')?.addEventListener('click', () => {
+    WORKBENCH_UI.logsOpen = !WORKBENCH_UI.logsOpen;
+    renderWorkbench();
+    if (WORKBENCH_UI.logsOpen) loadWorkbenchLogs();
+    scheduleWorkbenchPoll();
+  });
+  root.querySelector('#wb-err-close')?.addEventListener('click', () => { WORKBENCH_UI.lastError = ''; renderWorkbench(); });
+  root.querySelector('#wb-logs-close')?.addEventListener('click', () => { WORKBENCH_UI.logsOpen = false; renderWorkbench(); scheduleWorkbenchPoll(); });
+  root.querySelector('#wb-logs-refresh')?.addEventListener('click', () => loadWorkbenchLogs());
+  root.querySelector('#wb-refresh-btn')?.addEventListener('click', () => loadWorkbench(true));
+  root.querySelector('#wb-form-btn')?.addEventListener('click', () => { WORKBENCH_UI.formOpen = !WORKBENCH_UI.formOpen; renderWorkbench(); });
+  root.querySelector('#wb-form-close')?.addEventListener('click', () => { WORKBENCH_UI.formOpen = false; renderWorkbench(); });
+  root.querySelector('#wb-submit-form')?.addEventListener('submit', e => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    wbRunAction({
+      action: 'submit', title: fd.get('title'), prompt: fd.get('prompt'),
+      workdir: fd.get('workdir'), progress_item: fd.get('progress_item') || '',
+      require_verdict: fd.get('require_verdict') === 'on',
+    }).then(ok => { if (ok) { WORKBENCH_UI.formOpen = false; renderWorkbench(); } });
+  });
+  root.querySelectorAll('[data-wb-run-one]').forEach(b => b.addEventListener('click', () => wbRunAction({ action: 'run_one', plan: WORKBENCH_UI.selectedPlan, id: b.dataset.wbRunOne })));
+  root.querySelectorAll('[data-wb-retry]').forEach(b => b.addEventListener('click', () => wbRunAction({ action: 'retry', id: b.dataset.wbRetry })));
+  root.querySelectorAll('[data-wb-cancel]').forEach(b => b.addEventListener('click', () => wbRunAction({ action: 'cancel', id: b.dataset.wbCancel })));
+}
+function loadWorkbenchLogs() {
+  if (BOOT.static || BOOT.readonly || WORKBENCH_UI.logsBusy) return;
+  WORKBENCH_UI.logsBusy = true;
+  renderWorkbench();
+  fetch('/api/workbench/logs?lines=80', {cache:'no-store', signal:AbortSignal.timeout(9000)})
+    .then(r => r.ok ? r.json() : Promise.reject(new Error('logs failed')))
+    .then(data => { WORKBENCH_UI.logsData = data; })
+    .catch(() => {})
+    .finally(() => { WORKBENCH_UI.logsBusy = false; renderWorkbench(); });
+}
+function wbRunAction(payload) {
+  if (BOOT.static || BOOT.readonly || WORKBENCH_UI.actionBusy) return Promise.resolve(false);
+  WORKBENCH_UI.actionBusy = true;
+  WORKBENCH_UI.lastError = '';
+  renderWorkbench();
+  return fetch('/api/workbench/action', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(15000),
+  })
+    .then(r => r.text().then(raw => {
+      let data = null;
+      try { data = raw ? JSON.parse(raw) : null; } catch (_) {}
+      const ok = r.ok && data && data.ok !== false;
+      const detail = !ok
+        ? `POST /api/workbench/action (${payload.action || '?'}) → HTTP ${r.status}: ${data?.error || data?.code || data?.msg || (raw || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180) || r.statusText}`
+        : '';
+      return {ok, data, detail};
+    }))
+    .then(({ok, data, detail}) => {
+      if (!ok) WORKBENCH_UI.lastError = detail;
+      if (typeof uiNotice === 'function') {
+        uiNotice(ok ? (data.retried ? `${wbLabel('retried')} ${data.retried}` : data.id ? `${wbLabel('submitted')} ${data.id}` : wbLabel('queued',{n:(data.submitted || []).length})) : detail);
+      }
+      return ok;
+    })
+    .catch(err => {
+      const detail = `POST /api/workbench/action (${payload.action || '?'}) ${wbLabel('network')}: ${err?.name || 'Error'}: ${err?.message || String(err)}`;
+      WORKBENCH_UI.lastError = detail;
+      if (typeof uiNotice === 'function') uiNotice(detail);
+      return false;
+    })
+    .finally(() => { WORKBENCH_UI.actionBusy = false; loadWorkbench(true); });
+}
+function scheduleWorkbenchPoll() {
+  clearTimeout(WORKBENCH_UI.pollTimer);
+  WORKBENCH_UI.pollTimer = null;
+  if (BOOT.static || BOOT.readonly || curCat !== 'workbench') return;
+  const interval = (WORKBENCH_UI.logsOpen || (WORKBENCH_DISPATCH?.running > 0) || (WORKBENCH_DISPATCH?.pending > 0)) ? 5000 : 12000;
+  WORKBENCH_UI.pollTimer = setTimeout(() => {
+    if (curCat !== 'workbench') return;
+    // Keep the input intact while the IME owns an unfinished composition.
+    if (document.activeElement?.matches('#wb-find[data-composing]') || document.querySelector('.wb-plan-picker[open]')) return scheduleWorkbenchPoll();
+    loadWorkbench(true);
+    if (WORKBENCH_UI.logsOpen) loadWorkbenchLogs();
+  }, interval);
+}
+function loadWorkbench(silent = false, requestedPlan = WORKBENCH_UI.selectedPlan) {
+  const root = $('workbench-content'); if (!root || root.dataset.busy) return;
+  if (BOOT.static) {
+    if (BOOT.workbenchSnapshot?.document?.version === 1) WORKBENCH_DOCUMENT = BOOT.workbenchSnapshot.document;
+    if (BOOT.workbenchSnapshot?.dispatch) WORKBENCH_DISPATCH = BOOT.workbenchSnapshot.dispatch;
+    renderWorkbench();
+    return;
+  }
+  root.dataset.busy = '1';
+  const langQ = '?lang=' + encodeURIComponent(LANG);
+  const planQ = langQ + (requestedPlan ? '&plan=' + encodeURIComponent(requestedPlan) : '');
+  const reqs = [
+    fetch('/api/workbench' + langQ, {cache:'no-store', signal:AbortSignal.timeout(4000)}).then(r => r.ok ? r.json() : null).catch(() => null),
+    (!BOOT.static && !BOOT.readonly)
+      ? fetch('/api/workbench/dispatch' + planQ, {cache:'no-store', signal:AbortSignal.timeout(5000)}).then(r => r.ok ? r.json() : null).catch(() => null)
+      : Promise.resolve(null),
+  ];
+  Promise.all(reqs)
+    .then(([docPayload, dispPayload]) => {
+      if (docPayload?.document?.version === 1) WORKBENCH_DOCUMENT = docPayload.document;
+      else if (!silent) WORKBENCH_DOCUMENT = null;
+      if (dispPayload) {
+        WORKBENCH_DISPATCH = dispPayload;
+        if (dispPayload.selectedPlan) WORKBENCH_UI.selectedPlan = dispPayload.selectedPlan;
+      }
+      renderWorkbench();
+      scheduleWorkbenchPoll();
+    })
+    .finally(() => { delete root.dataset.busy; });
+}
 const EXTENSION_TABS = BOOT.static || BOOT.readonly ? ['nodes', 'mcp', 'skills'] : ['nodes', 'local-models', 'files', 'mcp', 'skills'];
 let extensionTab = 'nodes', extensionNodesBusy = false, extensionLibraryRequest = null;
 let nasPath = '', nasFilesBusy = false, nasTrashMode = false, nasTrashPath = '', nasColumns = [], nasCleanupPoll = null;
@@ -10332,7 +11047,7 @@ function setCat(c, save) {
     renderTmuxPage();
   }
   if (c === "usage") initUsagePage();
-  if (c === 'extensions') loadExtensions();
+  if (c === 'workbench') { const wp = $('workbench-page'); if (wp) { wp.hidden = false; wp.classList.remove('cat-off'); } renderWorkbench(); loadWorkbench(); }
   if (c === "svc") {
     const sp = $("svc-page");
     if (sp) sp.hidden = false;
