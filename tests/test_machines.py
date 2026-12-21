@@ -52,6 +52,32 @@ class MachinesTest(unittest.TestCase):
         self.assertEqual(result['machines'][1]['status'], 'online')
         self.assertNotIn('secret', repr(result))
 
+    def test_expired_remote_cache_keeps_last_metrics_without_claiming_live_status(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(machines, '_REMOTE_CACHE_PATH', os.path.join(tmp, 'cache.json')), \
+             patch.object(machines.os.path, 'getmtime', return_value=machines.time.time() - machines._REMOTE_CACHE_TTL - 60):
+            with open(machines._REMOTE_CACHE_PATH, 'w', encoding='utf-8') as cached:
+                json.dump(DATA, cached)
+            result = machines.collect(None, system_supplied=True)
+        remote = result['machines'][1]
+        self.assertEqual(remote['status'], 'unknown')
+        self.assertEqual(remote['cpu_percent'], DATA['cpu_usage'])
+        self.assertEqual(remote['memory_percent'], DATA['mem']['percent'])
+
+    def test_refresh_failure_keeps_expired_remote_metrics_and_marks_offline(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(machines, '_REMOTE_CACHE_PATH', os.path.join(tmp, 'cache.json')), \
+             patch.object(machines.os.path, 'getmtime', return_value=machines.time.time() - machines._REMOTE_CACHE_TTL - 60), \
+             patch.object(machines, '_remote', return_value=None):
+            with open(machines._REMOTE_CACHE_PATH, 'w', encoding='utf-8') as cached:
+                json.dump(DATA, cached)
+            result = machines.collect(None, system_supplied=True, refresh_remote=True)
+        remote = result['machines'][1]
+        self.assertEqual(remote['status'], 'offline')
+        self.assertEqual(remote['cpu_percent'], DATA['cpu_usage'])
+        self.assertEqual(remote['memory_percent'], DATA['mem']['percent'])
+        self.assertEqual(remote['sampled_at'], 1700000100)
+
     def test_history_persistence_privacy_dedup_and_bounds(self):
         with tempfile.TemporaryDirectory() as tmp, \
              patch.object(machines, '_REMOTE_HISTORY_PATH', os.path.join(tmp, 'history.json')), \

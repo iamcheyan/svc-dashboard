@@ -60,7 +60,7 @@ jobs:
           import json, os, pathlib, re, sys
           root = pathlib.Path(sys.argv[1])
           forbidden = {'apiData','sysData','pullrequests','githubContributions','runtimesData','magpieUsage'}
-          allowed = {'static','readonly','publicOnly','auto','lang','t','icons','iconFiles','redactRe','githubSnapshotUrl','machineSnapshotUrl','magpieSnapshotUrl'}
+          allowed = {'static','readonly','publicOnly','auto','lang','t','icons','iconFiles','redactRe','githubSnapshotUrl','machineSnapshotUrl','magpieSnapshotUrl','remotePreviewUrl'}
           for page in root.glob('index*.html'):
               match = re.search(r'window\.__BOOT__=(.*?);</script>', page.read_text())
               if not match: raise SystemExit(f'missing BOOT in {page.name}')
