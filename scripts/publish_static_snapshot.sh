@@ -40,6 +40,7 @@ export_machine_snapshot(sys.argv[2])
 PY
 
 files=(machine.json)
+[[ ! -f "$OUT/tailremote-preview.jpg" ]] || files+=(tailremote-preview.jpg)
 [[ ! -f "$OUT/magpie.json" ]] || files+=(magpie.json)
 python3 - "$REPO_DIR" "$OUT" "${files[@]}" <<'PY'
 import json, os, re, sys
@@ -72,6 +73,11 @@ def redact(value):
 
 for name in sys.argv[3:]:
     path = root / name
+    if name == 'tailremote-preview.jpg':
+        image = path.read_bytes()
+        if len(image) > 512000 or not image.startswith(b'\xff\xd8') or not image.endswith(b'\xff\xd9'):
+            raise SystemExit('[machine-publish] invalid TailRemote preview; refusing publication')
+        continue
     with path.open(encoding='utf-8') as source:
         text = json.dumps(redact(json.load(source)), ensure_ascii=False, separators=(',', ':'), allow_nan=False)
     if scan_for_secrets(text):
@@ -130,7 +136,7 @@ verify_commit() {
   local name file
   for name in $(git -C "$BRANCH" diff --name-only HEAD^ HEAD); do
     case "$name" in
-      machine.json|magpie.json) ;;
+      machine.json|magpie.json|tailremote-preview.jpg) ;;
       *) return 1 ;;
     esac
   done

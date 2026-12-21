@@ -136,7 +136,8 @@ def _card(host, data):
             return str(parsed) if parsed.version == 4 and not parsed.is_loopback else None
         except (ValueError, TypeError):
             return None
-    return {'id': host, 'status': 'online' if data else 'unknown',
+    state = 'offline' if data.get('_offline') else 'unknown' if data.get('_unknown') or not data else 'online'
+    return {'id': host, 'status': state,
             'region': _REGION.get(host, 'Region unknown'),
             'country_code': _COUNTRY.get(host),
             'lan_ip': address(data.get('lan_ip')), 'tailscale_ip': address(data.get('tailscale_ip')),
@@ -199,9 +200,10 @@ def _remote():
                 proc.stdout.close()
 
 
-def _read_cached_remote():
+def _read_cached_remote(*, allow_stale=False):
     try:
-        if time.time() - os.path.getmtime(_REMOTE_CACHE_PATH) > _REMOTE_CACHE_TTL:
+        age = time.time() - os.path.getmtime(_REMOTE_CACHE_PATH)
+        if age > _REMOTE_CACHE_TTL and not allow_stale:
             return None
         with open(_REMOTE_CACHE_PATH, encoding='utf-8') as f:
             value = json.load(f)
@@ -474,6 +476,15 @@ def collect(sysdata=None, *, system_supplied=False, refresh_remote=False):
             _write_cached_remote(fresh)
             _record_history(fresh)
             remote = fresh
+        else:
+            if remote is None:
+                remote = _read_cached_remote(allow_stale=True)
+            if remote is not None:
+                remote = dict(remote, _offline=True)
+    elif remote is None:
+        remote = _read_cached_remote(allow_stale=True)
+        if remote is not None:
+            remote = dict(remote, _unknown=True)
     result = from_system(sysdata, remote)
     burst = read_remote_chart()
     result['grokChartData'] = burst if len(burst) >= 8 else _read_history()

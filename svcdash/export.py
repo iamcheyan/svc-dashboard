@@ -687,6 +687,18 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
     if len(gzip.compress(machine_bytes)) >= _MACHINE_JSON_LIMIT:
         raise RuntimeError("machine.json exceeds 1.5 MB compressed size budget")
     os.makedirs(dest_dir, exist_ok=True)
+    try:
+        from svcdash.console_desktop import blurred_preview
+        preview_bytes = blurred_preview()
+        if preview_bytes:
+            preview_path = os.path.join(dest_dir, "tailremote-preview.jpg")
+            preview_tmp = preview_path + ".tmp"
+            with open(preview_tmp, "wb") as fp:
+                fp.write(preview_bytes)
+            os.replace(preview_tmp, preview_path)
+            _snapshot_progress("blurred TailRemote preview captured")
+    except Exception:
+        _snapshot_progress("TailRemote preview unavailable; previous published preview may be retained")
     machine_path = os.path.join(dest_dir, "machine.json")
     tmp = machine_path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fp:

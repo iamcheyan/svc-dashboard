@@ -58,6 +58,7 @@ def build(output_dir, cname=None):
             "githubSnapshotUrl": github_base + "github-snapshots.json",
             "machineSnapshotUrl": github_base + "machine.json",
             "magpieSnapshotUrl": github_base + "magpie.json",
+            "remotePreviewUrl": github_base + "tailremote-preview.jpg",
         }
         boot_json = json.dumps(boot, ensure_ascii=False).replace("</", "<\\/")
         if "{{BOOT_JSON}}" not in html:

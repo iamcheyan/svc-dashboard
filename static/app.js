@@ -2921,15 +2921,13 @@ async function loadMachines() {
   })();
   return machinesCache.pending;
 }
-// Only display a flag when the backend supplies a recognizable region code.
+// Validate against a compact ISO-3166 alpha-2 set. Avoid Intl.DisplayNames
+// because static browsers with incomplete ICU data silently lose the flags.
 function machineFlag(value) {
+  const machineRegionCodes = new Set('AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW'.split(' '));
   if (typeof value !== 'string' || !/^[a-z]{2}$/i.test(value.trim())) return '';
   const code = value.trim().toUpperCase();
-  if (code === 'ZZ') return '';
-  try {
-    if (new Intl.DisplayNames(['en'], {type: 'region', fallback: 'none'}).of(code) === undefined) return '';
-  } catch (_) { return ''; }
-  return String.fromCodePoint(...[...code].map(ch => 0x1f1e6 + ch.charCodeAt(0) - 65));
+  if (!machineRegionCodes.has(code)) return '';  return String.fromCodePoint(...[...code].map(ch => 0x1f1e6 + ch.charCodeAt(0) - 65));
 }
 let machineRenderedHtml = null;
 const machineServicesOpen = new Set();
@@ -11861,37 +11859,35 @@ function bindGithubYearPills() {
   });
 }
 
-// Home desktop preview is private; the public shell never contacts this endpoint.
+// Private pages refresh a small preview from the authenticated same-origin endpoint;
+// public pages only load the already-blurred, scheduled snapshot.
 (() => {
-  const button = $('hp-remote-open'), status = $('hp-remote-status'), image = $('hp-remote-image');
-  const dialog = $('hp-remote-dialog'), frame = $('hp-remote-frame'), link = $('hp-remote-window');
-  if (!button || !status || !image || !dialog || !frame || !link) return;
-  if (BOOT.static) { button.addEventListener('click', () => { status.hidden = false; status.textContent = t('hp_remote_static'); }); return; }
-  let remoteUrl = '', imageUrl = '', loading = false;
+  const status = $('hp-remote-status'), image = $('hp-remote-image');
+  if (!status || !image) return;
+  if (BOOT.static) {
+    image.loading = 'lazy';
+    image.src = BOOT.remotePreviewUrl || '';
+    image.addEventListener('load', () => { image.hidden = false; status.hidden = true; }, {once:true});
+    image.addEventListener('error', () => { image.hidden = true; status.hidden = false; status.textContent = t('hp_remote_failed'); }, {once:true});
+    return;
+  }
+  let loading = false;
   async function loadPreview() {
-    if (loading) return false;
+    if (loading) return;
     loading = true;
     try {
       const response = await fetch('/api/console/home-desktop', withSessionOptions({cache:'no-store'}));
       if (!response.ok || !response.headers.get('content-type')?.startsWith('image/jpeg')) throw Error();
-      const url = new URL(response.headers.get('X-Tailremote-URL'));
-      if (url.protocol !== 'https:' || url.port !== '7443' || !url.hostname.endsWith('.ts.net')) throw Error();
       const blob = await response.blob();
-      if (imageUrl) URL.revokeObjectURL(imageUrl);
-      imageUrl = URL.createObjectURL(blob); image.src = imageUrl; image.hidden = false;
-      status.hidden = true; remoteUrl = url.href; link.href = remoteUrl;
-      return true;
-    } catch (_) { status.hidden = false; status.textContent = t('hp_remote_failed'); return false; }
+      const url = URL.createObjectURL(blob);
+      const previous = image.dataset.objectUrl;
+      image.dataset.objectUrl = url;
+      image.onload = () => { image.hidden = false; status.hidden = true; if (previous) URL.revokeObjectURL(previous); };
+      image.onerror = () => { URL.revokeObjectURL(url); image.hidden = true; status.hidden = false; status.textContent = t('hp_remote_failed'); };
+      image.src = url;
+    } catch (_) { status.hidden = false; status.textContent = t('hp_remote_failed'); }
     finally { loading = false; }
   }
-  button.addEventListener('click', async () => {
-    try {
-      if (!remoteUrl && !await loadPreview()) return;
-      frame.src = remoteUrl; dialog.showModal();
-    } catch (_) { status.hidden = false; status.textContent = t('hp_remote_failed'); }
-  });
-  $('hp-remote-close')?.addEventListener('click', () => dialog.close());
-  dialog.addEventListener('close', () => { frame.removeAttribute('src'); button.focus(); });
   loadPreview();
   setInterval(() => { if (!document.hidden) loadPreview(); }, 15000);
 })();
