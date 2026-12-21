@@ -16,7 +16,7 @@ _STATIC_CACHE = {}   # relpath -> (raw_bytes, gz_bytes, etag)
 
 _PROTECTED_GET = ("/api/pullrequests/nudge", "/api/tmux/capture", "/api/goaldetail", "/api/system-log",
                   "/api/agentctl", "/api/agentdetail", "/api/aicleanup", "/api/th/log", "/api/th/run",                   "/api/console/devices", "/api/console/home-desktop", "/api/console/services", "/api/console/subview", "/api/console/desktop", "/api/console/metrics", "/api/console/ollama", "/api/console/updates",
-                  "/api/extensions/local-models", "/api/nas/files", "/api/nas/trash", "/api/nas/trash/status", "/api/nas/download")
+                  "/api/extensions/local-models", "/api/nas/files", "/api/nas/trash", "/api/nas/trash/status", "/api/nas/download", "/api/workbench", "/api/workbench/dispatch", "/api/workbench/logs")
 _AUTH_POST = ("/api/auth/login", "/api/auth/logout")
 
 
@@ -237,8 +237,21 @@ class Handler(BaseHTTPRequestHandler):
             data['serviceLinks'] = machine_services.links()
             data['grokWake'] = grok_wake.status()
             self._send_json(200, data)
-        elif path == "/api/sys":
-            self._send_json(200, sysinfo.sys_info())
+        elif path == "/api/workbench":
+            from svcdash import workbench
+            lang = detect_lang(self.headers.get('Accept-Language', ''), urlparse(self.path).query)
+            self._send_json(200, workbench.read(lang))
+        elif path == "/api/workbench/dispatch":
+            from svcdash import workbench
+            qs = parse_qs(urlparse(self.path).query)
+            plan = (qs.get("plan") or [""])[0] or None
+            lang = detect_lang(self.headers.get('Accept-Language', ''), urlparse(self.path).query)
+            self._send_json(200, workbench.dispatch_status(plan, lang))
+        elif path == "/api/workbench/logs":
+            from svcdash import workbench
+            qs = parse_qs(urlparse(self.path).query)
+            lines = (qs.get("lines") or ["80"])[0]
+            self._send_json(200, workbench.dispatch_logs(lines))
         elif path == "/api/sys/chart":
             self._send_json(200, sysinfo.sys_chart_info())
         elif path == "/api/fragment":
@@ -709,9 +722,9 @@ class Handler(BaseHTTPRequestHandler):
         from .magpie_native import GROUP_ACTIONS
         group_action = path.removeprefix('/api/magpie/groups/') if path.startswith('/api/magpie/groups/') else ''
         if not is_auth and group_action not in GROUP_ACTIONS and path not in ("/api/manage", "/api/cleanup", "/api/aicleanup", "/api/uservice", "/api/svcctl", "/api/runtimes", "/api/models", "/api/goalresume", "/api/tmux/wake", "/api/tmux/new", "/api/tmux/kill", "/api/tmux/send", "/api/tailscale/ping", "/api/tailscale/netcheck", "/api/tasks/run",
-                "/api/th/dispatch", "/api/th/state", "/api/th/cancel", "/api/th/resume", "/api/th/new", "/api/nas/files/action",
+                "/api/th/dispatch", "/api/th/state", "/api/th/cancel", "/api/th/resume", "/api/th/new", "/api/nas/files/action", "/api/workbench/action",
                 "/api/console/ollama/unload", "/api/console/updates/check", "/api/console/updates/start", "/api/console/maintenance", "/api/pullrequests/nudge", "/api/magpie/providers/switch", "/api/magpie/update",
-                "/api/machines/grok-wake", "/api/machines/grok-wake/config"):
+                "/api/machines/grok-wake", "/api/machines/grok-wake/config", "/api/machines/grok-wake/timer"):
             self.close_connection = True
             self.send_error(404)
             return
@@ -746,6 +759,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, self._session_state(True, int(time.time()) + auth.TTL))
             return
         lang = detect_lang(self.headers.get("Accept-Language", ""), urlparse(self.path).query)
+        if path == "/api/workbench/action":
+            from . import workbench
+            self._send_json(*workbench.action(body))
+            return
         if path == "/api/nas/files/action":
             from . import nas_files
             self._send_json(*nas_files.action(body))
@@ -753,6 +770,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/machines/grok-wake':
             from . import grok_wake
             self._send_json(*grok_wake.trigger(reason='dashboard'))
+            return
+        if path == '/api/machines/grok-wake/timer':
+            from . import grok_wake
+            self._send_json(*grok_wake.set_timer(body))
             return
         if path == '/api/machines/grok-wake/config':
             from . import grok_wake

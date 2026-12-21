@@ -19,7 +19,7 @@ from svcdash.tools import tools_conf
 from svcdash.extensions import public_inventory
 from svcdash import extension_snapshot
 from svcdash.pve import sanitize_pve_vms_for_public, sanitize_pve_vm_detail_for_public
-from svcdash import pve, machines
+from svcdash import pve, machines, workbench
 
 from svcdash.privacy import (
     sanitize_services_for_public,
@@ -655,6 +655,10 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
         grok_chart_data = previous_grok_chart
     if not grok_chart_data:
         grok_chart_data = machines_data.get('grokChartData', [])
+    try:
+        wb_snapshot = workbench.public_snapshot()
+    except Exception:
+        wb_snapshot = (previous_machine or {}).get("workbenchSnapshot")
     machine_json = {
         "ok": True,
         "generated_at": int(now),
@@ -663,6 +667,8 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
         "grokChartData": grok_chart_data,
         "pveChartData": machines_data.get('pveChartData', []),
     }
+    if isinstance(wb_snapshot, dict) and wb_snapshot.get("document"):
+        machine_json["workbenchSnapshot"] = wb_snapshot
     if page_summary is not None and source_cache_saved_at is not None:
         machine_json["source_cache_saved_at"] = source_cache_saved_at
     try:

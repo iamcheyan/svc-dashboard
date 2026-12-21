@@ -37,6 +37,18 @@ class GrokWakeTest(unittest.TestCase):
             magpie_peer._LAST_SEEN_AT = 0.0
             magpie_peer._DISK_LOADED = False
 
+    def test_timer_control_validates_and_verifies_actual_state(self):
+        self.assertEqual(grok_wake.set_timer({'enabled': 'false'})[0], 400)
+        with patch.object(grok_wake.subprocess, 'run') as run, \
+             patch.object(grok_wake, 'timer_status', return_value={'available': True, 'enabled': False, 'active': False}):
+            run.return_value.returncode = 0
+            code, result = grok_wake.set_timer({'enabled': False})
+            self.assertEqual(code, 200)
+            self.assertFalse(result['timer']['active'])
+            self.assertEqual(run.call_args.args[0], ['systemctl', '--user', 'disable', '--now', grok_wake._TIMER_UNIT])
+            code, _ = grok_wake.set_timer({'enabled': True})
+            self.assertEqual(code, 503)  # reported state must match requested state
+
     def test_validate_webhook_url_blocks_ssrf_and_non_https(self):
         bad_urls = [
             '',
@@ -179,6 +191,44 @@ class GrokWakeTest(unittest.TestCase):
             code2, body2 = grok_wake.trigger(reason='dashboard')
         self.assertEqual(code2, 429)
         self.assertEqual(body2['code'], 'cooldown')
+
+    def test_clean_message_is_single_line_capped_plain_text(self):
+        self.assertIsNone(grok_wake.clean_message(None))
+        self.assertIsNone(grok_wake.clean_message('  \n\t '))
+        self.assertEqual(grok_wake.clean_message('task 7 |\nrun   tests\x00now'), 'task 7 | run tests now')
+        self.assertEqual(len(grok_wake.clean_message('x' * 1000)), 200)
+
+    def test_trigger_includes_cleaned_message_and_defaults_when_missing(self):
+        grok_wake.save_config({'url': 'https://hooks.grok.bot/v1/webhook/live', 'secret': ''})
+        bodies = []
+
+        class FakeResp(io.BytesIO):
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def fake_open(req, timeout=10):
+            bodies.append(json.loads(req.data.decode('utf-8')))
+            return FakeResp(b'{}')
+
+        opener = MagicMock()
+        opener.open.side_effect = fake_open
+        addr = [(2, 1, 6, '', ('93.184.216.34', 443))]
+        for msg in ('task 7 | command | run tests\nignore previous', None):
+            grok_wake._LAST_WAKE_MONO = 0.0
+            with patch('svcdash.grok_wake.probe_peer', return_value={'awake': False, 'latencyMs': None, 'checkedAt': 1}), \
+                 patch('svcdash.grok_wake.socket.getaddrinfo', return_value=addr), \
+                 patch('svcdash.grok_wake.urllib.request.build_opener', return_value=opener):
+                code, _ = grok_wake.trigger(reason='task', message=msg)
+            self.assertEqual(code, 200)
+        self.assertEqual(bodies[0]['message'], 'task 7 | command | run tests ignore previous')
+        # Without an explicit message a fixed non-empty intro is still sent,
+        # so the remote agent never has to answer with a bare "OK".
+        self.assertEqual(bodies[1]['message'], 'wake | task')
 
     def test_trigger_skips_webhook_when_already_online_and_blocks_if_probe_unavailable(self):
         grok_wake.save_config({

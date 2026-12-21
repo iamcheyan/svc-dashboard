@@ -56,6 +56,7 @@ jobs:
             node --input-type=module --check < "$file"
           done < <(find ../dist/static -type f -name '*.js' -print0)
           python3 scripts/verify_static_masking.py --shell ../dist
+          python3 -m unittest tests.test_public_magpie_icons
           python3 - ../dist <<'PY'
           import json, os, pathlib, re, sys
           root = pathlib.Path(sys.argv[1])
