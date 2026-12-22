@@ -250,6 +250,16 @@ function syncGrokWakeDialog(statusMsg = '', tone = '') {
     autoToggle.textContent = t(timer?.enabled || timer?.active ? 'grok_wake_auto_disable' : 'grok_wake_auto_enable');
     autoToggle.setAttribute('aria-pressed', String(!!(timer?.enabled && timer?.active)));
   }
+  const whRow = $('grok-wake-webhook-row');
+  if (whRow) whRow.hidden = !state.configured;
+  const whOn = state.webhookEnabled !== false;
+  const whState = $('grok-wake-webhook-state'), whToggle = $('grok-wake-webhook-toggle');
+  if (whState) whState.textContent = state.configured ? t(whOn ? 'grok_wake_webhook_on' : 'grok_wake_webhook_off') : '';
+  if (whToggle) {
+    whToggle.disabled = grokWakeUI.busy || !state.configured;
+    whToggle.textContent = t(whOn ? 'grok_wake_webhook_disable' : 'grok_wake_webhook_enable');
+    whToggle.setAttribute('aria-pressed', String(whOn));
+  }
   const clearBtn = $('grok-wake-clear');
   if (clearBtn) clearBtn.hidden = !state.configured;
   const trigBtn = $('grok-wake-trigger');
@@ -351,6 +361,12 @@ async function triggerGrokWake(triggerBtn) {
       uiNotice(msg);
       return;
     }
+    if (r.status === 403 && data.code === 'disabled') {
+      const msg = t('grok_wake_webhook_disabled');
+      syncGrokWakeDialog(msg, 'err');
+      uiNotice(msg);
+      return;
+    }
     if (r.status === 400 && data.code === 'not_configured') {
       openGrokWakeDialog(t('grok_wake_unconfigured'), '');
       return;
@@ -424,6 +440,23 @@ function initGrokWake() {
       if (!response.ok || !result.ok) syncGrokWakeDialog(t('grok_wake_auto_fail'), 'err');
       else syncGrokWakeDialog(enabled ? t('grok_wake_auto_on') : t('grok_wake_auto_off'), 'ok');
     } catch (_) { syncGrokWakeDialog(t('grok_wake_auto_fail'), 'err'); }
+    finally { grokWakeUI.busy = false; syncGrokWakeDialog(null); }
+  });
+  $('grok-wake-webhook-toggle')?.addEventListener('click', async () => {
+    const state = currentGrokWakeState();
+    if (grokWakeUI.busy || !state?.configured) return;
+    const enabled = state.webhookEnabled === false;
+    grokWakeUI.busy = true;
+    syncGrokWakeDialog(null);
+    try {
+      const response = await apiPost('/api/machines/grok-wake/config', {enabled});
+      const result = await response.json();
+      if (!response.ok || !result.ok) syncGrokWakeDialog(result.msg || t('grok_wake_webhook_fail'), 'err');
+      else {
+        if (machinesCache.data && result.status) machinesCache.data.grokWake = result.status;
+        syncGrokWakeDialog(enabled ? t('grok_wake_webhook_on') : t('grok_wake_webhook_off'), 'ok');
+      }
+    } catch (_) { syncGrokWakeDialog(t('grok_wake_webhook_fail'), 'err'); }
     finally { grokWakeUI.busy = false; syncGrokWakeDialog(null); }
   });
   $('grok-wake-clear')?.addEventListener('click', async () => {

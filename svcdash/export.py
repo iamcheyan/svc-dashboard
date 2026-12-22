@@ -390,7 +390,7 @@ def export_machine_snapshot(dest_dir, previous_data_dir=None):
     previous_machine = _read_previous_json(dest_dir, "machine.json", previous_data_dir)
     machines_data = machines.collect(sysdata, system_supplied=True, refresh_remote=True)
     from svcdash import grok_wake
-    if (grok_wake.is_configured() and
+    if (grok_wake.is_configured() and grok_wake.webhook_enabled() and
             any(m.get('id') == 'grok-bot' and m.get('status') != 'online'
                 for m in machines_data.get('machines', []))):
         _snapshot_progress("waking grok-bot via configured webhook")

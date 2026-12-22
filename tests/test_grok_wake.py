@@ -115,6 +115,55 @@ class GrokWakeTest(unittest.TestCase):
         self.assertFalse(res3['configured'])
         self.assertFalse(os.path.exists(self.cfg_path))
 
+    def test_webhook_switch_disables_all_wake_paths_and_preserves_config(self):
+        secret = 'whsec_' + base64.b64encode(b'switch-key-bytes-32').decode('ascii')
+        code, res = grok_wake.save_config({
+            'url': 'https://hooks.grok.bot/v1/webhook/switch-token',
+            'secret': secret,
+        })
+        self.assertEqual(code, 200)
+        self.assertTrue(res['status']['webhookEnabled'])
+        self.assertTrue(grok_wake.webhook_enabled())
+
+        code, res = grok_wake.save_config({'enabled': False})
+        self.assertEqual(code, 200)
+        self.assertFalse(res['status']['webhookEnabled'])
+        self.assertFalse(grok_wake.webhook_enabled())
+        self.assertFalse(grok_wake.status()['webhookEnabled'])
+
+        # Editing url/secret must not flip the switch back on
+        code, res = grok_wake.save_config({
+            'url': 'https://hooks.grok.bot/v1/webhook/switch-token-2',
+            'secret': '',
+            'keepSecret': True,
+        })
+        self.assertEqual(code, 200)
+        self.assertFalse(res['status']['webhookEnabled'])
+        saved = json.loads(Path(self.cfg_path).read_text(encoding='utf-8'))
+        self.assertEqual(saved['secret'], secret)
+        self.assertIs(saved['enabled'], False)
+        mode = stat.S_IMODE(os.stat(self.cfg_path).st_mode)
+        self.assertEqual(mode, 0o600)
+
+        # Manual, timer and snapshot all share trigger(): refuse before any network work
+        with patch.object(grok_wake, 'probe_peer') as probe, \
+             patch.object(grok_wake.urllib.request, 'build_opener') as opener:
+            code, res = grok_wake.trigger(reason='snapshot')
+        self.assertEqual(code, 403)
+        self.assertEqual(res['code'], 'disabled')
+        probe.assert_not_called()
+        opener.assert_not_called()
+
+        # Switch-only update without a stored config is rejected
+        os.unlink(self.cfg_path)
+        code, res = grok_wake.save_config({'enabled': True})
+        self.assertEqual(code, 400)
+        self.assertEqual(res['code'], 'not_configured')
+        self.assertFalse(grok_wake.webhook_enabled())
+
+    def test_webhook_switch_state_reported_before_configured(self):
+        self.assertIsNone(grok_wake.status()['webhookEnabled'])
+
     def test_sign_standard_webhook_matches_hmac_sha256_spec(self):
         raw_key = b'test-webhook-signing-key-32bytes'
         whsec = 'whsec_' + base64.b64encode(raw_key).decode('ascii')
