@@ -11453,12 +11453,13 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
   #pages { overflow: hidden; overflow: clip; }
   #tabbar {
     left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right));
-    bottom: calc(10px + env(safe-area-inset-bottom, 0px)); gap: 3px; padding: 4px;
+    bottom: calc(18px + env(safe-area-inset-bottom, 0px)); gap: 3px; padding: 4px;
     overflow: visible; isolation: isolate; border-radius: 999px;
     border: 1px solid var(--app-glass-edge); background: var(--app-glass);
     box-shadow: 0 10px 28px var(--app-shadow), 0 2px 8px rgba(0,0,0,.12),
       inset 0 1px 0 var(--app-glass-spec);
     -webkit-backdrop-filter: blur(28px) saturate(1.7); backdrop-filter: blur(28px) saturate(1.7);
+    touch-action:none;
   }
   #tabbar::before, #tabbar::after { content:""; position:absolute; pointer-events:none; border-radius:inherit; }
   #tabbar::before {
