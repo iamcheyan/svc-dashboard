@@ -12644,3 +12644,31 @@ function bindGithubYearPills() {
 document.querySelectorAll("select").forEach(sel => {
   if (!sel.classList.contains("select-model")) svcSelect(sel, sel.classList.contains("tmux-sheet-select"));
 });
+  const bar = $('tabbar');
+  if (bar?.classList.contains('tabbar-collapsed')) setTabbarCollapsed(false);
+function setTabbarCollapsed(collapsed) {
+  const bar = $('tabbar');
+  if (!bar || !isMobile()) return;
+  bar.classList.toggle('tabbar-collapsed', collapsed);
+  bar.setAttribute('aria-expanded', String(!collapsed));
+  requestAnimationFrame(syncTabbarLiquid);
+}
+(function initTabbarVerticalGesture() {
+  const bar = $('tabbar');
+  if (!bar) return;
+  let startY = 0, startX = 0;
+  bar.addEventListener('touchstart', event => {
+    if (!isMobile() || event.touches.length !== 1) return;
+    startY = event.touches[0].clientY;
+    startX = event.touches[0].clientX;
+  }, {passive:true});
+  bar.addEventListener('touchend', event => {
+    if (!startY || !event.changedTouches.length) return;
+    const dy = event.changedTouches[0].clientY - startY;
+    const dx = event.changedTouches[0].clientX - startX;
+    startY = startX = 0;
+    if (Math.abs(dy) < 22 || Math.abs(dy) < Math.abs(dx) * 1.25) return;
+    setTabbarCollapsed(dy < 0);
+  }, {passive:true});
+  bar.addEventListener('touchcancel', () => { startY = startX = 0; }, {passive:true});
+})();

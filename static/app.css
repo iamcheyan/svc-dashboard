@@ -11453,7 +11453,7 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
   #pages { overflow: hidden; overflow: clip; }
   #tabbar {
     left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right));
-    bottom: calc(4px + env(safe-area-inset-bottom, 0px)); gap: 3px; padding: 4px;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px)); gap: 3px; padding: 4px;
     overflow: visible; isolation: isolate; border-radius: 999px;
     border: 1px solid var(--app-glass-edge); background: var(--app-glass);
     box-shadow: 0 10px 28px var(--app-shadow), 0 2px 8px rgba(0,0,0,.12),
@@ -11501,9 +11501,20 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
   }
   #tabbar .tab:is(button, [role="button"])[aria-current="page"] { background:transparent; color:var(--app-accent); }
   #tabbar .tab:is(button, [role="button"]):active { transform:scale(.94); }
+  #tabbar .tlabel { display:none; }
+  #tabbar .tab:is(button, [role="button"]) { min-height:54px; }
+  #tabbar.tabbar-collapsed {
+    left:50%; right:auto; width:68px; height:58px; padding:3px;
+    transform:translateX(-50%); gap:0;
+    transition:width .28s cubic-bezier(.2,.8,.2,1), height .28s ease, left .28s ease, right .28s ease, transform .28s ease;
+  }
+  #tabbar.tabbar-collapsed .tab { display:none; flex:none; width:100%; min-height:50px; }
+  #tabbar.tabbar-collapsed .tab[aria-current="page"] { display:flex; }
+  #tabbar.tabbar-collapsed .tabbar-liquid { display:none; }
+  #tabbar.tabbar-collapsed::after { left:20%; right:20%; }
   #tabbar .tab[aria-current="page"] svg { filter:drop-shadow(0 1px 5px var(--app-glass-shadow)); }
-  #tabbar .tab svg { width:23px; height:23px; flex:none; transition:filter .24s ease; }
-  #tabbar .tlabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+  #tabbar .tab svg { width:25px; height:25px; flex:none; transition:filter .24s ease; }
+  #tabbar .tbadge-dot { position:absolute; top:8px; right:calc(50% - 18px); }
   #mobile-public-more:not([hidden]) { display: grid; gap: 12px; }
   .mobile-more-card {
     display: flex; align-items: center; gap: 12px; padding: 16px;
@@ -11517,7 +11528,7 @@ button.hp-pr-month:focus-visible { outline: 2px solid var(--accent); outline-off
   header .mobile-refresh[aria-busy="true"] svg { animation: mobile-refresh-spin .75s linear infinite; }
   @keyframes mobile-refresh-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) {
-    #track, #tabbar button.tab, #tabbar .tabbar-liquid { transition: none !important; }
+    #track, #tabbar button.tab, #tabbar .tabbar-liquid, #tabbar.tabbar-collapsed { transition: none !important; }
     header .mobile-refresh[aria-busy="true"] svg { animation: none; opacity: .5; }
   }
 }
